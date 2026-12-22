@@ -13,11 +13,12 @@ Aplikasi web & **PWA (Progressive Web App)** responsif yang mengambil data harga
   - Kartu statistik **Hit Archived**, **Stoploss**, dan **Ongoing** bisa diklik langsung untuk berpindah tab, serta otomatis mengikuti filter **★ Watchlist**.
 - **Data Harga Live Yahoo Finance**: otomatis mengubah ticker IDX seperti `ADRO` → `ADRO.JK`, serta mendukung saham US `AAPL`, indeks `^JKSE`, komoditas `GC=F`, dan kripto `BTC-USD`.
 - **Chart Candlestick Yahoo Finance Interaktif**: timeframe `1D`, `5D`, `1M`, `3M`, `6M`, `1Y`, bar volume, readout OHLC crosshair, garis horizontal `Entry` / `TP` / `SL`, plus tautan langsung ke Yahoo Finance.
-- **Tombol `+` Buat Target Sinyal (Khusus Dashboard Admin)**: disembunyikan dan dihapus dari DOM untuk user biasa (`ADMIN_MODE: false` di `js/config.js`). Set `ADMIN_MODE: true` pada deploy dashboard admin untuk mengaktifkan tombol `+`, modal input, dan tombol hapus sinyal custom.
-- **Opsional Google Sheets (+ Buy 2 & Buy 3 / Averaging Down)**: isi `SHEET_ID` di `js/config.js` jika ingin menyinkronkan daftar sinyal dari Google Sheet (nilai `Tab` lama seperti `History` atau `History / SL` tetap otomatis dipetakan ke tab **`Stoploss`**). Cukup tambahkan kolom opsional **`Buy2`**, **`Buy3`** (plus opsional `Buy2Label`, `Buy3Label`) tanpa perlu kolom lot: kartu sinyal & Winrate otomatis memakai **Avg Terisi** (hanya tahap Buy yang tersentuh harga), chart menampilkan garis `Buy 1–3` & `Avg`, dan tombol kalkulator langsung membuka tab **Average Down** terisi bobot default **`1:1:1`** + harga live + tombol preset **`1:1:1` / `1:2:2` / `2:3:5`**.
+- **Tombol `+` Buat Target Sinyal (Khusus Dashboard Admin)**: pada paket admin ini `ADMIN_MODE: true` di `js/config.js` mengaktifkan tombol `+`, modal input (termasuk pemilih rentang tanggal **Periode** format `dd/mm/yyyy - dd/mm/yyyy` dengan tombol **Reset**), dan tombol hapus sinyal custom. Ubah ke `ADMIN_MODE: false` untuk tampilan user biasa agar fitur admin disembunyikan dan dihapus dari DOM.
+- **Opsional Google Sheets (+ Buy 2 & Buy 3 / Averaging Down)**: isi `SHEET_ID` di `js/config.js` jika ingin menyinkronkan daftar sinyal dari Google Sheet, serta opsional `SHEET_WEBAPP_URL` untuk menulis sinyal baru dari tombol `+` Admin ke Google Sheets (nilai `Tab` lama seperti `History` atau `History / SL` tetap otomatis dipetakan ke tab **`Stoploss`**). Cukup tambahkan kolom opsional **`Buy2`**, **`Buy3`** (plus opsional `Buy2Label`, `Buy3Label`) tanpa perlu kolom lot: kartu sinyal & Winrate otomatis memakai **Avg Terisi** (hanya tahap Buy yang tersentuh harga), chart menampilkan garis `Buy 1–3` & `Avg`, dan tombol kalkulator langsung membuka tab **Average Down** terisi bobot default **`1:1:1`** + harga live + tombol preset **`1:1:1` / `1:2:2` / `2:3:5`**.
 - **Kalkulator Saham (`kalkulator.html`)**: 6 tab interaktif — **Profit & Loss**, **Average Down** (baris dinamis + simulasi floating P/L), **Money Management** (position sizing berbasis risiko % & buying power), **Target & TP** (pembulatan otomatis ke **fraksi harga BEI** + tabel skenario), **Risk Reward** (bar rasio + minimal winrate), dan **Dividen** (0% / 10%). Terintegrasi tema gelap/terang, tombol pintas di header & setiap kartu sinyal (auto-prefill Entry/TP/SL), penyimpanan preferensi `localStorage`, serta 100% offline-ready tanpa CDN eksternal.
 - **Logo Emiten Otomatis (Stockbit)**: otomatis membaca `https://assets.stockbit.com/logos/companies/<TICKER>.png` sesuai ticker IDX / `IHSG` (misal update ticker ke `BBCA` otomatis memuat `BBCA.png`) tanpa wajib mengisi kolom `LogoURL`, termasuk fallback ke inisial jika gambar tidak tersedia.
-- **Siap PWA & Offline**: Service Worker (`dti-shell-v17`), cache harga offline di `localStorage`, tombol Install, panduan iOS Safari, dan branding **Folk Trader (`build by Folk Trader @2026`)**.
+- **Grafik Cumulative Signal vs IHSG (`js/perf-chart.js`)**: membandingkan kurva kumulatif **Signal** vs **IHSG (`^JKSE`)** lengkap dengan nilai **Alpha**, rentang waktu `1W`, `1M`, `3M`, `YTD`, `1Y`, `All`, metode hitung **`Sum %`** vs **`Compound`**, opsi **`+ Floating`** (menyertakan sinyal aktif), toggle seri pada legenda, serta tombol **Minimize/Tampilkan** yang tersimpan di `localStorage`.
+- **Siap PWA & Offline**: Service Worker (`dti-shell-v25`), cache harga offline di `localStorage`, tombol Install, panduan iOS Safari, dan branding **Folk Trader (`build by Folk Trader @2026`)**.
 
 ## Struktur Folder
 ```text
@@ -41,6 +42,7 @@ Aplikasi web & **PWA (Progressive Web App)** responsif yang mengambil data harga
 │   ├── utils.js
 │   ├── api.js
 │   ├── pwa.js
+│   ├── perf-chart.js
 │   ├── app.js
 │   └── calculator.js
 ├── worker/yahoo-proxy.js     # Proxy CORS Cloudflare Worker (gratis)
