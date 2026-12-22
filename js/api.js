@@ -27,9 +27,21 @@ export function extractSheetId(raw) {
   return urlMatch ? urlMatch[1] : text;
 }
 
+export function isSheetWebAppConfigured() {
+  const url = String(CONFIG.SHEET_WEBAPP_URL || '').trim();
+  return /^https?:\/\/.+/i.test(url);
+}
+
 export function isSheetConfigured() {
   const id = extractSheetId(CONFIG.SHEET_ID);
-  return Boolean(id) && !id.includes('GANTI_DENGAN');
+  return (Boolean(id) && !id.includes('GANTI_DENGAN')) || isSheetWebAppConfigured();
+}
+
+export function buildSheetExportCsvUrl() {
+  const sheetId = extractSheetId(CONFIG.SHEET_ID);
+  const gidRaw = String(CONFIG.SHEET_GID || '').trim();
+  if (!sheetId || !/^\d+$/.test(gidRaw)) return '';
+  return `https://docs.google.com/spreadsheets/d/${encodeURIComponent(sheetId)}/export?format=csv&gid=${encodeURIComponent(gidRaw)}&_=${Date.now()}`;
 }
 
 export function buildSheetCsvUrl() {
@@ -124,10 +136,7 @@ export async function fetchYahooQuote(symbol, startTimestampSec = null) {
 /**
  * Opsional: mengambil daftar sinyal dari Google Sheets (jika SHEET_ID diisi).
  */
-export async function fetchSheetSignals() {
-  if (!isSheetConfigured()) return [];
-
-  const csvUrl = buildSheetCsvUrl();
+async function fetchSheetCsvFromUrl(csvUrl) {
   const response = await fetchWithTimeout(csvUrl, { cache: 'no-store', redirect: 'follow' }, 12000);
 
   if (response.redirected && /accounts\.google\.com/i.test(response.url)) {
@@ -161,6 +170,66 @@ export async function fetchSheetSignals() {
   }
 
   return normalizeRows(rows);
+}
+
+async function fetchSheetRowsFromWebApp() {
+  const baseUrl = String(CONFIG.SHEET_WEBAPP_URL || '').trim();
+  if (!baseUrl) return null;
+
+  const sep = baseUrl.includes('?') ? '&' : '?';
+  const url = `${baseUrl}${sep}action=list&_=${Date.now()}`;
+  const response = await fetchWithTimeout(url, { cache: 'no-store', redirect: 'follow' }, 12000);
+  if (!response.ok) return null;
+
+  const json = await response.json();
+  if (!json || !json.ok || !Array.isArray(json.rows) || json.rows.length === 0) {
+    return null;
+  }
+
+  const rows = json.rows
+    .map((r) => (Array.isArray(r) ? r.map((cell) => String(cell ?? '').trim()) : []))
+    .filter((r, idx) => idx === 0 || r.some((cell) => cell !== ''));
+
+  if (rows.length === 0 || !hasSignalHeader(rows[0])) {
+    return null;
+  }
+
+  return normalizeRows(rows);
+}
+
+export async function fetchSheetSignals() {
+  if (!isSheetConfigured()) return [];
+
+  // Prioritas 1: Baca langsung dari Apps Script getDisplayValues() agar kolom tanggal/teks
+  // campuran tidak pernah dikosongkan oleh inferensi tipe gviz/tq dan selalu bebas cache lama.
+  if (isSheetWebAppConfigured()) {
+    try {
+      const webAppRows = await fetchSheetRowsFromWebApp();
+      if (Array.isArray(webAppRows)) {
+        return webAppRows;
+      }
+    } catch (err) {
+      console.warn('Gagal membaca via SHEET_WEBAPP_URL, fallback ke CSV Sheet:', err);
+    }
+  }
+
+  const sheetId = extractSheetId(CONFIG.SHEET_ID);
+  if (!sheetId || sheetId.includes('GANTI_DENGAN')) {
+    throw new Error('Gagal memuat sinyal dari SHEET_WEBAPP_URL (cek Deploy New version & akses Anyone)');
+  }
+
+  // Prioritas 2: /export?format=csv (tidak membuang tipe campuran, butuh SHEET_GID angka)
+  const exportUrl = buildSheetExportCsvUrl();
+  if (exportUrl) {
+    try {
+      return await fetchSheetCsvFromUrl(exportUrl);
+    } catch (err) {
+      console.warn('Gagal membaca via /export?format=csv, fallback ke gviz:', err);
+    }
+  }
+
+  // Prioritas 3: gviz/tq?tqx=out:csv
+  return fetchSheetCsvFromUrl(buildSheetCsvUrl());
 }
 
 /**

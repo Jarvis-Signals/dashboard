@@ -1661,7 +1661,8 @@ async function loadSignalList() {
       Entry: item.Entry,
       TP: item.TP,
       SL: item.SL,
-      StartDate: item.StartDate
+      StartDate: item.StartDate,
+      Period: item.Period
     };
     return overrides[item.id]
       ? { ...item, ...overrides[item.id], hasOverride: true, _sheetOrig: sheetOrig }
@@ -2226,10 +2227,11 @@ function bindEvents() {
       if (editId) {
         const existingItem = state.signals.find((s) => s.id === editId);
         const origItem = existingItem?._sheetOrig || existingItem;
-        const finalPeriod = periodCleared ? '' : (period || existingItem?.Period || '');
+        const clearPeriod = Boolean(periodCleared && !period);
+        const finalPeriod = period || (clearPeriod ? '' : (origItem?.Period || existingItem?.Period || ''));
         if (existingItem?.isCustom) {
           const updatedCustom = loadCustomSignals().map((c) =>
-            c.id === editId ? { ...c, ...fields, Period: periodCleared ? '' : (period || c.Period) } : c
+            c.id === editId ? { ...c, ...fields, Period: period || (clearPeriod ? '' : c.Period) } : c
           );
           writeJSON(STORAGE_KEYS.customSignals, updatedCustom);
         } else {
@@ -2250,7 +2252,7 @@ function bindEvents() {
             Tab: status === 'Target Archived' ? 'Archived' : status === 'Hit Stoploss' ? 'Stoploss' : (origItem?.Tab || existingItem?.Tab || 'Active'),
             ...fields,
             Period: finalPeriod,
-            StartDate: origItem?.StartDate ?? existingItem?.StartDate ?? '',
+            clearPeriod,
             matchTicker: origItem?.Ticker || existingItem?.Ticker || '',
             matchYahooSymbol: origItem?.YahooSymbol || existingItem?.YahooSymbol || '',
             matchEntry: origItem?.Entry ?? existingItem?.Entry ?? '',
@@ -2279,7 +2281,10 @@ function bindEvents() {
                 delete overrides[editId];
                 writeJSON(STORAGE_KEYS.signalOverrides, overrides);
               }
-              showToast(`Sinyal ${fields.Ticker} tersimpan di Google Sheets${result.row ? ` (baris ${result.row})` : ''}`);
+              const savedInfo = result.row
+                ? ` (baris ${result.row}${result.savedPeriod ? `: ${result.savedPeriod}` : ''})`
+                : '';
+              showToast(`Sinyal ${fields.Ticker} tersimpan di Google Sheets${savedInfo}`);
             } else if (result && result.ok === false) {
               showToast(`Gagal update Sheet: ${result.error || 'baris tidak ditemukan'}`, 4500);
             } else {
@@ -2299,7 +2304,7 @@ function bindEvents() {
             }
           }
           if (sheetUpdated) {
-            await new Promise((r) => setTimeout(r, 900));
+            await new Promise((r) => setTimeout(r, 600));
           }
         } else {
           showToast(`Sinyal ${fields.Ticker} diperbarui (${status})`);
