@@ -2784,3 +2784,67 @@ button.winrate-stat {
     padding: 8px 9px;
   }
 }
+
+/* ========================================================
+ * Chart Modal — Copy Chart Image Button (v22)
+ * ======================================================== */
+.chart-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.chart-copy-btn {
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-family: inherit;
+  font-size: 0.74rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+}
+
+.chart-copy-btn:active:not(:disabled) {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #ffffff;
+}
+
+.chart-copy-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.chart-copy-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .chart-copy-btn:hover:not(:disabled) {
+    background: var(--primary);
+    border-color: var(--primary);
+    color: #ffffff;
+  }
+}
+
+@media (max-width: 480px) {
+  .chart-copy-btn {
+    width: 32px;
+    padding: 0;
+  }
+
+  .chart-copy-btn .chart-copy-label {
+    display: none;
+  }
+}
