@@ -7,6 +7,11 @@ import {
 } from './utils.js';
 
 let lwcPromise = null;
+let lastSheetMeta = null;
+
+export function getLastSheetMeta() {
+  return lastSheetMeta;
+}
 
 export class ProxyNotConfiguredError extends Error {
   constructor() {
@@ -194,6 +199,15 @@ async function fetchSheetRowsFromWebApp() {
     return null;
   }
 
+  lastSheetMeta = {
+    source: 'webapp',
+    version: String(json.version || '').trim(),
+    sheet: String(json.sheet || '').trim(),
+    recapSheet: String(json.recapSheet || CONFIG.RECAP_SHEET_NAME || 'Recap').trim(),
+    recapExists: typeof json.recapExists === 'boolean' ? json.recapExists : null,
+    recapCount: Number.isFinite(json.recapCount) ? json.recapCount : null
+  };
+
   return normalizeRows(rows);
 }
 
@@ -222,14 +236,83 @@ export async function fetchSheetSignals() {
   const exportUrl = buildSheetExportCsvUrl();
   if (exportUrl) {
     try {
-      return await fetchSheetCsvFromUrl(exportUrl);
+      const csvRows = await fetchSheetCsvFromUrl(exportUrl);
+      lastSheetMeta = { source: 'export_csv', version: '', sheet: '', recapSheet: CONFIG.RECAP_SHEET_NAME || 'Recap', recapExists: null, recapCount: null };
+      return csvRows;
     } catch (err) {
       console.warn('Gagal membaca via /export?format=csv, fallback ke gviz:', err);
     }
   }
 
   // Prioritas 3: gviz/tq?tqx=out:csv
-  return fetchSheetCsvFromUrl(buildSheetCsvUrl());
+  const gvizRows = await fetchSheetCsvFromUrl(buildSheetCsvUrl());
+  lastSheetMeta = { source: 'gviz_csv', version: '', sheet: '', recapSheet: CONFIG.RECAP_SHEET_NAME || 'Recap', recapExists: null, recapCount: null };
+  return gvizRows;
+}
+
+/**
+ * Mengirim aksi POST ke Google Apps Script Web App (add, update, delete, reopen, sync_hit, sync_hits_batch, sync_recap).
+ */
+export async function postSheetAction(payload, { timeoutMs = 15000, allowNoCorsFallback = false } = {}) {
+  const baseUrl = String(CONFIG.SHEET_WEBAPP_URL || '').trim();
+  if (!baseUrl) {
+    return { ok: false, error: 'SHEET_WEBAPP_URL belum diisi' };
+  }
+
+  const body = JSON.stringify({
+    recapSheet: CONFIG.RECAP_SHEET_NAME || 'Recap',
+    ...payload
+  });
+
+  try {
+    const resp = await fetchWithTimeout(
+      baseUrl,
+      {
+        method: 'POST',
+        redirect: 'follow',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body
+      },
+      timeoutMs
+    );
+    const text = await resp.text();
+    let result = null;
+    try {
+      result = JSON.parse(text);
+    } catch {
+      result = null;
+    }
+    if (resp.ok && result && result.ok) {
+      return { ok: true, data: result };
+    }
+    if (result && result.ok === false) {
+      return { ok: false, data: result, error: result.error || 'Aksi ditolak Apps Script' };
+    }
+    return {
+      ok: false,
+      invalidResponse: true,
+      error: 'Respons Apps Script tidak valid — cek Deploy New version & akses Anyone'
+    };
+  } catch (err) {
+    if (allowNoCorsFallback) {
+      try {
+        await fetchWithTimeout(
+          baseUrl,
+          {
+            method: 'POST',
+            mode: 'no-cors',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body
+          },
+          timeoutMs
+        );
+        return { ok: false, sentNoCors: true, error: err?.message || 'Fallback no-cors dikirim' };
+      } catch (err2) {
+        return { ok: false, networkError: true, error: err2?.message || 'Gagal terhubung ke Apps Script' };
+      }
+    }
+    return { ok: false, networkError: true, error: err?.message || 'Gagal terhubung ke Apps Script' };
+  }
 }
 
 /**

@@ -20,6 +20,10 @@ export const CONFIG = {
   SHEET_NAME: 'Signals',
   // Opsional: isi gid angka tab jika ingin referensi berdasarkan ID tab (mengalahkan SHEET_NAME).
   SHEET_GID: '',
+  // Nama tab rekap otomatis untuk sinyal yang sudah Target Archived / Hit Stoploss (dibuat otomatis oleh Code.gs v19)
+  RECAP_SHEET_NAME: 'Recap',
+  // Otomatis sinkronkan status TP/SL ke tab Signals + Recap saat harga menyentuh target (khusus ADMIN_MODE: true)
+  AUTO_SYNC_RECAP_ON_HIT: true,
   // URL Web App Google Apps Script (untuk menulis sinyal baru dari tombol + Admin ke Google Sheets)
   SHEET_WEBAPP_URL: 'https://script.google.com/macros/s/AKfycbzx5SkwBlSlTwQyvJoAqtU_2qIxbnHoUb-pulKldnhaNf_J6wc-rUp2Ix8xv30d-uAqtw/exec',
 
@@ -53,7 +57,8 @@ export const STORAGE_KEYS = {
   buyHitsState: 'dti_buy_hits_yf',
   signalOverrides: 'dti_signal_overrides_yf',
   quotesCache: 'dti_yahoo_quotes_cache',
-  sheetCache: 'dti_sheet_signals_cache'
+  sheetCache: 'dti_sheet_signals_cache',
+  recapSyncState: 'dti_recap_sync_state_yf'
 };
 
 // Chart candlestick interaktif open-source (Apache-2.0) untuk merender OHLCV Yahoo Finance

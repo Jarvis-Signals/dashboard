@@ -32,6 +32,9 @@ import { renderCumulativePerfChart, invalidateIhsgCache } from './perf-chart.js'
 import {
   isYahooProxyConfigured,
   isSheetConfigured,
+  isSheetWebAppConfigured,
+  getLastSheetMeta,
+  postSheetAction,
   fetchYahooChart,
   fetchYahooQuote,
   fetchSheetSignals,
@@ -90,6 +93,22 @@ function persistBuyHitsMap() {
   writeJSON(key, state.buyHitsMap);
 }
 
+function loadRecapSyncMap() {
+  const key = STORAGE_KEYS.recapSyncState || 'dti_recap_sync_state_yf';
+  const obj = readJSON(key, {});
+  return obj && typeof obj === 'object' ? obj : {};
+}
+
+function persistRecapSyncMap() {
+  const key = STORAGE_KEYS.recapSyncState || 'dti_recap_sync_state_yf';
+  writeJSON(key, state.recapSyncMap);
+}
+
+let recapSyncInFlight = false;
+const pendingRecapQueue = new Map();
+let recapBootstrapInFlight = false;
+let recapBootstrapDone = false;
+
 function loadQuotesCache() {
   const obj = readJSON(STORAGE_KEYS.quotesCache, {});
   return obj && typeof obj === 'object' ? obj : {};
@@ -129,6 +148,7 @@ const state = {
   quotes: loadQuotesCache(),
   archivedMap: loadArchivedMap(),
   buyHitsMap: loadBuyHitsMap(),
+  recapSyncMap: loadRecapSyncMap(),
   watchlist: loadWatchlist(),
   currentTab: 'Active',
   activeSubFilter: 'all',
@@ -142,7 +162,8 @@ const state = {
     ok: true,
     source: 'default',
     count: 0,
-    error: ''
+    error: '',
+    recapMeta: null
   },
   activeChartSignal: null,
   activeRange: '1mo',
@@ -1098,6 +1119,225 @@ function syncArchivedStateWithSheet(sheetRows) {
   if (buyChanged) {
     persistBuyHitsMap();
   }
+
+  let syncChanged = false;
+  for (const key of Object.keys(state.recapSyncMap)) {
+    if (!key.startsWith('sheet_')) continue;
+    const liveItem = liveMap.get(key);
+    if (!liveItem) {
+      delete state.recapSyncMap[key];
+      syncChanged = true;
+    }
+  }
+  if (syncChanged) {
+    persistRecapSyncMap();
+  }
+}
+
+function isWebAppV19Ready() {
+  return (
+    isAdminMode &&
+    CONFIG.AUTO_SYNC_RECAP_ON_HIT !== false &&
+    isSheetWebAppConfigured() &&
+    !state.demoMode &&
+    state.sheetStatus.ok &&
+    state.sheetStatus.source === 'sheet' &&
+    state.sheetStatus.recapMeta?.version === 'v19'
+  );
+}
+
+function pickManualFinalTarget(fields, isLong) {
+  const candidates = [
+    { label: fields.TP1Label || 'TP 1', price: parsePrice(fields.TP) },
+    { label: fields.TP2Label || 'TP 2', price: parsePrice(fields.TP2) },
+    { label: fields.TP3Label || 'TP 3', price: parsePrice(fields.TP3) }
+  ].filter((c) => Number.isFinite(c.price) && c.price > 0);
+  if (candidates.length === 0) return { label: 'TP', price: NaN };
+  if (CONFIG.ARCHIVE_ON_FIRST_TP) return candidates[0];
+  candidates.sort((a, b) => (isLong ? b.price - a.price : a.price - b.price));
+  return candidates[0];
+}
+
+function buildRecapHitPayload(item, evalInfo, origItem = null) {
+  const src = origItem || item?._sheetOrig || item;
+  const entryNum = parsePrice(item?.Entry);
+  const tpNum = parsePrice(item?.TP);
+  const slNum = parsePrice(item?.SL);
+  const isLong = typeof evalInfo.isLong === 'boolean'
+    ? evalInfo.isLong
+    : Number.isFinite(entryNum) && Number.isFinite(tpNum)
+      ? tpNum >= entryNum
+      : true;
+  const effectiveAvg = Number.isFinite(evalInfo.effectiveAvg) && evalInfo.effectiveAvg > 0
+    ? evalInfo.effectiveAvg
+    : entryNum;
+  const isTP = evalInfo.status === 'Target Archived';
+  const targetLevel = isTP
+    ? (Number.isFinite(evalInfo.targetLevel) ? evalInfo.targetLevel : tpNum)
+    : (Number.isFinite(slNum) ? slNum : evalInfo.targetLevel);
+  const hitTargetLabel = isTP
+    ? (evalInfo.hitTargetLabel || 'TP')
+    : 'SL';
+  const hitPrice = Number.isFinite(evalInfo.hitPrice) ? evalInfo.hitPrice : '';
+  const hitAt = Number.isFinite(evalInfo.hitAt) && evalInfo.hitAt > 0
+    ? evalInfo.hitAt
+    : (isTP || evalInfo.status === 'Hit Stoploss' ? Date.now() : '');
+
+  return {
+    id: item?.id || '',
+    Ticker: src?.Ticker || item?.Ticker || '',
+    YahooSymbol: src?.YahooSymbol || item?.YahooSymbol || '',
+    Status: evalInfo.status,
+    Tab: isTP ? 'Archived' : 'Stoploss',
+    EffectiveAvg: Number.isFinite(effectiveAvg) ? String(effectiveAvg) : '',
+    TargetLevel: Number.isFinite(targetLevel) ? String(targetLevel) : '',
+    HitTargetLabel: hitTargetLabel,
+    HitPrice: hitPrice !== '' ? String(hitPrice) : '',
+    HitAt: hitAt,
+    HitReason: evalInfo.hitReason || (isTP ? 'TP' : 'SL'),
+    matchTicker: src?.Ticker || item?.Ticker || '',
+    matchYahooSymbol: src?.YahooSymbol || item?.YahooSymbol || '',
+    matchEntry: src?.Entry ?? item?.Entry ?? '',
+    matchTP: src?.TP ?? item?.TP ?? '',
+    matchStartDate: src?.StartDate ?? item?.StartDate ?? ''
+  };
+}
+
+function buildRecapSyncSignature(item, hitPayload) {
+  return [
+    hitPayload.Status,
+    hitPayload.HitReason,
+    hitPayload.TargetLevel,
+    hitPayload.EffectiveAvg,
+    hitPayload.HitPrice,
+    item?.Period || ''
+  ].join('|');
+}
+
+async function syncClosedSignalsToSheet(entries = []) {
+  if (!isWebAppV19Ready()) return;
+  for (const entry of entries) {
+    if (entry && entry.key && entry.payload) {
+      pendingRecapQueue.set(entry.key, entry);
+    }
+  }
+  if (recapSyncInFlight || pendingRecapQueue.size === 0) return;
+
+  recapSyncInFlight = true;
+  try {
+    while (pendingRecapQueue.size > 0 && isWebAppV19Ready()) {
+      const batch = [...pendingRecapQueue.values()];
+      pendingRecapQueue.clear();
+
+      const res = await postSheetAction(
+        {
+          action: 'sync_hits_batch',
+          items: batch.map((e) => e.payload)
+        },
+        { timeoutMs: 20000, allowNoCorsFallback: false }
+      );
+
+      if (res.ok && res.data) {
+        const results = Array.isArray(res.data.results) ? res.data.results : [];
+        let syncedCount = 0;
+        for (let i = 0; i < batch.length; i++) {
+          const entry = batch[i];
+          const r = results[i] || {};
+          if (r.ok) {
+            state.recapSyncMap[entry.key] = {
+              ok: true,
+              sig: entry.sig,
+              status: entry.payload.Status,
+              syncedAt: Date.now(),
+              recapRow: r.recapRow || null
+            };
+            if (entry.item) {
+              entry.item.Tab = entry.payload.Tab;
+              entry.item.Status = entry.payload.Status;
+              if (entry.item._sheetOrig) {
+                entry.item._sheetOrig.Tab = entry.payload.Tab;
+                entry.item._sheetOrig.Status = entry.payload.Status;
+              }
+            }
+            syncedCount++;
+          } else if (r.skipped) {
+            state.recapSyncMap[entry.key] = {
+              ok: true,
+              sig: entry.sig,
+              status: entry.payload.Status,
+              skipped: true,
+              syncedAt: Date.now()
+            };
+          } else {
+            state.recapSyncMap[entry.key] = {
+              ok: false,
+              sig: entry.sig,
+              triedAt: Date.now(),
+              error: r.error || 'Gagal sinkron'
+            };
+          }
+        }
+        persistRecapSyncMap();
+        if (syncedCount > 0) {
+          const recapLabel = res.data.recapSheet || CONFIG.RECAP_SHEET_NAME || 'Recap';
+          const firstTicker = batch[0]?.item?.Ticker || '';
+          showToast(
+            syncedCount === 1
+              ? `Recap tersinkron: ${firstTicker} masuk tab ${recapLabel}`
+              : `Recap tersinkron: ${syncedCount} sinyal TP/SL masuk tab ${recapLabel}`,
+            3600
+          );
+          if (state.sheetStatus.recapMeta) {
+            state.sheetStatus.recapMeta.recapExists = true;
+          }
+        }
+      } else {
+        for (const entry of batch) {
+          state.recapSyncMap[entry.key] = {
+            ok: false,
+            sig: entry.sig,
+            triedAt: Date.now(),
+            error: res.error || 'Gagal sinkron Recap'
+          };
+        }
+        persistRecapSyncMap();
+        console.warn('Auto-sync Recap gagal:', res.error);
+      }
+    }
+  } finally {
+    recapSyncInFlight = false;
+  }
+}
+
+async function maybeBootstrapRecapSheet() {
+  if (recapBootstrapDone || recapBootstrapInFlight || !isWebAppV19Ready()) return;
+  const meta = state.sheetStatus.recapMeta;
+  if (!meta || meta.recapExists !== false) {
+    recapBootstrapDone = true;
+    return;
+  }
+  const hasClosed = state.signals.some((s) => {
+    const st = normalizeSignalStatus(s?._sheetOrig?.Status || s?.Status);
+    const tb = String(s?._sheetOrig?.Tab || s?.Tab || '').trim().toLowerCase();
+    return st === 'Target Archived' || st === 'Hit Stoploss' || tb === 'archived' || tb === 'stoploss' || tb === 'history' || tb === 'history / sl';
+  });
+  if (!hasClosed) return;
+
+  recapBootstrapInFlight = true;
+  try {
+    const res = await postSheetAction({ action: 'sync_recap' }, { timeoutMs: 25000, allowNoCorsFallback: false });
+    if (res.ok && res.data) {
+      recapBootstrapDone = true;
+      meta.recapExists = true;
+      meta.recapCount = res.data.recapCount ?? meta.recapCount;
+      const recapLabel = res.data.recapSheet || CONFIG.RECAP_SHEET_NAME || 'Recap';
+      showToast(`Tab ${recapLabel} dibuat otomatis (${res.data.totalClosed || 0} sinyal TP/SL tersinkron)`, 4200);
+    } else {
+      console.warn('Bootstrap Recap gagal:', res.error);
+    }
+  } finally {
+    recapBootstrapInFlight = false;
+  }
 }
 
 function evaluateAndPersistAll(notify = true) {
@@ -1106,6 +1346,8 @@ function evaluateAndPersistAll(notify = true) {
   const newlyArchived = [];
   const newlySL = [];
   const newlyBuyHits = [];
+  const pendingRecapSync = [];
+  const canAutoSyncRecap = isWebAppV19Ready();
 
   for (const item of state.signals) {
     const { symbol, key, evalInfo } = getEvaluation(item);
@@ -1212,6 +1454,37 @@ function evaluateAndPersistAll(notify = true) {
         newlySL.push({ ticker: item.Ticker, symbol, sl: item.SL });
       }
     }
+
+    // Queue auto-sync ke tab Signals + Recap (khusus ADMIN_MODE: true & Code.gs v19)
+    if (
+      canAutoSyncRecap &&
+      !item.isCustom &&
+      !item.StatusLocked &&
+      (evalInfo.status === 'Target Archived' || evalInfo.status === 'Hit Stoploss')
+    ) {
+      const origItem = item._sheetOrig || item;
+      const expectedTab = evalInfo.status === 'Target Archived' ? 'Archived' : 'Stoploss';
+      const origStatus = normalizeSignalStatus(origItem?.Status);
+      const origTab = String(origItem?.Tab || '').trim();
+      const sheetAlreadyClosed = origStatus === evalInfo.status && origTab.toLowerCase() === expectedTab.toLowerCase();
+      const isJustHit =
+        (evalInfo.justArchived && newlyArchived.some((x) => x.symbol === symbol && x.ticker === item.Ticker)) ||
+        (evalInfo.justHitSL && newlySL.some((x) => x.symbol === symbol && x.ticker === item.Ticker));
+
+      if (isJustHit || !sheetAlreadyClosed) {
+        const hitPayload = buildRecapHitPayload(item, evalInfo, origItem);
+        const sig = buildRecapSyncSignature(item, hitPayload);
+        const prevSync = state.recapSyncMap[key];
+        const retryCooldownPassed = !prevSync || prevSync.ok !== false || Date.now() - (prevSync.triedAt || 0) > 30000;
+        if ((isJustHit || !prevSync || prevSync.sig !== sig) && retryCooldownPassed) {
+          pendingRecapSync.push({ key, item, sig, payload: hitPayload });
+        }
+      }
+    }
+  }
+
+  if (pendingRecapSync.length > 0) {
+    void syncClosedSignalsToSheet(pendingRecapSync);
   }
 
   let notified = false;
@@ -1609,6 +1882,7 @@ async function loadSignalList() {
   if (isSheetConfigured()) {
     try {
       const sheetRows = await fetchSheetSignals();
+      const sheetMeta = getLastSheetMeta();
       baseSignals = sheetRows;
       writeJSON(STORAGE_KEYS.sheetCache, sheetRows);
       syncArchivedStateWithSheet(sheetRows);
@@ -1617,7 +1891,8 @@ async function loadSignalList() {
         ok: true,
         source: 'sheet',
         count: sheetRows.length,
-        error: ''
+        error: '',
+        recapMeta: sheetMeta
       };
     } catch (err) {
       const message = err?.message || 'Gagal mengambil Google Sheet';
@@ -1630,7 +1905,8 @@ async function loadSignalList() {
           ok: false,
           source: 'cache',
           count: cachedSheet.length,
-          error: message
+          error: message,
+          recapMeta: null
         };
       } else {
         state.sheetStatus = {
@@ -1638,7 +1914,8 @@ async function loadSignalList() {
           ok: false,
           source: 'default',
           count: baseSignals.length,
-          error: message
+          error: message,
+          recapMeta: null
         };
       }
     }
@@ -1648,7 +1925,8 @@ async function loadSignalList() {
       ok: true,
       source: 'default',
       count: baseSignals.length,
-      error: ''
+      error: '',
+      recapMeta: null
     };
   }
 
@@ -1662,7 +1940,9 @@ async function loadSignalList() {
       TP: item.TP,
       SL: item.SL,
       StartDate: item.StartDate,
-      Period: item.Period
+      Period: item.Period,
+      Status: item.Status,
+      Analysis: item.Analysis
     };
     return overrides[item.id]
       ? { ...item, ...overrides[item.id], hasOverride: true, _sheetOrig: sheetOrig }
@@ -1785,6 +2065,7 @@ async function refreshData({ notifyArchived = true, notifySheetError = false } =
     persistQuotesCache();
 
     const didNotifyHit = evaluateAndPersistAll(notifyArchived);
+    void maybeBootstrapRecapSheet();
     const offline = !navigator.onLine;
 
     if (entries.length === 0 && failCount === 0) {
@@ -1964,11 +2245,46 @@ function bindEvents() {
       const item = state.signals[Number(btn.dataset.idx)];
       if (!item) return;
       const key = getSignalKey(item);
+      const origItem = item._sheetOrig || item;
+      const wasClosedInSheet = ['Target Archived', 'Hit Stoploss'].includes(normalizeSignalStatus(origItem?.Status));
       delete state.archivedMap[key];
       writeJSON(STORAGE_KEYS.archivedState, state.archivedMap);
       delete state.buyHitsMap[key];
       persistBuyHitsMap();
-      showToast(`Status ${item.Ticker} di-reset, dicek ulang terhadap harga terbaru`);
+      delete state.recapSyncMap[key];
+      persistRecapSyncMap();
+      item.Tab = 'Active';
+      item.Status = 'Ongoing';
+
+      if (isWebAppV19Ready() && !item.isCustom && wasClosedInSheet) {
+        const res = await postSheetAction(
+          {
+            action: 'reopen',
+            id: item.id || '',
+            matchTicker: origItem?.Ticker || item.Ticker || '',
+            matchYahooSymbol: origItem?.YahooSymbol || item.YahooSymbol || '',
+            matchEntry: origItem?.Entry ?? item.Entry ?? '',
+            matchTP: origItem?.TP ?? item.TP ?? '',
+            matchStartDate: origItem?.StartDate ?? item.StartDate ?? ''
+          },
+          { timeoutMs: 15000, allowNoCorsFallback: false }
+        );
+        if (res.ok) {
+          if (item._sheetOrig) {
+            item._sheetOrig.Tab = 'Active';
+            item._sheetOrig.Status = 'Ongoing';
+          }
+          showToast(
+            res.data?.recapAction === 'deleted'
+              ? `Status ${item.Ticker} di-reset ke Ongoing & dihapus dari Recap`
+              : `Status ${item.Ticker} di-reset ke Ongoing di Signals`
+          );
+        } else {
+          showToast(`Reset lokal berhasil (gagal update Sheet: ${res.error || 'cek Apps Script'})`, 4000);
+        }
+      } else {
+        showToast(`Status ${item.Ticker} di-reset, dicek ulang terhadap harga terbaru`);
+      }
       renderIdeas();
       return;
     }
@@ -1986,32 +2302,44 @@ function bindEvents() {
       }
 
       const key = getSignalKey(item);
+      const origItem = item._sheetOrig || item;
       delete state.archivedMap[key];
       writeJSON(STORAGE_KEYS.archivedState, state.archivedMap);
       delete state.buyHitsMap[key];
       persistBuyHitsMap();
+      delete state.recapSyncMap[key];
+      persistRecapSyncMap();
       state.signals = state.signals.filter((s) => s.id !== item.id);
       renderIdeas();
 
       if (CONFIG.SHEET_WEBAPP_URL) {
-        try {
-          await fetch(CONFIG.SHEET_WEBAPP_URL, {
-            method: 'POST',
-            mode: 'no-cors',
-            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-            body: JSON.stringify({
-              action: 'delete',
-              id: item.id || '',
-              Ticker: item.Ticker || '',
-              YahooSymbol: item.YahooSymbol || '',
-              Entry: item.Entry || '',
-              TP: item.TP || '',
-              StartDate: item.StartDate || ''
-            })
-          });
-          showToast(`Sinyal ${tickerLabel} dihapus & disinkronkan ke Google Sheets`);
-        } catch (err) {
-          showToast(`Sinyal ${tickerLabel} dihapus lokal (gagal hapus di Sheet)`);
+        const res = await postSheetAction(
+          {
+            action: 'delete',
+            id: item.id || '',
+            Ticker: origItem?.Ticker || item.Ticker || '',
+            YahooSymbol: origItem?.YahooSymbol || item.YahooSymbol || '',
+            Entry: origItem?.Entry ?? item.Entry ?? '',
+            TP: origItem?.TP ?? item.TP ?? '',
+            StartDate: origItem?.StartDate ?? item.StartDate ?? '',
+            matchTicker: origItem?.Ticker || item.Ticker || '',
+            matchYahooSymbol: origItem?.YahooSymbol || item.YahooSymbol || '',
+            matchEntry: origItem?.Entry ?? item.Entry ?? '',
+            matchTP: origItem?.TP ?? item.TP ?? '',
+            matchStartDate: origItem?.StartDate ?? item.StartDate ?? ''
+          },
+          { timeoutMs: 15000, allowNoCorsFallback: true }
+        );
+        if (res.ok) {
+          showToast(
+            res.data?.recapAction === 'deleted'
+              ? `Sinyal ${tickerLabel} dihapus dari Signals & Recap`
+              : `Sinyal ${tickerLabel} dihapus dari Google Sheets`
+          );
+        } else if (res.sentNoCors) {
+          showToast(`Hapus ${tickerLabel} dikirim tanpa konfirmasi — cek Google Sheets`, 4000);
+        } else {
+          showToast(`Sinyal ${tickerLabel} dihapus lokal (${res.error || 'gagal hapus di Sheet'})`, 4000);
         }
       } else {
         showToast(`Sinyal ${tickerLabel} dihapus`);
@@ -2227,8 +2555,41 @@ function bindEvents() {
       if (editId) {
         const existingItem = state.signals.find((s) => s.id === editId);
         const origItem = existingItem?._sheetOrig || existingItem;
+        const prevArch = state.archivedMap[editId] || null;
         const clearPeriod = Boolean(periodCleared && !period);
         const finalPeriod = period || (clearPeriod ? '' : (origItem?.Period || existingItem?.Period || ''));
+        const isClosedEdit = status === 'Target Archived' || status === 'Hit Stoploss';
+        const sameClosedLevels =
+          prevArch &&
+          normalizeSignalStatus(prevArch.status) === status &&
+          String(prevArch.entryLevel ?? '') === String(entry) &&
+          String(prevArch.tpLevel ?? '') === String(tp) &&
+          String(prevArch.slLevel ?? '') === (Number.isFinite(sl) ? String(sl) : '');
+        const editTargetInfo = status === 'Target Archived'
+          ? pickManualFinalTarget(fields, isLong)
+          : { label: 'SL', price: sl };
+        const recapMetaFields = isClosedEdit
+          ? sameClosedLevels
+            ? {
+                EffectiveAvg: Number.isFinite(prevArch.effectiveAvg) ? String(prevArch.effectiveAvg) : String(entry),
+                TargetLevel: Number.isFinite(prevArch.targetLevel)
+                  ? String(prevArch.targetLevel)
+                  : (Number.isFinite(editTargetInfo.price) ? String(editTargetInfo.price) : ''),
+                HitTargetLabel: prevArch.hitTargetLabel || editTargetInfo.label,
+                HitPrice: Number.isFinite(prevArch.hitPrice) ? String(prevArch.hitPrice) : '',
+                HitAt: prevArch.hitAt || Date.now(),
+                HitReason: prevArch.hitReason || (status === 'Target Archived' ? 'TP' : 'SL')
+              }
+            : {
+                EffectiveAvg: String(entry),
+                TargetLevel: Number.isFinite(editTargetInfo.price) ? String(editTargetInfo.price) : '',
+                HitTargetLabel: editTargetInfo.label,
+                HitPrice: '',
+                HitAt: Date.now(),
+                HitReason: 'Manual'
+              }
+          : {};
+
         if (existingItem?.isCustom) {
           const updatedCustom = loadCustomSignals().map((c) =>
             c.id === editId ? { ...c, ...fields, Period: period || (clearPeriod ? '' : c.Period) } : c
@@ -2243,65 +2604,52 @@ function bindEvents() {
         writeJSON(STORAGE_KEYS.archivedState, state.archivedMap);
         delete state.buyHitsMap[editId];
         persistBuyHitsMap();
+        delete state.recapSyncMap[editId];
+        persistRecapSyncMap();
         closeAddSignalModal();
 
         if (isAdminMode && CONFIG.SHEET_WEBAPP_URL) {
-          const updateBody = JSON.stringify({
-            action: 'update',
-            id: editId,
-            Tab: status === 'Target Archived' ? 'Archived' : status === 'Hit Stoploss' ? 'Stoploss' : (origItem?.Tab || existingItem?.Tab || 'Active'),
-            ...fields,
-            Period: finalPeriod,
-            clearPeriod,
-            matchTicker: origItem?.Ticker || existingItem?.Ticker || '',
-            matchYahooSymbol: origItem?.YahooSymbol || existingItem?.YahooSymbol || '',
-            matchEntry: origItem?.Entry ?? existingItem?.Entry ?? '',
-            matchTP: origItem?.TP ?? existingItem?.TP ?? '',
-            matchStartDate: origItem?.StartDate ?? existingItem?.StartDate ?? ''
-          });
+          const res = await postSheetAction(
+            {
+              action: 'update',
+              id: editId,
+              Tab: status === 'Target Archived' ? 'Archived' : status === 'Hit Stoploss' ? 'Stoploss' : 'Active',
+              ...fields,
+              ...recapMetaFields,
+              Period: finalPeriod,
+              clearPeriod,
+              matchTicker: origItem?.Ticker || existingItem?.Ticker || '',
+              matchYahooSymbol: origItem?.YahooSymbol || existingItem?.YahooSymbol || '',
+              matchEntry: origItem?.Entry ?? existingItem?.Entry ?? '',
+              matchTP: origItem?.TP ?? existingItem?.TP ?? '',
+              matchStartDate: origItem?.StartDate ?? existingItem?.StartDate ?? ''
+            },
+            { timeoutMs: 18000, allowNoCorsFallback: true }
+          );
           let sheetUpdated = false;
-          try {
-            const resp = await fetch(CONFIG.SHEET_WEBAPP_URL, {
-              method: 'POST',
-              redirect: 'follow',
-              headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-              body: updateBody
-            });
-            const text = await resp.text();
-            let result = null;
-            try {
-              result = JSON.parse(text);
-            } catch {
-              result = null;
+          if (res.ok && res.data) {
+            sheetUpdated = true;
+            const result = res.data;
+            const overrides = loadSignalOverrides();
+            if (overrides[editId]) {
+              delete overrides[editId];
+              writeJSON(STORAGE_KEYS.signalOverrides, overrides);
             }
-            if (resp.ok && result && result.ok) {
-              sheetUpdated = true;
-              const overrides = loadSignalOverrides();
-              if (overrides[editId]) {
-                delete overrides[editId];
-                writeJSON(STORAGE_KEYS.signalOverrides, overrides);
-              }
-              const savedInfo = result.row
-                ? ` (baris ${result.row}${result.savedPeriod ? `: ${result.savedPeriod}` : ''})`
-                : '';
-              showToast(`Sinyal ${fields.Ticker} tersimpan di Google Sheets${savedInfo}`);
-            } else if (result && result.ok === false) {
-              showToast(`Gagal update Sheet: ${result.error || 'baris tidak ditemukan'}`, 4500);
+            const recapLabel = result.recapSheet || CONFIG.RECAP_SHEET_NAME || 'Recap';
+            const savedInfo = result.row
+              ? ` (baris ${result.row}${result.savedPeriod ? `: ${result.savedPeriod}` : ''})`
+              : '';
+            if (result.recapAction === 'inserted' || result.recapAction === 'updated') {
+              showToast(`Sinyal ${fields.Ticker} tersimpan di Signals & ${recapLabel}${savedInfo}`);
+            } else if (result.recapAction === 'deleted') {
+              showToast(`Sinyal ${fields.Ticker} diperbarui ke ${status} & dihapus dari ${recapLabel}`);
             } else {
-              showToast('Respons Apps Script tidak valid — cek Deploy New version & akses Anyone', 4500);
+              showToast(`Sinyal ${fields.Ticker} tersimpan di Google Sheets${savedInfo}`);
             }
-          } catch (err) {
-            try {
-              await fetch(CONFIG.SHEET_WEBAPP_URL, {
-                method: 'POST',
-                mode: 'no-cors',
-                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-                body: updateBody
-              });
-              showToast(`Update ${fields.Ticker} dikirim tanpa konfirmasi respons — cek Google Sheets`, 4200);
-            } catch {
-              showToast(`Sinyal ${fields.Ticker} diperbarui lokal (gagal terhubung ke Sheet)`, 4000);
-            }
+          } else if (res.sentNoCors) {
+            showToast(`Update ${fields.Ticker} dikirim tanpa konfirmasi respons — cek Google Sheets`, 4200);
+          } else {
+            showToast(res.invalidResponse ? res.error : `Gagal update Sheet: ${res.error || 'baris tidak ditemukan'}`, 4500);
           }
           if (sheetUpdated) {
             await new Promise((r) => setTimeout(r, 600));
@@ -2329,15 +2677,37 @@ function bindEvents() {
 
       // Kirim ke Google Sheets saja jika SHEET_WEBAPP_URL aktif (hindari duplikat lokal + Sheet)
       if (isAdminMode && CONFIG.SHEET_WEBAPP_URL) {
-        try {
-          await fetch(CONFIG.SHEET_WEBAPP_URL, {
-            method: 'POST',
-            mode: 'no-cors',
-            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-            body: JSON.stringify(newSignal)
-          });
+        const isClosedNew = status === 'Target Archived' || status === 'Hit Stoploss';
+        const newTargetInfo = status === 'Target Archived'
+          ? pickManualFinalTarget(fields, isLong)
+          : { label: 'SL', price: sl };
+        const res = await postSheetAction(
+          {
+            action: 'add',
+            ...newSignal,
+            ...(isClosedNew
+              ? {
+                  EffectiveAvg: String(entry),
+                  TargetLevel: Number.isFinite(newTargetInfo.price) ? String(newTargetInfo.price) : '',
+                  HitTargetLabel: newTargetInfo.label,
+                  HitAt: Date.now(),
+                  HitReason: 'Manual'
+                }
+              : {})
+          },
+          { timeoutMs: 18000, allowNoCorsFallback: true }
+        );
+        if (res.ok && res.data) {
+          const recapLabel = res.data.recapSheet || CONFIG.RECAP_SHEET_NAME || 'Recap';
+          showToast(
+            res.data.recapRow
+              ? `Target ${yahooSymbol} tersimpan di Signals & ${recapLabel}!`
+              : `Target ${yahooSymbol} tersimpan di Google Sheets${res.data.row ? ` (baris ${res.data.row})` : ''}!`
+          );
+          await new Promise((r) => setTimeout(r, 500));
+        } else if (res.sentNoCors) {
           showToast(`Target ${yahooSymbol} dikirim ke Google Sheets!`);
-        } catch (err) {
+        } else {
           // Fallback simpan lokal HANYA jika gagal kirim ke Sheet
           const custom = [newSignal, ...loadCustomSignals()];
           writeJSON(STORAGE_KEYS.customSignals, custom);
