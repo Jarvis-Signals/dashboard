@@ -21,8 +21,8 @@ Aplikasi web & **PWA (Progressive Web App)** responsif yang mengambil data harga
 - **Grafik Cumulative Signal vs IHSG (`js/perf-chart.js`)**: membandingkan kurva kumulatif **Signal** vs **IHSG (`^JKSE`)** lengkap dengan nilai **Alpha**, rentang waktu `1W`, `1M`, `3M`, `YTD`, `1Y`, `All`, metode hitung **`Sum %`** vs **`Compound`**, opsi **`+ Floating`** (menyertakan sinyal aktif), toggle seri pada legenda, serta tombol **Minimize/Tampilkan** yang tersimpan di `localStorage`.
 - **Tanda `✓ Hit` Area Buy**: menandai otomatis tahap **`Buy 1 / Entry`**, **`Buy 2`**, dan **`Buy 3`** saat tersentuh harga, lengkap dengan highlight kartu dan penyimpanan di `localStorage`.
 - **Validasi Hit SL 1 Tick**: dengan `SL_REQUIRE_BREAK_ONE_TICK: true` di `js/config.js`, sinyal IDX baru dinyatakan **`Hit Stoploss`** jika harga **menembus 1 tick di bawah area SL** sesuai fraksi harga BEI (untuk saham non-IDX wajib `< SL`).
-- **Copy Plan (Teks & Signal Card PNG)**: tombol **`Copy Plan ▾`** (atau ikon **`Copy`** di footer khusus kartu ber-`ActionURL`) membuka menu 2 pilihan — **Copy Text** (ringkasan teks plan) dan **Copy Signal Card** (render kartu PNG tajam via Canvas 2D lokal mengikuti tema gelap/terang lengkap dengan logo **Folk Trader** & timestamp salin WIB, otomatis fallback unduh PNG jika browser membatasi clipboard gambar).
-- **Siap PWA & Offline**: Service Worker (`dti-shell-v31`), cache harga offline di `localStorage`, tombol Install, panduan iOS Safari, dan branding **Folk Trader (`build by Folk Trader @2026`)**.
+- **Copy Plan (Teks & Signal Card PNG)**: tombol **`Copy Plan ▾`** (atau ikon **`Copy`** di footer khusus kartu ber-`ActionURL`) membuka menu 2 pilihan — **Copy Text** (ringkasan teks plan) dan **Copy Signal Card** (render kartu PNG tajam via Canvas 2D lokal mengikuti tema gelap/terang lengkap dengan logo emiten Stockbit via proxy CORS Cloudflare Worker, tanpa sub-teks `XXXX.JK`, logo **Folk Trader**, & timestamp salin WIB; otomatis fallback unduh PNG jika browser membatasi clipboard gambar).
+- **Siap PWA & Offline**: Service Worker (`dti-shell-v32`), cache harga offline di `localStorage`, tombol Install, panduan iOS Safari, dan branding **Folk Trader (`build by Folk Trader @2026`)**.
 
 ## Struktur Folder
 ```text
@@ -49,7 +49,7 @@ Aplikasi web & **PWA (Progressive Web App)** responsif yang mengambil data harga
 │   ├── perf-chart.js
 │   ├── app.js
 │   └── calculator.js
-├── worker/yahoo-proxy.js     # Proxy CORS Cloudflare Worker (gratis)
+├── worker/yahoo-proxy.js     # Proxy CORS Yahoo Finance & Logo Stockbit (Cloudflare Worker)
 └── tools/generate-icons.html
 ```
 

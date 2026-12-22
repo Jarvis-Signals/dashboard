@@ -69,6 +69,17 @@ function getCleanProxyBase() {
   return String(CONFIG.YAHOO_PROXY_URL || '').trim().replace(/\/+$/, '');
 }
 
+/**
+ * URL proxy CORS untuk logo emiten Stockbit (dibutuhkan agar Canvas 2D
+ * saat Copy Signal Card tidak gagal karena CORS / tainted canvas).
+ */
+export function buildStockbitLogoProxyUrl(code) {
+  if (!isYahooProxyConfigured()) return '';
+  const clean = String(code || '').trim().toUpperCase();
+  if (!/^[A-Z0-9]{1,10}$/.test(clean)) return '';
+  return `${getCleanProxyBase()}/?logo=${encodeURIComponent(clean)}`;
+}
+
 async function fetchWithTimeout(url, options = {}, timeoutMs = 10000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);

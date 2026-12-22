@@ -8,14 +8,18 @@
  * 4. Salin URL worker Anda (misal: https://dti-yahoo-proxy.username.workers.dev)
  * 5. Tempel URL tersebut ke YAHOO_PROXY_URL di file js/config.js
  *
- * Keamanan: Proxy ini HANYA mengizinkan GET ke endpoint /v8/finance/chart/ milik
- * query1.finance.yahoo.com dan query2.finance.yahoo.com (bukan open proxy).
+ * Keamanan: Proxy ini HANYA mengizinkan GET ke:
+ * - /v8/finance/chart/ milik query1/query2.finance.yahoo.com (?symbol=...)
+ * - /logos/companies/<TICKER>.png milik assets.stockbit.com (?logo=...)
+ * (bukan open proxy).
  */
 
 const ALLOWED_ORIGIN = '*'; // Bisa diganti ke 'https://username.github.io' agar lebih ketat
 const ALLOWED_RANGES = new Set(['1d', '5d', '1mo', '3mo', '6mo', '1y', '2y', '5y', 'ytd', 'max']);
 const ALLOWED_INTERVALS = new Set(['1m', '2m', '5m', '15m', '30m', '60m', '90m', '1h', '1d', '5d', '1wk', '1mo', '3mo']);
 const SYMBOL_REGEX = /^[A-Z0-9^._=-]{1,20}$/;
+const LOGO_CODE_REGEX = /^[A-Z0-9]{1,10}$/;
+const STOCKBIT_LOGO_BASE = 'https://assets.stockbit.com/logos/companies/';
 
 function corsHeaders(extra = {}) {
   return {
@@ -23,6 +27,7 @@ function corsHeaders(extra = {}) {
     'Access-Control-Allow-Methods': 'GET, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type',
     'Access-Control-Max-Age': '86400',
+    'Cross-Origin-Resource-Policy': 'cross-origin',
     ...extra
   };
 }
@@ -61,6 +66,39 @@ async function fetchFromYahoo(pathAndQuery) {
   return lastResponse;
 }
 
+async function handleStockbitLogo(codeRaw) {
+  const code = (codeRaw || '').trim().toUpperCase();
+  if (!LOGO_CODE_REGEX.test(code)) {
+    return jsonResponse({ error: 'Invalid logo code format' }, 400);
+  }
+
+  const targetUrl = `${STOCKBIT_LOGO_BASE}${encodeURIComponent(code)}.png`;
+  const res = await fetch(targetUrl, {
+    headers: {
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      'Accept': 'image/png,image/webp,image/avif,image/*,*/*;q=0.8'
+    },
+    cf: { cacheTtl: 86400, cacheEverything: true }
+  });
+
+  if (!res.ok) {
+    return jsonResponse({ error: `Logo upstream HTTP ${res.status}` }, res.status === 404 ? 404 : 502);
+  }
+
+  const contentType = (res.headers.get('Content-Type') || '').toLowerCase();
+  if (!contentType.startsWith('image/')) {
+    return jsonResponse({ error: 'Upstream response is not an image' }, 502);
+  }
+
+  return new Response(res.body, {
+    status: 200,
+    headers: corsHeaders({
+      'Content-Type': contentType,
+      'Cache-Control': 'public, max-age=86400, s-maxage=86400'
+    })
+  });
+}
+
 export default {
   async fetch(request) {
     if (request.method === 'OPTIONS') {
@@ -72,14 +110,24 @@ export default {
     }
 
     const reqUrl = new URL(request.url);
+    const logoParam = reqUrl.searchParams.get('logo');
+    if (logoParam !== null) {
+      try {
+        return await handleStockbitLogo(logoParam);
+      } catch (err) {
+        return jsonResponse({ error: 'Logo proxy fetch failed', detail: String(err?.message || err) }, 502);
+      }
+    }
+
     const symbolRaw = (reqUrl.searchParams.get('symbol') || '').trim().toUpperCase();
 
     if (!symbolRaw) {
       return jsonResponse(
         {
           ok: true,
-          service: 'Folk Trader Yahoo Finance Chart Proxy',
-          usage: '/?symbol=ADRO.JK&range=1mo&interval=1d'
+          service: 'Folk Trader Yahoo Finance & Logo CORS Proxy',
+          usage: '/?symbol=ADRO.JK&range=1mo&interval=1d',
+          logo_usage: '/?logo=BBCA'
         },
         200,
         60

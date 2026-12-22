@@ -11,6 +11,7 @@ import {
   resolveYahooSymbol,
   buildYahooFinanceUrl,
   buildStockbitLogoUrl,
+  resolveStockbitLogoCode,
   resolveTickerLogo,
   normalizeSignalStatus,
   getStatusBadgeClass,
@@ -31,6 +32,7 @@ import {
 import { renderCumulativePerfChart, invalidateIhsgCache } from './perf-chart.js';
 import {
   isYahooProxyConfigured,
+  buildStockbitLogoProxyUrl,
   isSheetConfigured,
   isSheetWebAppConfigured,
   getLastSheetMeta,
@@ -222,6 +224,7 @@ let copyPopoverEl = null;
 let copyPopoverTrigger = null;
 let copyPopoverIdx = -1;
 let brandLogoPromise = null;
+const tickerLogoCache = new Map();
 
 // ========================================================
 // Theme, Scroll Lock & Helpers
@@ -1580,7 +1583,7 @@ function buildCopyPlanText(item) {
       ? ` | Avg: ${formatPrice(evalInfo.effectiveAvg, '-', cur)}`
       : '';
   const planTargets = getSignalTargets(item).map((t) => `${t.label}: ${formatPrice(t.price, t.raw, cur)}`).join(' | ');
-  const displayTicker = item.Ticker || symbol.replace(/\.JK$/i, '');
+  const displayTicker = String(item.Ticker || symbol).trim().replace(/\.JK$/i, '');
   const plan = `${displayTicker} | ${planBuys}${avgPart} | ${planTargets} | SL: ${formatPrice(parsePrice(item.SL), item.SL, cur)} | Status: ${evalInfo.status}`;
   return { plan, displayTicker };
 }
@@ -1762,7 +1765,7 @@ function drawVectorIcon(ctx, type, cx, cy, size, color) {
   ctx.restore();
 }
 
-function loadImageForCanvas(url, { crossOrigin = null, timeoutMs = 1500 } = {}) {
+function loadImageForCanvas(url, { crossOrigin = null, referrerPolicy = 'no-referrer', timeoutMs = 2000 } = {}) {
   if (!url) return Promise.resolve(null);
   return new Promise((resolve) => {
     const img = new Image();
@@ -1777,6 +1780,7 @@ function loadImageForCanvas(url, { crossOrigin = null, timeoutMs = 1500 } = {}) 
     };
     const timer = setTimeout(() => finish(null), timeoutMs);
     if (crossOrigin) img.crossOrigin = crossOrigin;
+    if (referrerPolicy) img.referrerPolicy = referrerPolicy;
     img.decoding = 'async';
     img.onload = () => {
       finish(img.naturalWidth > 0 && img.naturalHeight > 0 ? img : null);
@@ -1784,6 +1788,69 @@ function loadImageForCanvas(url, { crossOrigin = null, timeoutMs = 1500 } = {}) 
     img.onerror = () => finish(null);
     img.src = url;
   });
+}
+
+function withCorsCacheKey(url) {
+  try {
+    const parsed = new URL(url);
+    if (!parsed.searchParams.has('t_cors')) {
+      parsed.searchParams.set('t_cors', '1');
+    }
+    return parsed.toString();
+  } catch {
+    return url;
+  }
+}
+
+async function loadTickerLogoForCanvas(data) {
+  const cacheKey = [data.logoCode, data.logoSrc, data.logoFallback, data.proxyLogoUrl]
+    .filter(Boolean)
+    .join('|');
+  if (!cacheKey) return null;
+
+  const cached = tickerLogoCache.get(cacheKey);
+  if (cached) return cached;
+
+  const promise = (async () => {
+    const isStockbitSrc = /^https:\/\/assets\.stockbit\.com\/logos\/companies\//i.test(data.logoSrc || '');
+    const attempts = [];
+    const addAttempt = (url, timeoutMs) => {
+      if (url && !attempts.some((a) => a.url === url)) {
+        attempts.push({ url, timeoutMs });
+      }
+    };
+
+    if (isStockbitSrc) {
+      // Prioritaskan proxy Cloudflare Worker (mengirim header CORS & bebas bentrok cache <img>)
+      addAttempt(data.proxyLogoUrl, 3000);
+      // Cadangan direct dengan query unik agar tidak memakai ulang cache non-CORS milik <img>
+      addAttempt(withCorsCacheKey(data.logoSrc), 1800);
+    } else {
+      addAttempt(data.logoSrc, 2000);
+      addAttempt(data.proxyLogoUrl, 3000);
+      if (data.logoFallback) {
+        addAttempt(withCorsCacheKey(data.logoFallback), 1800);
+      }
+    }
+
+    for (const attempt of attempts) {
+      const img = await loadImageForCanvas(attempt.url, {
+        crossOrigin: 'anonymous',
+        referrerPolicy: 'no-referrer',
+        timeoutMs: attempt.timeoutMs
+      });
+      if (img) return img;
+    }
+    return null;
+  })();
+
+  tickerLogoCache.set(cacheKey, promise);
+  const resolved = await promise;
+  if (!resolved) {
+    // Jangan kunci hasil gagal agar percobaan berikutnya (mis. setelah worker di-update / online) bisa berhasil
+    tickerLogoCache.delete(cacheKey);
+  }
+  return resolved;
 }
 
 function getBrandLogoImage() {
@@ -1827,7 +1894,7 @@ function buildSignalCardData(item, copiedAtMs) {
   const slPct = calcPct(avgNum, slNum);
   const rr = calcRR(avgNum, tpNum, slNum);
   const cur = quote?.currency || (symbol.endsWith('.JK') ? 'IDR' : '');
-  const displayTicker = item.Ticker || symbol.replace(/\.JK$/i, '');
+  const displayTicker = String(item.Ticker || symbol).trim().replace(/\.JK$/i, '');
   const initials = (displayTicker || '??').slice(0, 2).toUpperCase();
   const hasQuote = Boolean(quote && Number.isFinite(quote.price));
 
@@ -1930,12 +1997,14 @@ function buildSignalCardData(item, copiedAtMs) {
           : 'primary';
 
   const { src: logoSrc, fallbackSrc: logoFallback } = resolveTickerLogo(item);
-  const subSymbol = symbol && symbol.toUpperCase() !== displayTicker.toUpperCase() ? symbol : '';
+  const logoCode = resolveStockbitLogoCode(item);
+  const proxyLogoUrl = buildStockbitLogoProxyUrl(logoCode);
 
   return {
     displayTicker,
-    subSymbol,
     initials,
+    logoCode,
+    proxyLogoUrl,
     logoSrc,
     logoFallback,
     rr,
@@ -2002,7 +2071,7 @@ function paintSignalCard(ctx, data, tokens, { tickerImg = null, brandImg = null,
   let y = y0;
 
   // Hitung tinggi tiap blok lebih dulu agar clip/border kartu presisi di satu kali jalan
-  const headerH = data.subSymbol ? 56 : 52;
+  const headerH = 52;
 
   let bannerLines = [];
   let bannerH = 0;
@@ -2121,23 +2190,14 @@ function paintSignalCard(ctx, data, tokens, { tickerImg = null, brandImg = null,
     ctx.fillText(data.rr, pillX + pillW / 2, pillY + pillH / 2 + 0.5);
   }
 
-  // Ticker & YahooSymbol
+  // Ticker bersih (tanpa akhiran XXXX.JK)
   const textX = avatarCx + avatarR + 10;
   const maxTickerW = innerW - avatarR * 2 - 10 - rrReservedW;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  if (data.subSymbol) {
-    ctx.fillStyle = tokens.textMain;
-    ctx.font = `700 15.5px ${CARD_FONT_FAMILY}`;
-    ctx.fillText(truncateCanvasText(ctx, data.displayTicker, maxTickerW), textX, y + headerH / 2 - 7);
-    ctx.fillStyle = tokens.textMuted;
-    ctx.font = `500 10.5px ${CARD_FONT_FAMILY}`;
-    ctx.fillText(truncateCanvasText(ctx, data.subSymbol, maxTickerW), textX, y + headerH / 2 + 9);
-  } else {
-    ctx.fillStyle = tokens.textMain;
-    ctx.font = `700 16px ${CARD_FONT_FAMILY}`;
-    ctx.fillText(truncateCanvasText(ctx, data.displayTicker, maxTickerW), textX, y + headerH / 2 + 0.5);
-  }
+  ctx.fillStyle = tokens.textMain;
+  ctx.font = `700 16px ${CARD_FONT_FAMILY}`;
+  ctx.fillText(truncateCanvasText(ctx, data.displayTicker, maxTickerW), textX, y + headerH / 2 + 0.5);
 
   y += headerH;
   ctx.strokeStyle = tokens.border;
@@ -2540,15 +2600,7 @@ async function renderSignalCardBlob(item, copiedAtMs) {
   }
 
   const brandImgPromise = getBrandLogoImage();
-  const tickerImgPromise = (async () => {
-    if (!data.logoSrc) return null;
-    const primaryImg = await loadImageForCanvas(data.logoSrc, { crossOrigin: 'anonymous', timeoutMs: 1400 });
-    if (primaryImg) return primaryImg;
-    if (data.logoFallback && data.logoFallback !== data.logoSrc) {
-      return loadImageForCanvas(data.logoFallback, { crossOrigin: 'anonymous', timeoutMs: 1200 });
-    }
-    return null;
-  })();
+  const tickerImgPromise = loadTickerLogoForCanvas(data);
 
   const [brandImg, tickerImg] = await Promise.all([brandImgPromise, tickerImgPromise]);
 
@@ -2907,7 +2959,7 @@ function createCardMarkup(entry, idx) {
         : '';
 
   const hasActionUrl = Boolean(safeUrl(item.ActionURL));
-  const safeTickerLabel = escapeHtml(item.Ticker || symbol.replace(/\.JK$/i, ''));
+  const safeTickerLabel = escapeHtml(String(item.Ticker || symbol).trim().replace(/\.JK$/i, ''));
 
   return `
     <article class="idea-card ${cardStateClass}" data-key="${uniqueKey}">
