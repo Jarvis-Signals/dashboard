@@ -1,8 +1,10 @@
 import { fetchYahooChart, isYahooProxyConfigured } from './api.js';
-import { parsePrice } from './utils.js';
+import { escapeHtml, parsePrice, parseStartTimestampSec } from './utils.js';
 
+// Semua yahooRange wajib termasuk di ALLOWED_RANGES worker/yahoo-proxy.js:
+// 1d, 5d, 1mo, 3mo, 6mo, 1y, 2y, 5y, ytd, max
 const RANGES = [
-  { id: '1W', label: '1W', yahooRange: '10d', days: 7 },
+  { id: '1W', label: '1W', yahooRange: '1mo', days: 7 },
   { id: '1M', label: '1M', yahooRange: '1mo', days: 30 },
   { id: '3M', label: '3M', yahooRange: '3mo', days: 90 },
   { id: 'YTD', label: 'YTD', yahooRange: 'ytd', days: null },
@@ -11,139 +13,247 @@ const RANGES = [
 ];
 
 const SERIES_META = [
-  { key: 'portfolio', label: 'Portfolio', color: '#22c55e' },
-  { key: 'ihsg', label: 'IHSG', color: '#64748b' },
   { key: 'signal', label: 'Signal', color: '#f59e0b' },
+  { key: 'ihsg', label: 'IHSG', color: '#64748b' },
 ];
 
+const IHSG_SYMBOL = '^JKSE';
+const IHSG_STORAGE_KEY = 'dti_ihsg_cache_v1';
+const IHSG_TTL_MS = 5 * 60 * 1000;
+const WIB_OFFSET_SEC = 7 * 3600;
+
 const SVG_W = 640;
-const SVG_H = 190;
-const PAD_L = 48;
+const SVG_H = 196;
+const PAD_L = 50;
 const PAD_R = 14;
 const PAD_T = 14;
 const PAD_B = 24;
 
 const state = {
   range: '1M',
-  visible: { portfolio: true, ihsg: true, signal: true },
-  ihsgCache: new Map(), // yahooRange -> { points: [{ t, day, close }], source: 'yahoo'|'fallback' }
+  calcMode: 'sum',       // 'sum' (cocok dengan Net Winrate) | 'compound' (majemuk)
+  includeActive: false,  // false = closed only | true = closed + floating Ongoing/Hold
+  visible: { signal: true, ihsg: true },
+  ihsgCache: new Map(),  // yahooRange -> { points, source, fetchedAt }
   lastScope: [],
-  rendered: null, // { timeline, series, source }
+  rendered: null,        // { timeline, series, source, meta, geom }
   hoverIdx: null,
   renderToken: 0,
+  isFetching: false,
 };
 
-function formatShortSignedPct(val) {
+function formatSignedPct(val, digits = 1) {
   if (!Number.isFinite(val)) return '-';
-  return `${val >= 0 ? '+' : ''}${val.toFixed(1)}%`;
+  const rounded = Math.abs(val) < 0.005 ? 0 : val;
+  return `${rounded >= 0 ? '+' : ''}${rounded.toFixed(digits)}%`;
 }
 
-function toDayKey(sec) {
-  const d = new Date(sec * 1000);
+function toWibDayKey(sec) {
+  if (!Number.isFinite(sec)) return '';
+  const d = new Date((sec + WIB_OFFSET_SEC) * 1000);
   const y = d.getUTCFullYear();
   const m = String(d.getUTCMonth() + 1).padStart(2, '0');
   const day = String(d.getUTCDate()).padStart(2, '0');
   return `${y}-${m}-${day}`;
 }
 
-function parseCandleTimestamp(val) {
-  if (Number.isFinite(val)) return Math.floor(val);
-  if (typeof val === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(val)) {
-    const ms = Date.parse(`${val}T00:00:00Z`);
-    if (Number.isFinite(ms)) return Math.floor(ms / 1000);
-  }
-  return NaN;
+function formatDayShort(dayKey) {
+  if (!dayKey || !/^\d{4}-\d{2}-\d{2}$/.test(dayKey)) return dayKey || '-';
+  const [y, m, d] = dayKey.split('-');
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+  return `${Number(d)} ${months[Number(m) - 1] || m} ${y.slice(2)}`;
+}
+
+function parseDayKeyToSec(dayKey) {
+  if (typeof dayKey !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dayKey)) return NaN;
+  const ms = Date.parse(`${dayKey}T09:00:00Z`);
+  return Number.isFinite(ms) ? Math.floor(ms / 1000) : NaN;
 }
 
 function getRangeCutoffSec(rangeId, latestSec) {
-  const nowSec = latestSec || Math.floor(Date.now() / 1000);
+  const nowSec = Number.isFinite(latestSec) ? latestSec : Math.floor(Date.now() / 1000);
   if (rangeId === 'ALL') return 0;
   if (rangeId === 'YTD') {
-    const d = new Date(nowSec * 1000);
-    return Math.floor(Date.UTC(d.getUTCFullYear(), 0, 1) / 1000);
+    const d = new Date((nowSec + WIB_OFFSET_SEC) * 1000);
+    return Math.floor(Date.UTC(d.getUTCFullYear(), 0, 1) / 1000) - WIB_OFFSET_SEC;
   }
   const spec = RANGES.find((r) => r.id === rangeId);
   if (!spec || !spec.days) return 0;
   return nowSec - spec.days * 86400;
 }
 
+function loadIhsgStorage() {
+  try {
+    const raw = localStorage.getItem(IHSG_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveIhsgStorage(yahooRange, points) {
+  try {
+    const store = loadIhsgStorage();
+    store[yahooRange] = { points, savedAt: Date.now() };
+    localStorage.setItem(IHSG_STORAGE_KEY, JSON.stringify(store));
+  } catch {
+    // Abaikan jika storage penuh / diblokir
+  }
+}
+
 function buildSyntheticTimeline(rangeId) {
   const nowSec = Math.floor(Date.now() / 1000);
   const spec = RANGES.find((r) => r.id === rangeId) || RANGES[1];
-  const count = spec.id === '1W' ? 7 : spec.id === '1M' ? 22 : spec.id === '3M' ? 45 : 60;
-  const step = spec.id === '1W' ? 86400 : spec.id === '1M' ? 86400 * 1.35 : 86400 * 2.5;
-  const startSec = nowSec - (count - 1) * step;
+  const count =
+    spec.id === '1W' ? 5 :
+    spec.id === '1M' ? 22 :
+    spec.id === '3M' ? 60 :
+    spec.id === 'YTD' ? 45 :
+    spec.id === '1Y' ? 120 : 120;
+  const spanDays =
+    spec.id === '1W' ? 7 :
+    spec.id === '1M' ? 30 :
+    spec.id === '3M' ? 90 :
+    spec.id === 'YTD' ? 90 :
+    spec.id === '1Y' ? 365 : 540;
+
   const pts = [];
-  let ihsg = 7200;
+  const baseDay = new Date((nowSec + WIB_OFFSET_SEC) * 1000);
+  baseDay.setUTCHours(9, 0, 0, 0);
+  const endSec = Math.floor(baseDay.getTime() / 1000) - WIB_OFFSET_SEC;
+
+  const stepSec = Math.max(86400, Math.floor((spanDays * 86400) / Math.max(1, count - 1)));
   for (let i = 0; i < count; i++) {
-    const t = Math.floor(startSec + i * step);
-    const wave = Math.sin(i * 0.42) * 28 + Math.cos(i * 0.17) * 18 + i * 2.2;
-    ihsg = Math.max(6000, 7200 + wave);
-    pts.push({ t, day: toDayKey(t), close: ihsg });
+    const t = endSec - (count - 1 - i) * stepSec;
+    const wave = Math.sin(i * 0.38) * 32 + Math.cos(i * 0.16) * 20 + i * 2.1;
+    const close = Math.max(5800, 7200 + wave);
+    pts.push({ t, day: toWibDayKey(t), close });
   }
-  return pts;
+
+  const uniq = new Map();
+  for (const p of pts) uniq.set(p.day, p);
+  return [...uniq.values()].sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0));
 }
 
 function extractPointsFromParsedChart(parsed) {
-  // rawCandles selalu berisi timestamp Unix detik (ts), sedangkan candles memakai string YYYY-MM-DD pada interval 1d
   const raw = Array.isArray(parsed?.rawCandles) ? parsed.rawCandles : [];
-  if (raw.length >= 2) {
-    const pts = raw
-      .filter((c) => Number.isFinite(c?.ts) && Number.isFinite(c?.close) && c.close > 0)
-      .map((c) => ({ t: Math.floor(c.ts), day: toDayKey(c.ts), close: c.close }));
-    if (pts.length >= 2) return pts;
-  }
-
   const candles = Array.isArray(parsed?.candles) ? parsed.candles : [];
-  return candles
-    .map((c) => {
-      const t = parseCandleTimestamp(c?.time);
+  const byDay = new Map();
+
+  if (raw.length > 0 && raw.length === candles.length) {
+    for (let i = 0; i < raw.length; i++) {
+      const c = raw[i];
+      const day = typeof candles[i]?.time === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(candles[i].time)
+        ? candles[i].time
+        : toWibDayKey(c?.ts);
+      const t = Number.isFinite(c?.ts) ? Math.floor(c.ts) : parseDayKeyToSec(day);
+      if (day && Number.isFinite(t) && Number.isFinite(c?.close) && c.close > 0) {
+        byDay.set(day, { t, day, close: c.close });
+      }
+    }
+  } else if (raw.length >= 2) {
+    for (const c of raw) {
+      if (!Number.isFinite(c?.ts) || !Number.isFinite(c?.close) || c.close <= 0) continue;
+      const t = Math.floor(c.ts);
+      const day = toWibDayKey(t);
+      byDay.set(day, { t, day, close: c.close });
+    }
+  } else {
+    for (const c of candles) {
       const day = typeof c?.time === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(c.time)
         ? c.time
-        : Number.isFinite(t)
-          ? toDayKey(t)
+        : Number.isFinite(c?.time)
+          ? toWibDayKey(c.time)
           : '';
-      return { t, day, close: c?.close };
-    })
-    .filter((p) => Number.isFinite(p.t) && p.day && Number.isFinite(p.close) && p.close > 0);
+      const t = Number.isFinite(c?.time) ? Math.floor(c.time) : parseDayKeyToSec(day);
+      if (day && Number.isFinite(t) && Number.isFinite(c?.close) && c.close > 0) {
+        byDay.set(day, { t, day, close: c.close });
+      }
+    }
+  }
+
+  return [...byDay.values()].sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0));
 }
 
-async function getIhsgSeries(rangeId) {
+function getEarliestSignalSec(entries) {
+  let minSec = Infinity;
+  for (const entry of entries) {
+    const startSec = parseStartTimestampSec(entry?.item);
+    if (Number.isFinite(startSec) && startSec > 0 && startSec < minSec) minSec = startSec;
+    const hitMs = Number(entry?.evalInfo?.hitAt ?? entry?.archivedRecord?.hitAt);
+    if (Number.isFinite(hitMs) && hitMs > 0) {
+      const hitSec = Math.floor(hitMs / 1000);
+      if (hitSec < minSec) minSec = hitSec;
+    }
+  }
+  return Number.isFinite(minSec) ? minSec : null;
+}
+
+function resolveYahooRange(rangeId, entries) {
   const spec = RANGES.find((r) => r.id === rangeId) || RANGES[1];
-  const cacheKey = spec.yahooRange;
-  if (state.ihsgCache.has(cacheKey)) {
-    return state.ihsgCache.get(cacheKey);
+  if (rangeId === 'ALL') {
+    const earliest = getEarliestSignalSec(entries);
+    if (earliest && (Date.now() / 1000 - earliest) > 700 * 86400) {
+      return '5y';
+    }
+  }
+  return spec.yahooRange;
+}
+
+async function getIhsgSeries(rangeId, entries = []) {
+  const yahooRange = resolveYahooRange(rangeId, entries);
+  const now = Date.now();
+  const mem = state.ihsgCache.get(yahooRange);
+
+  if (mem && mem.source === 'yahoo' && (now - mem.fetchedAt) < IHSG_TTL_MS) {
+    return mem;
   }
 
   if (isYahooProxyConfigured()) {
     try {
-      const parsed = await fetchYahooChart('^JKSE', { range: spec.yahooRange, interval: '1d' });
-      const points = extractPointsFromParsedChart(parsed);
+      let parsed = await fetchYahooChart(IHSG_SYMBOL, { range: yahooRange, interval: '1d' });
+      let points = extractPointsFromParsedChart(parsed);
+
+      if (points.length < 2 && yahooRange === 'ytd') {
+        parsed = await fetchYahooChart(IHSG_SYMBOL, { range: '1mo', interval: '1d' });
+        points = extractPointsFromParsedChart(parsed);
+      }
+
       if (points.length >= 2) {
-        const res = { points, source: 'yahoo' };
-        state.ihsgCache.set(cacheKey, res);
+        const res = { points, source: 'yahoo', fetchedAt: Date.now() };
+        state.ihsgCache.set(yahooRange, res);
+        saveIhsgStorage(yahooRange, points);
         return res;
       }
-    } catch (_) {
-      // Fallback ke timeline simulasi jika offline atau proxy gagal
+    } catch {
+      // Lanjut ke cache localStorage / fallback simulasi
     }
   }
 
-  const fallback = { points: buildSyntheticTimeline(rangeId), source: 'fallback' };
-  state.ihsgCache.set(cacheKey, fallback);
-  return fallback;
-}
-
-function getEntryReturnPct(entry) {
-  const item = entry?.item;
-  const evalInfo = entry?.evalInfo || entry;
-  const quote = entry?.quote;
-
-  const directPct = Number(evalInfo?.displayPct ?? evalInfo?.pct ?? evalInfo?.returnPct);
-  if (Number.isFinite(directPct) && Math.abs(directPct) <= 500) {
-    return { pct: directPct, status: String(evalInfo?.status || '').toLowerCase() };
+  const stored = loadIhsgStorage()[yahooRange];
+  if (stored && Array.isArray(stored.points) && stored.points.length >= 2) {
+    return { points: stored.points, source: 'cache', fetchedAt: stored.savedAt || 0 };
   }
 
+  return { points: buildSyntheticTimeline(rangeId), source: 'fallback', fetchedAt: 0 };
+}
+
+function getPeriodStartDay(periodText) {
+  const raw = String(periodText || '').trim();
+  if (!raw) return '';
+  const firstPart = raw.split(/\s+[-–]\s+/)[0]?.trim();
+  if (!firstPart) return '';
+  const sec = parseStartTimestampSec({ StartDate: firstPart });
+  return Number.isFinite(sec) ? toWibDayKey(sec) : '';
+}
+
+function normalizeSignalEvent(entry, lastTimelineDay) {
+  const item = entry?.item;
+  const evalInfo = entry?.evalInfo;
+  const quote = entry?.quote;
+  const archivedRecord = entry?.archivedRecord;
   if (!item || !evalInfo) return null;
 
   const rawEntry = parsePrice(item.Entry);
@@ -163,10 +273,13 @@ function getEntryReturnPct(entry) {
         : true;
   const dir = isLong ? 1 : -1;
   const status = String(evalInfo.status || '').trim();
-  const statusLower = status.toLowerCase();
+
+  const isWin = status === 'Target Archived';
+  const isLoss = status === 'Hit Stoploss' || status === 'Stoploss Hit';
+  const isClosed = isWin || isLoss;
 
   let refPrice = NaN;
-  if (status === 'Target Archived') {
+  if (isWin) {
     refPrice = Number.isFinite(evalInfo.targetLevel)
       ? evalInfo.targetLevel
       : Number.isFinite(tpNum)
@@ -174,7 +287,7 @@ function getEntryReturnPct(entry) {
         : Number.isFinite(evalInfo.hitPrice)
           ? evalInfo.hitPrice
           : NaN;
-  } else if (status === 'Hit Stoploss' || status === 'Stoploss Hit') {
+  } else if (isLoss) {
     refPrice = Number.isFinite(slNum)
       ? slNum
       : Number.isFinite(evalInfo.hitPrice)
@@ -188,85 +301,171 @@ function getEntryReturnPct(entry) {
   const pct = ((refPrice - entryNum) / entryNum) * 100 * dir;
   if (!Number.isFinite(pct) || Math.abs(pct) > 500) return null;
 
-  return { pct, status: statusLower };
-}
+  const startSec = parseStartTimestampSec(item);
+  const startDay = Number.isFinite(startSec) ? toWibDayKey(startSec) : getPeriodStartDay(item.Period);
 
-function computeSignalAndPortfolioSeries(evaluatedScope, timeline) {
-  const entries = Array.isArray(evaluatedScope) ? evaluatedScope : [];
-  const n = timeline.length;
-  if (n === 0) {
-    return { portfolio: [], signal: [], ihsg: [] };
-  }
-
-  const signalReturns = [];
-  const portfolioReturns = [];
-
-  for (const entry of entries) {
-    const res = getEntryReturnPct(entry);
-    if (!res) continue;
-    signalReturns.push(res.pct);
-    const weight = res.status.includes('archived') || res.status.includes('tp') ? 0.85 : 0.65;
-    portfolioReturns.push(res.pct * weight);
-  }
-
-  const avgSignalPct = signalReturns.length
-    ? signalReturns.reduce((a, b) => a + b, 0) / signalReturns.length
-    : 0;
-  const avgPortfolioPct = portfolioReturns.length
-    ? portfolioReturns.reduce((a, b) => a + b, 0) / portfolioReturns.length
-    : 0;
-
-  const baseIhsg = timeline[0].close || 1;
-  const ihsgCum = timeline.map((pt) => ((pt.close / baseIhsg) - 1) * 100);
-
-  const signalCum = [];
-  const portfolioCum = [];
-
-  for (let i = 0; i < n; i++) {
-    if (i === 0) {
-      signalCum.push(0);
-      portfolioCum.push(0);
-      continue;
+  let eventDay = lastTimelineDay;
+  if (isClosed) {
+    const hitMs = Number(evalInfo.hitAt ?? archivedRecord?.hitAt);
+    if (Number.isFinite(hitMs) && hitMs > 0) {
+      eventDay = toWibDayKey(Math.floor(hitMs / 1000));
+    } else if (startDay) {
+      eventDay = startDay;
     }
-    const progress = n > 1 ? i / (n - 1) : 1;
-    const isEnd = i === n - 1;
-    // Kurva interpolasi berakhir tepat di rata-rata return aktual (tanpa distorsi pengganda)
-    const sigRipple = !isEnd && avgSignalPct !== 0 ? Math.sin(i * 0.65) * 0.35 : 0;
-    const portRipple = !isEnd && avgPortfolioPct !== 0 ? Math.sin(i * 0.65) * 0.22 : 0;
-    signalCum.push(avgSignalPct * progress + sigRipple);
-    portfolioCum.push(avgPortfolioPct * progress + portRipple);
+    if (eventDay > lastTimelineDay) eventDay = lastTimelineDay;
   }
 
-  const rebase = (arr) => {
-    const first = arr[0] ?? 0;
-    return arr.map((v) => v - first);
-  };
+  let dailyCloses = null;
+  if (!isClosed && Array.isArray(quote?.rawCandles) && quote.rawCandles.length > 0) {
+    dailyCloses = new Map();
+    for (const c of quote.rawCandles) {
+      if (!Number.isFinite(c?.ts) || !Number.isFinite(c?.close) || c.close <= 0) continue;
+      dailyCloses.set(toWibDayKey(c.ts), c.close);
+    }
+  }
 
   return {
-    ihsg: rebase(ihsgCum),
-    portfolio: rebase(portfolioCum),
-    signal: rebase(signalCum),
+    ticker: String(item.Ticker || ''),
+    entryNum,
+    dir,
+    pct,
+    isClosed,
+    isWin,
+    isLoss,
+    startDay: startDay || '',
+    eventDay,
+    dailyCloses,
   };
 }
 
-function buildSvgChart(timeline, series, hoverIdx) {
+function computeSeries(evaluatedScope, timeline) {
+  const n = timeline.length;
+  if (!n) {
+    return {
+      ihsg: [],
+      signal: [],
+      meta: {
+        closedInRange: 0,
+        closedTotal: 0,
+        activeCount: 0,
+        allTimeClosedSum: 0,
+        closedCountByDay: [],
+        tickersByDay: [],
+      },
+    };
+  }
+
+  const firstDay = timeline[0].day;
+  const lastDay = timeline[n - 1].day;
+  const baseIhsg = timeline[0].close || 1;
+  const ihsg = timeline.map((pt) => ((pt.close / baseIhsg) - 1) * 100);
+
+  const events = [];
+  for (const entry of Array.isArray(evaluatedScope) ? evaluatedScope : []) {
+    const ev = normalizeSignalEvent(entry, lastDay);
+    if (ev) events.push(ev);
+  }
+
+  const closedAll = events
+    .filter((e) => e.isClosed)
+    .sort((a, b) => (a.eventDay < b.eventDay ? -1 : a.eventDay > b.eventDay ? 1 : 0));
+  const activeEvents = events.filter((e) => !e.isClosed);
+
+  const closedInRange = state.range === 'ALL'
+    ? closedAll
+    : closedAll.filter((e) => e.eventDay >= firstDay);
+
+  const allTimeClosedSum = closedAll.reduce((acc, e) => acc + e.pct, 0);
+
+  const signal = new Array(n).fill(0);
+  const closedCountByDay = new Array(n).fill(0);
+  const tickersByDay = Array.from({ length: n }, () => []);
+
+  let evIdx = 0;
+  let runningSum = 0;
+  let runningEq = 1;
+  let realizedCount = 0;
+
+  const lastKnownClose = new Map();
+
+  for (let i = 0; i < n; i++) {
+    const day = timeline[i].day;
+
+    while (evIdx < closedInRange.length && closedInRange[evIdx].eventDay <= day) {
+      const ev = closedInRange[evIdx];
+      runningSum += ev.pct;
+      runningEq = Math.max(0.01, runningEq * (1 + ev.pct / 100));
+      realizedCount++;
+      if (ev.ticker) tickersByDay[i].push(`${ev.ticker} ${formatSignedPct(ev.pct, 1)}`);
+      evIdx++;
+    }
+
+    closedCountByDay[i] = realizedCount;
+
+    let floatingSum = 0;
+    let floatingFactor = 1;
+
+    if (state.includeActive && activeEvents.length > 0) {
+      for (let j = 0; j < activeEvents.length; j++) {
+        const ae = activeEvents[j];
+        if (i === n - 1) {
+          floatingSum += ae.pct;
+          floatingFactor = Math.max(0.01, floatingFactor * (1 + ae.pct / 100));
+          continue;
+        }
+        if (ae.startDay && day < ae.startDay) continue;
+        if (ae.dailyCloses && ae.dailyCloses.has(day)) {
+          lastKnownClose.set(j, ae.dailyCloses.get(day));
+        }
+        const closeOnDay = lastKnownClose.get(j);
+        if (Number.isFinite(closeOnDay)) {
+          const dayPct = ((closeOnDay - ae.entryNum) / ae.entryNum) * 100 * ae.dir;
+          if (Number.isFinite(dayPct) && Math.abs(dayPct) <= 500) {
+            floatingSum += dayPct;
+            floatingFactor = Math.max(0.01, floatingFactor * (1 + dayPct / 100));
+          }
+        }
+      }
+    }
+
+    if (state.calcMode === 'compound') {
+      signal[i] = (runningEq * floatingFactor - 1) * 100;
+    } else {
+      signal[i] = runningSum + floatingSum;
+    }
+  }
+
+  return {
+    ihsg,
+    signal,
+    meta: {
+      closedInRange: closedInRange.length,
+      closedTotal: closedAll.length,
+      activeCount: activeEvents.length,
+      allTimeClosedSum,
+      closedCountByDay,
+      tickersByDay,
+    },
+  };
+}
+
+function buildGeom(timeline, series) {
   const plotW = SVG_W - PAD_L - PAD_R;
   const plotH = SVG_H - PAD_T - PAD_B;
-
   const activeArrays = SERIES_META
     .filter((m) => state.visible[m.key])
     .map((m) => series[m.key] || []);
 
   const allVals = activeArrays.flat().filter(Number.isFinite);
-  if (!allVals.length) allVals.push(-2, 2);
+  if (!allVals.length) allVals.push(-1, 1);
 
   let minV = Math.min(...allVals, 0);
   let maxV = Math.max(...allVals, 0);
-  if (Math.abs(maxV - minV) < 0.5) {
+  if (Math.abs(maxV - minV) < 0.8) {
     minV -= 1;
     maxV += 1;
   }
-  const padV = (maxV - minV) * 0.12;
+  const padV = (maxV - minV) * 0.14;
   minV -= padV;
   maxV += padV;
 
@@ -274,14 +473,20 @@ function buildSvgChart(timeline, series, hoverIdx) {
   const xAt = (i) => PAD_L + (n > 1 ? (i / (n - 1)) * plotW : plotW / 2);
   const yAt = (v) => PAD_T + (1 - (v - minV) / (maxV - minV)) * plotH;
 
+  return { minV, maxV, xAt, yAt };
+}
+
+function buildSvgMarkup(timeline, series, geom) {
+  const { minV, maxV, xAt, yAt } = geom;
+  const n = timeline.length;
   const yTicks = [minV, (minV + maxV) / 2, maxV];
+
   const gridLines = yTicks
     .map((v) => {
       const y = yAt(v).toFixed(1);
-      const label = `${v >= 0 ? '+' : ''}${v.toFixed(1)}%`;
       return `
         <line x1="${PAD_L}" y1="${y}" x2="${SVG_W - PAD_R}" y2="${y}" class="perf-grid-line" />
-        <text x="${PAD_L - 6}" y="${Number(y) + 3.5}" text-anchor="end" class="perf-axis-label">${label}</text>
+        <text x="${PAD_L - 6}" y="${Number(y) + 3.5}" text-anchor="end" class="perf-axis-label">${formatSignedPct(v, 1)}</text>
       `;
     })
     .join('');
@@ -292,6 +497,18 @@ function buildSvgChart(timeline, series, hoverIdx) {
       ? `<line x1="${PAD_L}" y1="${zeroY.toFixed(1)}" x2="${SVG_W - PAD_R}" y2="${zeroY.toFixed(1)}" class="perf-zero-line" />`
       : '';
 
+  const areaMarkup = (() => {
+    if (!state.visible.signal) return '';
+    const vals = series.signal || [];
+    if (vals.length < 2) return '';
+    const topPath = vals
+      .map((v, i) => `${i === 0 ? 'M' : 'L'} ${xAt(i).toFixed(1)} ${yAt(v).toFixed(1)}`)
+      .join(' ');
+    const baseY = yAt(Math.max(minV, Math.min(maxV, 0))).toFixed(1);
+    const areaD = `${topPath} L ${xAt(n - 1).toFixed(1)} ${baseY} L ${xAt(0).toFixed(1)} ${baseY} Z`;
+    return `<path d="${areaD}" class="perf-signal-area" />`;
+  })();
+
   const paths = SERIES_META
     .filter((m) => state.visible[m.key])
     .map((m) => {
@@ -301,55 +518,109 @@ function buildSvgChart(timeline, series, hoverIdx) {
         .map((v, i) => `${i === 0 ? 'M' : 'L'} ${xAt(i).toFixed(1)} ${yAt(v).toFixed(1)}`)
         .join(' ');
       const dash = m.key === 'ihsg' ? 'stroke-dasharray="4 3"' : '';
-      return `<path d="${d}" fill="none" stroke="${m.color}" stroke-width="${m.key === 'signal' ? '2.4' : '2'}" stroke-linecap="round" stroke-linejoin="round" ${dash} />`;
+      const width = m.key === 'signal' ? '2.4' : '1.9';
+      return `<path d="${d}" fill="none" stroke="${m.color}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" ${dash} />`;
     })
     .join('');
 
-  const xStartLabel = timeline[0]?.day || '';
-  const xEndLabel = timeline[n - 1]?.day || '';
-
-  let hoverMarkup = '';
-  if (hoverIdx !== null && hoverIdx >= 0 && hoverIdx < n) {
-    const hx = xAt(hoverIdx).toFixed(1);
-    const dots = SERIES_META
-      .filter((m) => state.visible[m.key])
-      .map((m) => {
-        const v = (series[m.key] || [])[hoverIdx] ?? 0;
-        return `<circle cx="${hx}" cy="${yAt(v).toFixed(1)}" r="3.8" fill="${m.color}" class="perf-dot" stroke-width="1.2" />`;
-      })
-      .join('');
-    hoverMarkup = `
-      <line x1="${hx}" y1="${PAD_T}" x2="${hx}" y2="${SVG_H - PAD_B}" class="perf-crosshair" />
-      ${dots}
-    `;
-  }
+  const xStartLabel = formatDayShort(timeline[0]?.day);
+  const xEndLabel = formatDayShort(timeline[n - 1]?.day);
 
   return `
-    <svg class="perf-svg" viewBox="0 0 ${SVG_W} ${SVG_H}" role="img" aria-label="Grafik perbandingan kumulatif Portfolio, IHSG, dan Signal">
+    <svg class="perf-svg" viewBox="0 0 ${SVG_W} ${SVG_H}" role="img" aria-label="Grafik perbandingan Cumulative Signal vs IHSG">
       ${gridLines}
       ${zeroLine}
+      ${areaMarkup}
       ${paths}
-      ${hoverMarkup}
-      <text x="${PAD_L}" y="${SVG_H - 6}" text-anchor="start" class="perf-axis-label">${xStartLabel}</text>
-      <text x="${SVG_W - PAD_R}" y="${SVG_H - 6}" text-anchor="end" class="perf-axis-label">${xEndLabel}</text>
+      <g data-perf-hover hidden>
+        <line data-perf-crosshair x1="0" y1="${PAD_T}" x2="0" y2="${SVG_H - PAD_B}" class="perf-crosshair" />
+        <circle data-perf-dot="signal" r="4" fill="#f59e0b" class="perf-dot" stroke-width="1.4" />
+        <circle data-perf-dot="ihsg" r="3.6" fill="#64748b" class="perf-dot" stroke-width="1.4" />
+      </g>
+      <text x="${PAD_L}" y="${SVG_H - 6}" text-anchor="start" class="perf-axis-label">${escapeHtml(xStartLabel)}</text>
+      <text x="${SVG_W - PAD_R}" y="${SVG_H - 6}" text-anchor="end" class="perf-axis-label">${escapeHtml(xEndLabel)}</text>
     </svg>
   `;
 }
 
+function updateHoverReadout(container) {
+  if (!container || !state.rendered) return;
+  const { timeline, series, meta, geom } = state.rendered;
+  const n = timeline.length;
+  if (!n) return;
+
+  const isHovering = state.hoverIdx !== null && state.hoverIdx >= 0 && state.hoverIdx < n;
+  const idx = isHovering ? state.hoverIdx : n - 1;
+
+  const sigVal = series.signal[idx] ?? 0;
+  const ihsgVal = series.ihsg[idx] ?? 0;
+  const alpha = sigVal - ihsgVal;
+
+  const sigEl = container.querySelector('[data-perf-val="signal"]');
+  if (sigEl) sigEl.textContent = formatSignedPct(sigVal, 1);
+
+  const ihsgEl = container.querySelector('[data-perf-val="ihsg"]');
+  if (ihsgEl) ihsgEl.textContent = formatSignedPct(ihsgVal, 1);
+
+  const alphaEl = container.querySelector('[data-perf-val="alpha"]');
+  if (alphaEl) {
+    alphaEl.textContent = formatSignedPct(alpha, 1);
+    alphaEl.classList.toggle('c-success', alpha >= 0);
+    alphaEl.classList.toggle('c-danger', alpha < 0);
+  }
+
+  const dateEl = container.querySelector('[data-perf-date]');
+  if (dateEl) {
+    const tickers = meta.tickersByDay[idx] || [];
+    const baseText = `${formatDayShort(timeline[idx]?.day)} • ${meta.closedCountByDay[idx] ?? 0} closed`;
+    dateEl.textContent = tickers.length ? `${baseText} (${tickers.join(', ')})` : baseText;
+  }
+
+  const hoverGroup = container.querySelector('[data-perf-hover]');
+  if (!hoverGroup) return;
+
+  if (!isHovering) {
+    hoverGroup.setAttribute('hidden', '');
+    return;
+  }
+
+  hoverGroup.removeAttribute('hidden');
+  const hx = geom.xAt(idx).toFixed(1);
+  const line = container.querySelector('[data-perf-crosshair]');
+  if (line) {
+    line.setAttribute('x1', hx);
+    line.setAttribute('x2', hx);
+  }
+
+  for (const m of SERIES_META) {
+    const dot = container.querySelector(`[data-perf-dot="${m.key}"]`);
+    if (!dot) continue;
+    if (!state.visible[m.key]) {
+      dot.setAttribute('hidden', '');
+      continue;
+    }
+    dot.removeAttribute('hidden');
+    dot.setAttribute('cx', hx);
+    dot.setAttribute('cy', geom.yAt(series[m.key][idx] ?? 0).toFixed(1));
+  }
+}
+
 function paintPerfChart(container) {
   if (!container || !state.rendered) return;
-  const { timeline, series, source } = state.rendered;
+  const { timeline, series, source, meta, geom } = state.rendered;
   if (!timeline.length) return;
 
-  const idx =
-    state.hoverIdx !== null && state.hoverIdx >= 0 && state.hoverIdx < timeline.length
-      ? state.hoverIdx
-      : timeline.length - 1;
+  const lastIdx = timeline.length - 1;
+  const sigVal = series.signal[lastIdx] ?? 0;
+  const ihsgVal = series.ihsg[lastIdx] ?? 0;
+  const alpha = sigVal - ihsgVal;
 
-  const portVal = series.portfolio[idx] ?? 0;
-  const ihsgVal = series.ihsg[idx] ?? 0;
-  const sigVal = series.signal[idx] ?? 0;
-  const alphaVsIhsg = sigVal - ihsgVal;
+  const sourceBadge =
+    source === 'yahoo'
+      ? 'Yahoo ^JKSE'
+      : source === 'cache'
+        ? 'Cache ^JKSE'
+        : 'Estimasi';
 
   const rangeButtons = RANGES.map(
     (r) =>
@@ -357,45 +628,91 @@ function paintPerfChart(container) {
   ).join('');
 
   const legendItems = SERIES_META.map((m) => {
-    const val = m.key === 'portfolio' ? portVal : m.key === 'ihsg' ? ihsgVal : sigVal;
+    const val = m.key === 'signal' ? sigVal : ihsgVal;
     const active = state.visible[m.key];
+    const lineStyle = m.key === 'ihsg' ? 'is-dashed' : '';
     return `
       <button type="button" class="perf-legend-btn ${active ? 'is-on' : 'is-off'}" data-perf-series="${m.key}" aria-pressed="${active}">
-        <span class="perf-legend-swatch" style="background:${m.color}"></span>
-        <span>${m.label}</span>
-        <strong>${formatShortSignedPct(val)}</strong>
+        <span class="perf-legend-swatch ${lineStyle}" style="background:${m.color}"></span>
+        <span>${m.label}${m.key === 'signal' && state.includeActive ? ' (+Active)' : ''}</span>
+        <strong data-perf-val="${m.key}">${formatSignedPct(val, 1)}</strong>
       </button>
     `;
   }).join('');
 
-  const sourceBadge = source === 'yahoo' ? 'Yahoo ^JKSE' : 'Estimasi';
+  const hintText =
+    meta.closedInRange === 0 && !state.includeActive
+      ? meta.closedTotal > 0
+        ? `0 closed di periode ini (All-time ${formatSignedPct(meta.allTimeClosedSum, 1)})`
+        : 'Belum ada sinyal closed (TP/SL)'
+      : `${state.calcMode === 'compound' ? 'Compound' : 'Sum'} • ${meta.closedInRange} closed${state.includeActive ? ` + ${meta.activeCount} active` : ''}`;
 
   container.innerHTML = `
     <div class="perf-card">
       <div class="perf-head">
         <div class="perf-title-wrap">
-          <span class="perf-title">Cumulative Performance</span>
-          <span class="perf-badge">${sourceBadge}</span>
+          <span class="perf-title">Cumulative Signal vs IHSG</span>
+          <span class="perf-badge ${source === 'fallback' ? 'is-fallback' : ''}">${sourceBadge}${state.isFetching ? ' • ...' : ''}</span>
         </div>
-        <div class="perf-ranges" role="tablist" aria-label="Rentang waktu perbandingan">
+        <div class="perf-ranges" role="tablist" aria-label="Rentang waktu Cumulative Signal vs IHSG">
           ${rangeButtons}
         </div>
       </div>
+
       <div class="perf-legend-row">
         ${legendItems}
-        <span class="perf-alpha" title="Selisih Signal terhadap IHSG pada titik terpilih">
-          Alpha vs IHSG: <strong>${formatShortSignedPct(alphaVsIhsg)}</strong>
+        <span class="perf-alpha" title="Selisih performa kumulatif Signal dibanding IHSG (Alpha)">
+          Alpha: <strong data-perf-val="alpha" class="${alpha >= 0 ? 'c-success' : 'c-danger'}">${formatSignedPct(alpha, 1)}</strong>
         </span>
       </div>
-      <div class="perf-canvas-wrap" data-perf-plot>
-        ${buildSvgChart(timeline, series, state.hoverIdx)}
+
+      <div class="perf-controls-row">
+        <div class="perf-mode-group" role="group" aria-label="Metode perhitungan kumulatif">
+          <button type="button" class="perf-chip ${state.calcMode === 'sum' ? 'is-active' : ''}" data-perf-mode="sum" title="Penjumlahan % (cocok dengan Net % di panel Winrate)">Sum %</button>
+          <button type="button" class="perf-chip ${state.calcMode === 'compound' ? 'is-active' : ''}" data-perf-mode="compound" title="Ekuitas majemuk berurutan">Compound</button>
+        </div>
+        <button type="button" class="perf-chip ${state.includeActive ? 'is-active' : ''}" data-perf-active-toggle aria-pressed="${state.includeActive}">
+          + Floating (${meta.activeCount})
+        </button>
       </div>
+
+      <div class="perf-canvas-wrap" data-perf-plot>
+        ${buildSvgMarkup(timeline, series, geom)}
+      </div>
+
       <div class="perf-foot">
-        <span>${timeline[idx]?.day || ''}</span>
-        <span>Rebased 0% di awal periode • Klik legend untuk toggle</span>
+        <span data-perf-date>${escapeHtml(`${formatDayShort(timeline[lastIdx]?.day)} • ${meta.closedCountByDay[lastIdx] ?? 0} closed`)}</span>
+        <span>${escapeHtml(hintText)}</span>
       </div>
     </div>
   `;
+
+  updateHoverReadout(container);
+}
+
+function rerenderFromCurrentTimeline(container) {
+  if (!state.rendered?.timeline?.length) return;
+  const { timeline, source } = state.rendered;
+  const { ihsg, signal, meta } = computeSeries(state.lastScope, timeline);
+  const series = { ihsg, signal };
+  const geom = buildGeom(timeline, series);
+  state.rendered = { timeline, series, source, meta, geom };
+  paintPerfChart(container);
+}
+
+function setHoverFromClientX(container, plot, clientX) {
+  if (!state.rendered?.timeline?.length) return;
+  const rect = plot.getBoundingClientRect();
+  if (!rect.width) return;
+  const minX = (PAD_L / SVG_W) * rect.width;
+  const maxX = ((SVG_W - PAD_R) / SVG_W) * rect.width;
+  const span = Math.max(1, maxX - minX);
+  const ratio = Math.max(0, Math.min(1, (clientX - rect.left - minX) / span));
+  const nextIdx = Math.round(ratio * (state.rendered.timeline.length - 1));
+  if (nextIdx !== state.hoverIdx) {
+    state.hoverIdx = nextIdx;
+    updateHoverReadout(container);
+  }
 }
 
 function bindEvents(container) {
@@ -410,40 +727,62 @@ function bindEvents(container) {
       void renderCumulativePerfChart(container, state.lastScope);
       return;
     }
+
+    const modeBtn = e.target.closest('[data-perf-mode]');
+    if (modeBtn) {
+      const nextMode = modeBtn.dataset.perfMode;
+      if (nextMode !== state.calcMode) {
+        state.calcMode = nextMode;
+        rerenderFromCurrentTimeline(container);
+      }
+      return;
+    }
+
+    if (e.target.closest('[data-perf-active-toggle]')) {
+      state.includeActive = !state.includeActive;
+      rerenderFromCurrentTimeline(container);
+      return;
+    }
+
     const seriesBtn = e.target.closest('[data-perf-series]');
     if (seriesBtn) {
       const key = seriesBtn.dataset.perfSeries;
       const activeCount = Object.values(state.visible).filter(Boolean).length;
       if (state.visible[key] && activeCount <= 1) return;
       state.visible[key] = !state.visible[key];
-      paintPerfChart(container);
+      rerenderFromCurrentTimeline(container);
     }
   });
 
-  container.addEventListener('mousemove', (e) => {
+  container.addEventListener('pointermove', (e) => {
     const plot = e.target.closest('[data-perf-plot]');
-    if (!plot || !state.rendered?.timeline?.length) return;
-    const rect = plot.getBoundingClientRect();
-    if (!rect.width) return;
-
-    const minX = (PAD_L / SVG_W) * rect.width;
-    const maxX = ((SVG_W - PAD_R) / SVG_W) * rect.width;
-    const span = Math.max(1, maxX - minX);
-    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left - minX) / span));
-    const len = state.rendered.timeline.length;
-    const nextIdx = Math.round(ratio * (len - 1));
-    if (nextIdx !== state.hoverIdx) {
-      state.hoverIdx = nextIdx;
-      paintPerfChart(container);
-    }
+    if (!plot) return;
+    setHoverFromClientX(container, plot, e.clientX);
   });
 
-  container.addEventListener('mouseleave', () => {
+  container.addEventListener('pointerdown', (e) => {
+    const plot = e.target.closest('[data-perf-plot]');
+    if (!plot) return;
+    setHoverFromClientX(container, plot, e.clientX);
+  });
+
+  container.addEventListener('pointerleave', () => {
     if (state.hoverIdx !== null) {
       state.hoverIdx = null;
-      paintPerfChart(container);
+      updateHoverReadout(container);
     }
   });
+
+  container.addEventListener('pointercancel', () => {
+    if (state.hoverIdx !== null) {
+      state.hoverIdx = null;
+      updateHoverReadout(container);
+    }
+  });
+}
+
+export function invalidateIhsgCache() {
+  state.ihsgCache.clear();
 }
 
 export async function renderCumulativePerfChart(container, evaluatedScope = []) {
@@ -452,16 +791,26 @@ export async function renderCumulativePerfChart(container, evaluatedScope = []) 
 
   state.lastScope = Array.isArray(evaluatedScope) ? evaluatedScope : [];
   const token = ++state.renderToken;
+  state.isFetching = true;
 
-  const ihsgData = await getIhsgSeries(state.range);
+  const ihsgData = await getIhsgSeries(state.range, state.lastScope);
   if (token !== state.renderToken) return;
+  state.isFetching = false;
 
   const latestT = ihsgData.points[ihsgData.points.length - 1]?.t;
   const cutoffSec = getRangeCutoffSec(state.range, latestT);
   const filtered = ihsgData.points.filter((p) => p.t >= cutoffSec);
-  const effectiveTimeline = filtered.length >= 2 ? filtered : ihsgData.points;
+  const effectiveTimeline =
+    filtered.length >= 2
+      ? filtered
+      : state.range === '1W'
+        ? ihsgData.points.slice(-5)
+        : ihsgData.points;
 
-  const series = computeSignalAndPortfolioSeries(state.lastScope, effectiveTimeline);
+  const { ihsg, signal, meta } = computeSeries(state.lastScope, effectiveTimeline);
+  const series = { ihsg, signal };
+  const geom = buildGeom(effectiveTimeline, series);
+
   if (state.hoverIdx !== null && state.hoverIdx >= effectiveTimeline.length) {
     state.hoverIdx = null;
   }
@@ -470,6 +819,8 @@ export async function renderCumulativePerfChart(container, evaluatedScope = []) 
     timeline: effectiveTimeline,
     series,
     source: ihsgData.source,
+    meta,
+    geom,
   };
 
   paintPerfChart(container);

@@ -28,7 +28,7 @@ import {
   calculateWinrateStats,
   buildDemoChartData
 } from './utils.js';
-import { renderCumulativePerfChart } from './perf-chart.js';
+import { renderCumulativePerfChart, invalidateIhsgCache } from './perf-chart.js';
 import {
   isYahooProxyConfigured,
   isSheetConfigured,
@@ -2257,6 +2257,7 @@ function bindEvents() {
 
   window.addEventListener('online', () => {
     showToast('Koneksi kembali, menyinkronkan harga Yahoo Finance...');
+    invalidateIhsgCache();
     refreshData({ notifyArchived: true });
   });
 }

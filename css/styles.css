@@ -2225,19 +2225,23 @@ button.winrate-stat {
   color: var(--text-muted);
 }
 
-/* Cumulative Performance Comparison Chart (Portfolio vs IHSG vs Signal) */
+/* Cumulative Signal vs IHSG Comparison Chart */
 .perf-panel {
-  margin: 0 0 12px;
+  padding:
+    10px
+    max(12px, env(safe-area-inset-right))
+    0
+    max(12px, env(safe-area-inset-left));
 }
 
 .perf-card {
-  background: var(--bg-card);
+  background: linear-gradient(180deg, var(--bg-card) 0%, var(--bg-card-inner) 100%);
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  padding: 12px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 9px;
 }
 
 .perf-head {
@@ -2251,22 +2255,31 @@ button.winrate-stat {
 .perf-title-wrap {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 
 .perf-title {
-  font-size: 0.88rem;
+  font-size: 0.84rem;
   font-weight: 700;
   color: var(--text-main);
+  letter-spacing: -0.01em;
 }
 
 .perf-badge {
-  font-size: 0.7rem;
+  font-size: 0.66rem;
+  font-weight: 600;
   padding: 2px 7px;
-  border-radius: 999px;
-  background: var(--bg-card-inner);
+  border-radius: 99px;
+  background: var(--bg-hover);
   border: 1px solid var(--border);
   color: var(--text-muted);
+}
+
+.perf-badge.is-fallback {
+  background: var(--warning-soft);
+  border-color: rgba(245, 158, 11, 0.35);
+  color: var(--warning);
 }
 
 .perf-ranges {
@@ -2277,31 +2290,33 @@ button.winrate-stat {
 
 .perf-range-btn {
   border: 1px solid var(--border);
-  background: transparent;
-  color: var(--text-main);
-  border-radius: 8px;
+  background: var(--bg-card);
+  color: var(--text-muted);
+  border-radius: var(--radius-sm);
   padding: 3px 8px;
-  font-size: 0.72rem;
+  font-size: 0.7rem;
+  font-weight: 600;
   cursor: pointer;
 }
 
 .perf-range-btn:hover {
   background: var(--bg-hover);
+  color: var(--text-main);
 }
 
 .perf-range-btn.is-active {
-  background: var(--warning);
-  color: #0f172a;
+  background: var(--primary);
   border-color: transparent;
-  font-weight: 700;
+  color: #ffffff;
 }
 
 .perf-legend-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex-wrap: wrap;
-  font-size: 0.76rem;
+  font-size: 0.74rem;
+  font-variant-numeric: tabular-nums;
 }
 
 .perf-legend-btn {
@@ -2309,12 +2324,12 @@ button.winrate-stat {
   align-items: center;
   gap: 6px;
   padding: 4px 8px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border);
-  background: var(--bg-card-inner);
+  background: var(--bg-card);
   color: var(--text-main);
   cursor: pointer;
-  font-size: 0.74rem;
+  font-size: 0.72rem;
 }
 
 .perf-legend-btn.is-off {
@@ -2322,24 +2337,66 @@ button.winrate-stat {
 }
 
 .perf-legend-swatch {
-  width: 9px;
-  height: 9px;
-  border-radius: 999px;
+  width: 10px;
+  height: 3px;
+  border-radius: 99px;
   display: inline-block;
+}
+
+.perf-legend-swatch.is-dashed {
+  background: transparent !important;
+  border-top: 2px dashed #64748b;
+  height: 0;
 }
 
 .perf-alpha {
   margin-left: auto;
-  font-size: 0.74rem;
+  font-size: 0.72rem;
   color: var(--text-muted);
+}
+
+.perf-controls-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.perf-mode-group {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.perf-chip {
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-muted);
+  border-radius: 99px;
+  padding: 2px 9px;
+  font-size: 0.68rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.perf-chip:hover {
+  background: var(--bg-hover);
+  color: var(--text-main);
+}
+
+.perf-chip.is-active {
+  background: var(--primary-soft);
+  border-color: rgba(59, 130, 246, 0.4);
+  color: var(--primary);
 }
 
 .perf-canvas-wrap {
   width: 100%;
   overflow: hidden;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: var(--bg-card-inner);
   border: 1px solid var(--border);
+  touch-action: pan-y;
 }
 
 .perf-svg {
@@ -2357,6 +2414,10 @@ button.winrate-stat {
   stroke: rgba(148, 163, 184, 0.45);
   stroke-width: 1;
   stroke-dasharray: 3 3;
+}
+
+.perf-signal-area {
+  fill: rgba(245, 158, 11, 0.11);
 }
 
 .perf-crosshair {
@@ -2379,7 +2440,14 @@ button.winrate-stat {
   display: flex;
   justify-content: space-between;
   gap: 8px;
-  font-size: 0.7rem;
+  font-size: 0.69rem;
   color: var(--text-muted);
   flex-wrap: wrap;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 520px) {
+  .perf-alpha {
+    margin-left: 0;
+  }
 }
