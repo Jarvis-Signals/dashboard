@@ -171,9 +171,7 @@ const state = {
   activeRange: '1mo',
   activeInterval: '1d',
   chartInstance: null,
-  chartRequestId: 0,
-  chartLastCandle: null,
-  chartLastCurrency: ''
+  chartRequestId: 0
 };
 
 const dom = {
@@ -214,7 +212,6 @@ const dom = {
   chartMount: document.getElementById('chartMount'),
   chartSourceNote: document.getElementById('chartSourceNote'),
   chartExtLink: document.getElementById('chartExtLink'),
-  copyChartBtn: document.getElementById('copyChartBtn'),
   closeChartBtn: document.getElementById('closeChartBtn'),
   tfButtons: document.querySelectorAll('.tf-btn'),
   toast: document.getElementById('toast'),
@@ -686,11 +683,6 @@ function closeDisclaimerModal() {
 // ========================================================
 // Chart Modal: Yahoo Finance OHLCV via Lightweight Charts v5
 // ========================================================
-function setChartCopyEnabled(enabled) {
-  if (!dom.copyChartBtn) return;
-  dom.copyChartBtn.disabled = !enabled;
-}
-
 function destroyChartInstance() {
   if (state.chartInstance) {
     try {
@@ -703,8 +695,6 @@ function destroyChartInstance() {
 }
 
 function setChartReadout(candle, currency) {
-  state.chartLastCandle = candle || null;
-  state.chartLastCurrency = currency || '';
   if (!candle) {
     dom.chartOhlcReadout.textContent = 'Geser grafik untuk melihat OHLC';
     return;
@@ -820,8 +810,6 @@ async function renderYahooChart() {
   const isIntraday = isIntradayInterval(interval);
 
   destroyChartInstance();
-  state.chartLastCandle = null;
-  setChartCopyEnabled(false);
   dom.chartMount.innerHTML = '<div class="chart-placeholder">Memuat grafik Yahoo Finance...</div>';
   dom.chartOhlcReadout.textContent = 'Memuat OHLC...';
 
@@ -1066,7 +1054,6 @@ async function renderYahooChart() {
 
     chart.timeScale().fitContent();
     state.chartInstance = chart;
-    setChartCopyEnabled(true);
   } catch (err) {
     if (requestId !== state.chartRequestId) return;
     console.error('Gagal memuat grafik Yahoo Finance:', err);
@@ -1101,8 +1088,6 @@ function closeChartModal() {
   destroyChartInstance();
   dom.chartMount.innerHTML = '';
   state.activeChartSignal = null;
-  state.chartLastCandle = null;
-  setChartCopyEnabled(false);
   syncBodyScrollLock();
 }
 
@@ -2711,554 +2696,6 @@ async function copyPlanAsSignalCard(item) {
   showToast(`Salin gambar tidak diizinkan browser — ${displayTicker} diunduh (PNG)`, 3600);
 }
 
-
-function captureChartCanvasFromModal() {
-  if (state.chartInstance && typeof state.chartInstance.takeScreenshot === 'function') {
-    try {
-      const shot = state.chartInstance.takeScreenshot();
-      if (shot && shot.width > 0 && shot.height > 0) {
-        return shot;
-      }
-    } catch {
-      // Lanjut fallback gabung layer <canvas> manual
-    }
-  }
-
-  const mount = dom.chartMount;
-  if (!mount) return null;
-  const root = mount.querySelector('.tv-lightweight-charts') || mount;
-  const rootRect = root.getBoundingClientRect();
-  const width = Math.max(1, Math.round(rootRect.width || mount.clientWidth || 720));
-  const height = Math.max(1, Math.round(rootRect.height || mount.clientHeight || 360));
-  const dpr = Math.min(2, window.devicePixelRatio || 1);
-  const canvases = Array.from(root.querySelectorAll('canvas'));
-  if (canvases.length === 0) return null;
-
-  const merged = document.createElement('canvas');
-  merged.width = Math.round(width * dpr);
-  merged.height = Math.round(height * dpr);
-  const ctx = merged.getContext('2d');
-  ctx.scale(dpr, dpr);
-
-  for (const cv of canvases) {
-    const r = cv.getBoundingClientRect();
-    if (r.width <= 0 || r.height <= 0 || cv.width <= 0 || cv.height <= 0) continue;
-    try {
-      ctx.drawImage(cv, r.left - rootRect.left, r.top - rootRect.top, r.width, r.height);
-    } catch {
-      // Abaikan canvas yang tidak bisa digambar
-    }
-  }
-  return merged;
-}
-
-function buildChartSnapshotData(item, copiedAtMs) {
-  const { symbol, quote, evalInfo } = getEvaluation(item);
-  const entryNum = parsePrice(item.Entry);
-  const slNum = parsePrice(item.SL);
-  const targets = evalInfo.targets || getSignalTargets(item);
-  const cur = state.chartLastCurrency || quote?.currency || (symbol.endsWith('.JK') ? 'IDR' : '');
-  const displayTicker = String(item.Ticker || symbol).trim().replace(/\.JK$/i, '');
-  const initials = (displayTicker || '??').slice(0, 2).toUpperCase();
-  const hasQuote = Boolean(quote && Number.isFinite(quote.price));
-  const hasPct = Boolean(hasQuote && Number.isFinite(quote.changePct));
-  const livePillText = hasQuote
-    ? hasPct
-      ? `${formatPrice(quote.price, '-', cur)} (${formatSignedPct(quote.changePct)})`
-      : formatPrice(quote.price, '-', cur)
-    : '';
-  const liveTone = !hasPct ? 'neutral' : quote.changePct >= 0 ? 'up' : 'down';
-
-  const levelItems = [];
-  const chartBuys = evalInfo.buys || getSignalBuys(item);
-  const hitBuySet = new Set((evalInfo.hitBuys || []).map((b) => b.key));
-  const filledBuys = evalInfo.filledBuys || [];
-  const effectiveAvg =
-    Number.isFinite(evalInfo.effectiveAvg) && evalInfo.effectiveAvg > 0 ? evalInfo.effectiveAvg : entryNum;
-
-  if (evalInfo.hasMultiBuy) {
-    for (const b of chartBuys) {
-      const isHit = b.key === 'BUY1' || hitBuySet.has(b.key);
-      levelItems.push({
-        label: `${b.label}${isHit && b.key !== 'BUY1' ? ' ✓' : ''}`,
-        value: formatPrice(b.price, b.raw, cur),
-        tone: b.key === 'BUY1' ? 'primary' : 'indigo'
-      });
-    }
-    if (filledBuys.length > 1) {
-      levelItems.push({
-        label: `Avg (${filledBuys.length}/${chartBuys.length})`,
-        value: formatPrice(effectiveAvg, '-', cur),
-        tone: 'primary'
-      });
-    }
-  } else {
-    levelItems.push({
-      label: 'Entry',
-      value: formatPrice(entryNum, item.Entry, cur),
-      tone: 'primary'
-    });
-  }
-
-  for (const t of targets) {
-    levelItems.push({
-      label: t.label,
-      value: formatPrice(t.price, t.raw, cur),
-      tone: 'success'
-    });
-  }
-
-  levelItems.push({
-    label: 'Stop Loss',
-    value: formatPrice(slNum, item.SL, cur),
-    tone: 'danger'
-  });
-
-  const statusTone =
-    evalInfo.status === 'Target Archived'
-      ? 'success'
-      : evalInfo.status === 'Hit Stoploss'
-        ? 'danger'
-        : evalInfo.status === 'Hold'
-          ? 'warning'
-          : 'primary';
-
-  levelItems.push({
-    label: 'Status',
-    value: evalInfo.status,
-    tone: statusTone
-  });
-
-  const logoCode = resolveStockbitLogoCode(item, symbol);
-  const logoMeta = resolveTickerLogo(item, symbol);
-  const proxyLogoUrl = logoCode ? buildStockbitLogoProxyUrl(logoCode) : '';
-
-  const ohlcText = dom.chartOhlcReadout?.textContent?.trim() || '';
-  const safeOhlc = /^O\s+/.test(ohlcText) ? ohlcText : '';
-
-  const activeRangeBtn = Array.from(dom.tfButtons || []).find(
-    (b) => b.dataset.range === state.activeRange && b.dataset.interval === state.activeInterval
-  );
-  const activeTfLabel = activeRangeBtn ? activeRangeBtn.textContent.trim() : state.activeRange.toUpperCase();
-
-  return {
-    displayTicker,
-    initials,
-    livePillText,
-    liveTone,
-    levelItems,
-    activeRange: state.activeRange,
-    activeInterval: state.activeInterval,
-    activeTfLabel,
-    ohlcText: safeOhlc,
-    copiedText: formatCopyTimestampWIB(copiedAtMs),
-    logoCode,
-    logoSrc: logoMeta.src,
-    logoFallback: logoMeta.fallback,
-    proxyLogoUrl
-  };
-}
-
-function paintChartSnapshotCard(
-  ctx,
-  data,
-  tokens,
-  chartCanvas,
-  { tickerImg = null, brandImg = null, outerPad = 16, cardW = 780 } = {}
-) {
-  const padX = 16;
-  const innerW = cardW - padX * 2;
-  const x0 = outerPad;
-  const y0 = outerPad;
-
-  const headerH = 56;
-  const levelsH = 56;
-  const toolbarH = 44;
-  const chartAspect = chartCanvas.height / Math.max(1, chartCanvas.width);
-  const chartDrawH = Math.max(260, Math.min(480, Math.round(cardW * chartAspect)));
-  const footerH = 42;
-
-  const cardH = headerH + levelsH + toolbarH + chartDrawH + footerH;
-  const totalW = cardW + outerPad * 2;
-  const totalH = cardH + outerPad * 2;
-
-  const toneColor = (tone) => {
-    if (tone === 'success') return tokens.success;
-    if (tone === 'danger') return tokens.danger;
-    if (tone === 'warning') return tokens.warning;
-    if (tone === 'indigo') return tokens.indigo;
-    return tokens.primary;
-  };
-
-  // Background luar kanvas
-  ctx.fillStyle = tokens.outerBg;
-  ctx.fillRect(0, 0, totalW, totalH);
-
-  // Soft shadow
-  ctx.save();
-  roundRectPath(ctx, x0, y0, cardW, cardH, 14);
-  ctx.shadowColor = tokens.shadowColor;
-  ctx.shadowBlur = 22;
-  ctx.shadowOffsetY = 8;
-  ctx.fillStyle = tokens.bgWidget;
-  ctx.fill();
-  ctx.restore();
-
-  // Clip isi modal
-  ctx.save();
-  roundRectPath(ctx, x0, y0, cardW, cardH, 14);
-  ctx.clip();
-
-  let y = y0;
-
-  // ── 1. Header (.chart-modal-header) ──
-  ctx.fillStyle = tokens.bgWidget;
-  ctx.fillRect(x0, y, cardW, headerH);
-
-  const avatarR = 16;
-  const avatarCx = x0 + padX + avatarR;
-  const avatarCy = y + headerH / 2;
-
-  ctx.save();
-  ctx.beginPath();
-  ctx.arc(avatarCx, avatarCy, avatarR, 0, Math.PI * 2);
-  ctx.closePath();
-  ctx.clip();
-  if (tickerImg) {
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(avatarCx - avatarR, avatarCy - avatarR, avatarR * 2, avatarR * 2);
-    const scale = Math.max((avatarR * 2) / tickerImg.naturalWidth, (avatarR * 2) / tickerImg.naturalHeight);
-    const dw = tickerImg.naturalWidth * scale;
-    const dh = tickerImg.naturalHeight * scale;
-    ctx.drawImage(tickerImg, avatarCx - dw / 2, avatarCy - dh / 2, dw, dh);
-  } else {
-    ctx.fillStyle = tokens.primarySoft;
-    ctx.fillRect(avatarCx - avatarR, avatarCy - avatarR, avatarR * 2, avatarR * 2);
-    ctx.fillStyle = tokens.primary;
-    ctx.font = `700 11.5px ${CARD_FONT_FAMILY}`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(data.initials, avatarCx, avatarCy + 0.5);
-  }
-  ctx.restore();
-
-  ctx.beginPath();
-  ctx.arc(avatarCx, avatarCy, avatarR, 0, Math.PI * 2);
-  ctx.strokeStyle = tokens.border;
-  ctx.lineWidth = 1;
-  ctx.stroke();
-
-  let cursorX = avatarCx + avatarR + 10;
-  ctx.fillStyle = tokens.textMain;
-  ctx.font = `700 17px ${CARD_FONT_FAMILY}`;
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(data.displayTicker, cursorX, avatarCy + 0.5);
-  cursorX += ctx.measureText(data.displayTicker).width + 10;
-
-  if (data.livePillText) {
-    ctx.font = `700 12px ${CARD_FONT_FAMILY}`;
-    const pillW = ctx.measureText(data.livePillText).width + 18;
-    const pillH = 24;
-    const pillY = avatarCy - pillH / 2;
-    const pillBg =
-      data.liveTone === 'up'
-        ? tokens.successSoft
-        : data.liveTone === 'down'
-          ? tokens.dangerSoft
-          : tokens.bgHover;
-    const pillFg =
-      data.liveTone === 'up'
-        ? tokens.success
-        : data.liveTone === 'down'
-          ? tokens.danger
-          : tokens.textMain;
-    roundRectPath(ctx, cursorX, pillY, pillW, pillH, 6);
-    ctx.fillStyle = pillBg;
-    ctx.fill();
-    ctx.fillStyle = pillFg;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(data.livePillText, cursorX + pillW / 2, avatarCy + 0.5);
-  }
-
-  // Badge timeframe aktif di kanan header (tanpa tombol X / Copy Chart)
-  const tfBadgeText = `${data.activeTfLabel} • ${String(data.activeInterval || '').toUpperCase()}`;
-  ctx.font = `600 11px ${CARD_FONT_FAMILY}`;
-  const tfBadgeW = ctx.measureText(tfBadgeText).width + 18;
-  const tfBadgeH = 24;
-  const tfBadgeX = x0 + cardW - padX - tfBadgeW;
-  const tfBadgeY = avatarCy - tfBadgeH / 2;
-  roundRectPath(ctx, tfBadgeX, tfBadgeY, tfBadgeW, tfBadgeH, 6);
-  ctx.fillStyle = tokens.bgCardInner;
-  ctx.fill();
-  ctx.strokeStyle = tokens.border;
-  ctx.lineWidth = 1;
-  ctx.stroke();
-  ctx.fillStyle = tokens.textMuted;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(tfBadgeText, tfBadgeX + tfBadgeW / 2, avatarCy + 0.5);
-
-  y += headerH;
-  ctx.strokeStyle = tokens.border;
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(x0, y + 0.5);
-  ctx.lineTo(x0 + cardW, y + 0.5);
-  ctx.stroke();
-
-  // ── 2. Grid Level (.chart-levels) ──
-  ctx.fillStyle = tokens.bgCardInner;
-  ctx.fillRect(x0, y, cardW, levelsH);
-
-  const count = Math.max(1, data.levelItems.length);
-  const colW = innerW / count;
-  for (let i = 0; i < data.levelItems.length; i += 1) {
-    const lv = data.levelItems[i];
-    const cx = x0 + padX + i * colW;
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-    ctx.fillStyle = tokens.textMuted;
-    ctx.font = `500 10.5px ${CARD_FONT_FAMILY}`;
-    ctx.fillText(truncateCanvasText(ctx, lv.label, colW - 8), cx, y + 12);
-
-    ctx.fillStyle = toneColor(lv.tone);
-    const valSize = fitMetricFontSize(ctx, lv.value, colW - 8, 13.5, 10.5);
-    ctx.font = `700 ${valSize}px ${CARD_FONT_FAMILY}`;
-    ctx.fillText(truncateCanvasText(ctx, lv.value, colW - 8), cx, y + 29);
-  }
-
-  y += levelsH;
-  ctx.strokeStyle = tokens.border;
-  ctx.beginPath();
-  ctx.moveTo(x0, y + 0.5);
-  ctx.lineTo(x0 + cardW, y + 0.5);
-  ctx.stroke();
-
-  // ── 3. Toolbar (.chart-toolbar) ──
-  ctx.fillStyle = tokens.bgWidget;
-  ctx.fillRect(x0, y, cardW, toolbarH);
-
-  const tfOptions = [
-    { label: '1D', range: '1d' },
-    { label: '5D', range: '5d' },
-    { label: '1M', range: '1mo' },
-    { label: '3M', range: '3mo' },
-    { label: '6M', range: '6mo' },
-    { label: '1Y', range: '1y' }
-  ];
-  let tfX = x0 + padX;
-  const tfBtnH = 26;
-  const tfBtnY = y + (toolbarH - tfBtnH) / 2;
-
-  for (const opt of tfOptions) {
-    const isActive = opt.range === data.activeRange;
-    ctx.font = `${isActive ? 700 : 600} 11px ${CARD_FONT_FAMILY}`;
-    const bw = 34;
-    roundRectPath(ctx, tfX, tfBtnY, bw, tfBtnH, 6);
-    ctx.fillStyle = isActive ? tokens.primarySoft : 'transparent';
-    ctx.fill();
-    if (isActive) {
-      ctx.strokeStyle = tokens.primaryBorder;
-      ctx.lineWidth = 1;
-      ctx.stroke();
-    }
-    ctx.fillStyle = isActive ? tokens.primary : tokens.textMuted;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(opt.label, tfX + bw / 2, tfBtnY + tfBtnH / 2 + 0.5);
-    tfX += bw + 4;
-  }
-
-  if (data.ohlcText) {
-    ctx.font = `500 11.5px ${CARD_FONT_FAMILY}`;
-    ctx.fillStyle = tokens.textMuted;
-    ctx.textAlign = 'right';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(data.ohlcText, x0 + cardW - padX, y + toolbarH / 2 + 0.5);
-  }
-
-  y += toolbarH;
-  ctx.strokeStyle = tokens.border;
-  ctx.beginPath();
-  ctx.moveTo(x0, y + 0.5);
-  ctx.lineTo(x0 + cardW, y + 0.5);
-  ctx.stroke();
-
-  // ── 4. Area Grafik (#chartMount) ──
-  ctx.fillStyle = tokens.bgWidget;
-  ctx.fillRect(x0, y, cardW, chartDrawH);
-  ctx.drawImage(chartCanvas, x0, y, cardW, chartDrawH);
-  y += chartDrawH;
-
-  ctx.strokeStyle = tokens.border;
-  ctx.beginPath();
-  ctx.moveTo(x0, y + 0.5);
-  ctx.lineTo(x0 + cardW, y + 0.5);
-  ctx.stroke();
-
-  // ── 5. Footer Branding & Timestamp Salin (tanpa teks Yahoo Finance) ──
-  ctx.fillStyle = tokens.bgCardInner;
-  ctx.fillRect(x0, y, cardW, footerH);
-  const footCy = y + footerH / 2;
-
-  let brandX = x0 + padX;
-  if (brandImg) {
-    const logoSize = 22;
-    const logoY = footCy - logoSize / 2;
-    ctx.save();
-    roundRectPath(ctx, brandX, logoY, logoSize, logoSize, 5);
-    ctx.clip();
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(brandX, logoY, logoSize, logoSize);
-    ctx.drawImage(brandImg, brandX, logoY, logoSize, logoSize);
-    ctx.restore();
-
-    roundRectPath(ctx, brandX, logoY, logoSize, logoSize, 5);
-    ctx.strokeStyle = tokens.border;
-    ctx.lineWidth = 0.8;
-    ctx.stroke();
-    brandX += logoSize + 8;
-  }
-
-  ctx.fillStyle = tokens.textMain;
-  ctx.font = `700 12px ${CARD_FONT_FAMILY}`;
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('Folk Trader', brandX, footCy + 0.5);
-
-  // Timestamp WIB kanan
-  ctx.font = `600 11px ${CARD_FONT_FAMILY}`;
-  const tsW = ctx.measureText(data.copiedText).width;
-  ctx.fillStyle = tokens.textMuted;
-  ctx.textAlign = 'right';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(data.copiedText, x0 + cardW - padX, footCy + 0.5);
-  drawVectorIcon(ctx, 'clock', x0 + cardW - padX - tsW - 10, footCy, 11.5, tokens.textMuted);
-
-  ctx.restore();
-
-  // Border luar
-  roundRectPath(ctx, x0 + 0.5, y0 + 0.5, cardW - 1, cardH - 1, 14);
-  ctx.strokeStyle = tokens.border;
-  ctx.lineWidth = 1;
-  ctx.stroke();
-
-  return { totalW, totalH };
-}
-
-async function renderChartSnapshotBlob(item, copiedAtMs) {
-  const chartCanvas = captureChartCanvasFromModal();
-  if (!chartCanvas) {
-    throw new Error('Canvas grafik belum siap');
-  }
-
-  const data = buildChartSnapshotData(item, copiedAtMs);
-  const tokens = getSignalCardThemeTokens();
-  const outerPad = 16;
-  const cardW = 780;
-  const dpr = 2;
-
-  if (document.fonts && document.fonts.ready) {
-    await Promise.race([
-      document.fonts.ready.catch(() => {}),
-      new Promise((resolve) => setTimeout(resolve, 350))
-    ]);
-  }
-
-  const [brandImg, tickerImg] = await Promise.all([
-    getBrandLogoImage(),
-    loadTickerLogoForCanvas(data)
-  ]);
-
-  const drawWithAssets = (resolvedTickerImg) => {
-    const chartAspect = chartCanvas.height / Math.max(1, chartCanvas.width);
-    const chartDrawH = Math.max(260, Math.min(480, Math.round(cardW * chartAspect)));
-    const totalW = cardW + outerPad * 2;
-    const totalH = 56 + 56 + 44 + chartDrawH + 42 + outerPad * 2;
-
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.round(totalW * dpr);
-    canvas.height = Math.round(totalH * dpr);
-    const ctx = canvas.getContext('2d');
-    ctx.scale(dpr, dpr);
-    paintChartSnapshotCard(ctx, data, tokens, chartCanvas, {
-      tickerImg: resolvedTickerImg,
-      brandImg,
-      outerPad,
-      cardW
-    });
-    return canvas;
-  };
-
-  try {
-    const canvas = drawWithAssets(tickerImg);
-    return await canvasToPngBlob(canvas);
-  } catch {
-    const safeCanvas = drawWithAssets(null);
-    return canvasToPngBlob(safeCanvas);
-  }
-}
-
-async function copyChartModalAsImage() {
-  const item = state.activeChartSignal;
-  if (!item || !state.chartInstance) {
-    showToast('Grafik belum siap disalin');
-    return;
-  }
-
-  const copiedAtMs = Date.now();
-  const { symbol } = getEvaluation(item);
-  const displayTicker = String(item.Ticker || symbol).trim().replace(/\.JK$/i, '') || 'CHART';
-  const safeTicker = displayTicker.replace(/[^A-Za-z0-9_-]+/g, '').toUpperCase() || 'CHART';
-  const tfTag = String(state.activeRange || '1mo').toUpperCase();
-  const filename = `chart-${safeTicker}-${tfTag}-${formatCopyFilenameStampWIB(copiedAtMs)}.png`;
-
-  setChartCopyEnabled(false);
-  const blobPromise = renderChartSnapshotBlob(item, copiedAtMs);
-
-  try {
-    // 1) Safari/iOS: ClipboardItem dengan Promise langsung dalam click gesture
-    if (typeof ClipboardItem !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.write === 'function') {
-      try {
-        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blobPromise })]);
-        showToast(`Gambar chart ${displayTicker} disalin (+ waktu salin)!`, 3000);
-        return;
-      } catch {
-        // Lanjut coba Blob ter-resolve
-      }
-    }
-
-    let blob;
-    try {
-      blob = await blobPromise;
-    } catch {
-      showToast(`Gagal membuat gambar chart ${displayTicker}`);
-      return;
-    }
-
-    // 2) Chromium/Android fallback dengan Blob ter-resolve
-    if (typeof ClipboardItem !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.write === 'function') {
-      try {
-        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-        showToast(`Gambar chart ${displayTicker} disalin (+ waktu salin)!`, 3000);
-        return;
-      } catch {
-        // Lanjut fallback unduh PNG
-      }
-    }
-
-    // 3) Fallback unduh PNG jika clipboard gambar diblokir browser
-    downloadBlobFile(blob, filename);
-    showToast(`Salin gambar tidak diizinkan browser — ${displayTicker} diunduh (PNG)`, 3600);
-  } finally {
-    if (dom.chartModal.classList.contains('open') && state.chartInstance) {
-      setChartCopyEnabled(true);
-    }
-  }
-}
-
 function ensureCopyPopover() {
   if (copyPopoverEl) return copyPopoverEl;
   const el = document.createElement('div');
@@ -4675,7 +4112,6 @@ function bindEvents() {
   });
 
   // Modal Chart
-  dom.copyChartBtn?.addEventListener('click', () => { void copyChartModalAsImage(); });
   dom.closeChartBtn.addEventListener('click', closeChartModal);
   dom.chartModal.addEventListener('click', (event) => {
     if (event.target === dom.chartModal) closeChartModal();

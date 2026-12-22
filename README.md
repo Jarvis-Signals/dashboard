@@ -67,8 +67,3 @@ Endpoint `query1.finance.yahoo.com/v8/finance/chart` tidak mengizinkan CORS lang
 
 ---
 build by **Folk Trader** @2026
-
-### Pembaruan v22 (Copy Chart Image)
-- Menambahkan tombol **Copy Chart** di header modal grafik untuk menyalin seluruh tampilan grafik (logo emiten, ticker, live price pill, level harga, toolbar timeframe, OHLC, candlestick/volume, logo Folk Trader, dan timestamp WIB) sebagai gambar PNG.
-- Teks dan tautan Yahoo Finance tidak disertakan di dalam gambar hasil salin.
-- Service Worker diperbarui ke `dti-shell-v33`.

@@ -133,8 +133,7 @@
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
             <path d="M18 6L6 18M6 6l12 12" />
           </svg>
-          </button>
-        </div>
+        </button>
       </div>
       <p class="modal-sub">
         Sinyal tersimpan di perangkat ini. Saat harga Yahoo Finance menyentuh <strong>Take Profit</strong>, status otomatis berubah menjadi <strong>Target Archived</strong> dan pindah ke tab <strong>Archived</strong>. Saat menyentuh <strong>Stop Loss</strong>, status berubah menjadi <strong>Hit Stoploss</strong> dan pindah ke tab <strong>Stoploss</strong>.
@@ -300,21 +299,11 @@
           <span id="chartSymbolBadge" class="chart-symbol-badge" hidden></span>
           <span id="chartLivePrice" class="chart-live-pill">-</span>
         </div>
-        <div class="chart-header-actions">
-          <button id="copyChartBtn" type="button" class="chart-copy-btn" title="Salin gambar grafik" aria-label="Salin gambar grafik" disabled>
-            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <rect width="18" height="18" x="3" y="3" rx="3" />
-              <circle cx="9" cy="9" r="2" />
-              <path d="m21 15-3.09-3.09a2 2 0 0 0-2.82 0L6 21" />
-            </svg>
-            <span class="chart-copy-label">Copy Chart</span>
-          </button>
-          <button id="closeChartBtn" type="button" class="icon-btn" title="Tutup grafik" aria-label="Tutup grafik">
+        <button id="closeChartBtn" type="button" class="icon-btn" title="Tutup grafik" aria-label="Tutup grafik">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
             <path d="M18 6L6 18M6 6l12 12" />
           </svg>
-          </button>
-        </div>
+        </button>
       </div>
 
       <div id="chartLevels" class="chart-levels"></div>
@@ -335,7 +324,7 @@
         <div class="chart-placeholder">Memuat grafik Yahoo Finance...</div>
       </div>
 
-      <div class="chart-modal-footer" hidden>
+      <div class="chart-modal-footer">
         <span id="chartSourceNote">Sumber Yahoo Finance ( delayed )</span>
         <a id="chartExtLink" class="chart-ext-link" href="https://finance.yahoo.com/" target="_blank" rel="noopener noreferrer">
           Yahoo Finance ↗
