@@ -28,6 +28,7 @@ import {
   calculateWinrateStats,
   buildDemoChartData
 } from './utils.js';
+import { renderCumulativePerfChart } from './perf-chart.js';
 import {
   isYahooProxyConfigured,
   isSheetConfigured,
@@ -153,6 +154,7 @@ const state = {
 const dom = {
   themeColorMeta: document.getElementById('themeColorMeta'),
   winratePanel: document.getElementById('winratePanel'),
+  perfChartPanel: document.getElementById('perfChartPanel'),
   cardsContainer: document.getElementById('cardsContainer'),
   addSignalBtn: document.getElementById('addSignalBtn'),
   addSignalModal: document.getElementById('addSignalModal'),
@@ -1471,6 +1473,7 @@ function renderIdeas() {
     : evaluatedAll;
 
   renderWinratePanel(scopeEntries);
+  void renderCumulativePerfChart(dom.perfChartPanel, scopeEntries);
 
   const activeScope = scopeEntries.filter(({ evalInfo }) => evalInfo.tab !== 'Archived' && evalInfo.tab !== 'Stoploss');
   const ongoingInScope = activeScope.filter(({ evalInfo }) => evalInfo.status !== 'Hold').length;

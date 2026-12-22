@@ -2224,3 +2224,162 @@ button.winrate-stat {
 .metric-sub--muted {
   color: var(--text-muted);
 }
+
+/* Cumulative Performance Comparison Chart (Portfolio vs IHSG vs Signal) */
+.perf-panel {
+  margin: 0 0 12px;
+}
+
+.perf-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.perf-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.perf-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.perf-title {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.perf-badge {
+  font-size: 0.7rem;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--bg-card-inner);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+}
+
+.perf-ranges {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.perf-range-btn {
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-main);
+  border-radius: 8px;
+  padding: 3px 8px;
+  font-size: 0.72rem;
+  cursor: pointer;
+}
+
+.perf-range-btn:hover {
+  background: var(--bg-hover);
+}
+
+.perf-range-btn.is-active {
+  background: var(--warning);
+  color: #0f172a;
+  border-color: transparent;
+  font-weight: 700;
+}
+
+.perf-legend-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.76rem;
+}
+
+.perf-legend-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-card-inner);
+  color: var(--text-main);
+  cursor: pointer;
+  font-size: 0.74rem;
+}
+
+.perf-legend-btn.is-off {
+  opacity: 0.45;
+}
+
+.perf-legend-swatch {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  display: inline-block;
+}
+
+.perf-alpha {
+  margin-left: auto;
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}
+
+.perf-canvas-wrap {
+  width: 100%;
+  overflow: hidden;
+  border-radius: 10px;
+  background: var(--bg-card-inner);
+  border: 1px solid var(--border);
+}
+
+.perf-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.perf-grid-line {
+  stroke: rgba(148, 163, 184, 0.16);
+  stroke-width: 1;
+}
+
+.perf-zero-line {
+  stroke: rgba(148, 163, 184, 0.45);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+.perf-crosshair {
+  stroke: var(--text-muted);
+  stroke-opacity: 0.65;
+  stroke-width: 1;
+  stroke-dasharray: 2 2;
+}
+
+.perf-dot {
+  stroke: var(--bg-card);
+}
+
+.perf-axis-label {
+  fill: var(--text-muted);
+  font-size: 10px;
+}
+
+.perf-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.7rem;
+  color: var(--text-muted);
+  flex-wrap: wrap;
+}

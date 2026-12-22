@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dti-shell-v21';
+const CACHE_NAME = 'dti-shell-v22';
 
 const CORE_ASSETS = [
   './',
@@ -11,6 +11,7 @@ const CORE_ASSETS = [
   './js/utils.js',
   './js/api.js',
   './js/pwa.js',
+  './js/perf-chart.js',
   './js/app.js',
   './js/calculator.js'
 ];
