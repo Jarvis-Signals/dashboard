@@ -1,9 +1,9 @@
-import { STORAGE_KEYS } from './config.js';
+import { CONFIG, STORAGE_KEYS } from './config.js';
 
 let allRows = [];
-let sortState = { key: 'no', dir: 1 };
+let sortState = { key: 'changePercent', dir: -1 };
 
-const fmtNum = (val, digits = 3) => {
+const fmtNum = (val, digits = 0) => {
   if (val === null || val === undefined || Number.isNaN(Number(val))) return '-';
   return Number(val).toLocaleString('id-ID', {
     minimumFractionDigits: digits,
@@ -37,22 +37,65 @@ function initTheme() {
   });
 }
 
-function normalizeItem(raw, idx) {
+function normalizeGainer(raw, idx) {
+  const symbol = raw.symbol ?? raw.kode_indeks ?? raw.Kode ?? '-';
   return {
     no: raw.no ?? idx + 1,
-    kode_indeks: raw.kode_indeks ?? raw.IndexCode ?? raw.KodeIndeks ?? '-',
-    sebelumnya: raw.sebelumnya ?? raw.Previous ?? null,
-    tertinggi: raw.tertinggi ?? raw.High ?? null,
-    terendah: raw.terendah ?? raw.Low ?? null,
-    terakhir: raw.terakhir ?? raw.Close ?? raw.Last ?? null,
-    selisih: raw.selisih ?? raw.Change ?? null,
-    persen_selisih: raw.persen_selisih ?? raw.Percent ?? raw.PctChange ?? null
+    symbol,
+    name: raw.name ?? raw.shortName ?? raw.longName ?? symbol,
+    price: raw.price ?? raw.regularMarketPrice ?? raw.terakhir ?? null,
+    change: raw.change ?? raw.regularMarketChange ?? raw.selisih ?? null,
+    changePercent: raw.changePercent ?? raw.regularMarketChangePercent ?? raw.persen_selisih ?? null,
+    volume: raw.volume ?? raw.regularMarketVolume ?? null
   };
+}
+
+function getProxyBase() {
+  return String(CONFIG.YAHOO_PROXY_URL || '').trim().replace(/\/+$/, '');
+}
+
+async function loadJkse() {
+  const priceEl = document.getElementById('jksePrice');
+  const changeEl = document.getElementById('jkseChange');
+  const rangeEl = document.getElementById('jkseRange');
+  const updatedEl = document.getElementById('jkseUpdated');
+  const base = getProxyBase();
+  if (!priceEl || !base) return;
+
+  try {
+    const res = await fetch(`${base}/?symbol=%5EJKSE&range=1d&interval=5m&_=${Date.now()}`, { cache: 'no-store' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    const meta = data?.chart?.result?.[0]?.meta;
+    if (!meta) throw new Error('Meta ^JKSE kosong');
+
+    const price = meta.regularMarketPrice ?? 0;
+    const prev = meta.chartPreviousClose ?? meta.previousClose ?? price;
+    const change = price - prev;
+    const pct = prev ? (change / prev) * 100 : 0;
+
+    priceEl.textContent = fmtNum(price, 2);
+    changeEl.textContent = `${fmtSigned(change, 2)} (${fmtSigned(pct, 2, '%')})`;
+    changeEl.className = change >= 0 ? 'idx-pos' : 'idx-neg';
+    if (rangeEl) {
+      rangeEl.textContent = `Low ${fmtNum(meta.regularMarketDayLow, 2)} / High ${fmtNum(meta.regularMarketDayHigh, 2)}`;
+    }
+    if (updatedEl) {
+      updatedEl.textContent = meta.regularMarketTime
+        ? `Update: ${new Date(meta.regularMarketTime * 1000).toLocaleString('id-ID')}`
+        : 'Data ^JKSE dimuat';
+    }
+  } catch (err) {
+    if (updatedEl) updatedEl.textContent = `^JKSE offline (${err.message})`;
+  }
 }
 
 function renderTable() {
   const query = (document.getElementById('idxSearch')?.value || '').trim().toLowerCase();
-  const filtered = allRows.filter((r) => String(r.kode_indeks).toLowerCase().includes(query));
+  const filtered = allRows.filter((r) =>
+    String(r.symbol).toLowerCase().includes(query) ||
+    String(r.name).toLowerCase().includes(query)
+  );
 
   filtered.sort((a, b) => {
     const va = a[sortState.key];
@@ -63,77 +106,103 @@ function renderTable() {
 
   const tbody = document.getElementById('idxTbody');
   const countInfo = document.getElementById('idxCountInfo');
-  if (countInfo) countInfo.textContent = `${filtered.length} dari ${allRows.length} indeks`;
-
+  if (countInfo) countInfo.textContent = `${filtered.length} dari ${allRows.length} saham`;
   if (!tbody) return;
+
   if (!filtered.length) {
-    tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding:24px;">Tidak ada data yang cocok.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding:24px;">Tidak ada data Top Gainer yang cocok.</td></tr>';
     return;
   }
 
-  tbody.innerHTML = filtered.map((r) => {
-    const pct = Number(r.persen_selisih);
+  tbody.innerHTML = filtered.map((r, i) => {
+    const pct = Number(r.changePercent);
     const cls = Number.isFinite(pct) ? (pct > 0 ? 'idx-pos' : pct < 0 ? 'idx-neg' : '') : '';
+    const href = `https://finance.yahoo.com/quote/${encodeURIComponent(r.symbol)}/`;
     return `
       <tr>
-        <td>${r.no}</td>
-        <td><strong>${r.kode_indeks}</strong></td>
-        <td>${fmtNum(r.sebelumnya, 3)}</td>
-        <td>${fmtNum(r.tertinggi, 3)}</td>
-        <td>${fmtNum(r.terendah, 3)}</td>
-        <td><strong>${fmtNum(r.terakhir, 3)}</strong></td>
-        <td class="${cls}">${fmtSigned(r.selisih, 2)}</td>
-        <td class="${cls}">${fmtSigned(r.persen_selisih, 2, '%')}</td>
+        <td>${i + 1}</td>
+        <td><a class="idx-link" href="${href}" target="_blank" rel="noopener noreferrer">${r.symbol}</a></td>
+        <td>${r.name}</td>
+        <td><strong>${fmtNum(r.price, 0)}</strong></td>
+        <td class="${cls}">${fmtSigned(r.change, 0)}</td>
+        <td class="${cls}">${fmtSigned(r.changePercent, 2, '%')}</td>
+        <td>${fmtNum(r.volume, 0)}</td>
       </tr>
     `;
   }).join('');
 }
 
-async function loadDefaultData() {
+async function loadTopGainers() {
   const updatedEl = document.getElementById('idxUpdatedAt');
+  const base = getProxyBase();
+
   try {
-    const res = await fetch(`./data/idx-indices.json?_=${Date.now()}`, { cache: 'no-store' });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const payload = await res.json();
-    const list = Array.isArray(payload) ? payload : (payload.items || []);
-    allRows = list.map(normalizeItem);
-    if (updatedEl) {
-      updatedEl.textContent = payload.updatedAt ? `Terakhir diperbarui: ${payload.updatedAt}` : 'Data lokal dimuat';
+    if (base) {
+      const res = await fetch(`${base}/api/idx-gainers?_=${Date.now()}`, { cache: 'no-store' });
+      if (res.ok) {
+        const payload = await res.json();
+        const list = Array.isArray(payload?.gainers) ? payload.gainers : [];
+        if (list.length) {
+          allRows = list.map(normalizeGainer);
+          if (updatedEl) {
+            updatedEl.textContent = `Yahoo Finance Live • ${new Date(payload.updatedAt || Date.now()).toLocaleString('id-ID')}`;
+          }
+          renderTable();
+          return;
+        }
+      }
     }
-    renderTable();
-  } catch (err) {
-    if (updatedEl) updatedEl.textContent = `Gagal memuat data/idx-indices.json (${err.message})`;
+    throw new Error('Proxy screener belum tersedia');
+  } catch {
+    try {
+      const res = await fetch(`./data/idx-top-gainers.json?_=${Date.now()}`, { cache: 'no-store' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const payload = await res.json();
+      const list = Array.isArray(payload) ? payload : (payload.gainers || payload.items || []);
+      allRows = list.map(normalizeGainer);
+      if (updatedEl) {
+        updatedEl.textContent = payload.updatedAt ? `Fallback lokal: ${payload.updatedAt}` : 'Data fallback lokal dimuat';
+      }
+      renderTable();
+    } catch (err) {
+      if (updatedEl) updatedEl.textContent = `Gagal memuat Top Gainer IDX (${err.message})`;
+      renderTable();
+    }
   }
 }
 
 function exportCsv() {
   if (!allRows.length) return;
-  const headers = ['no', 'kode_indeks', 'sebelumnya', 'tertinggi', 'terendah', 'terakhir', 'selisih', 'persen_selisih'];
+  const headers = ['no', 'symbol', 'name', 'price', 'change', 'changePercent', 'volume'];
   const lines = [headers.join(',')];
-  for (const r of allRows) {
-    lines.push(headers.map((h) => r[h] ?? '').join(','));
-  }
+  allRows.forEach((r, i) => {
+    lines.push([i + 1, r.symbol, `"${String(r.name).replace(/"/g, '""')}"`, r.price ?? '', r.change ?? '', r.changePercent ?? '', r.volume ?? ''].join(','));
+  });
   const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = 'idx_ringkasan_indeks.csv';
+  a.download = 'idx_top_gainers.csv';
   a.click();
   URL.revokeObjectURL(a.href);
 }
 
 document.addEventListener('DOMContentLoaded', () => {
   initTheme();
-  loadDefaultData();
+  loadJkse();
+  loadTopGainers();
 
   document.getElementById('idxSearch')?.addEventListener('input', renderTable);
-  document.getElementById('idxReloadBtn')?.addEventListener('click', loadDefaultData);
+  document.getElementById('idxReloadBtn')?.addEventListener('click', () => {
+    loadJkse();
+    loadTopGainers();
+  });
   document.getElementById('idxExportCsvBtn')?.addEventListener('click', exportCsv);
 
   document.querySelectorAll('#idxTable th[data-key]').forEach((th) => {
     th.addEventListener('click', () => {
       const key = th.getAttribute('data-key');
       if (sortState.key === key) sortState.dir *= -1;
-      else sortState = { key, dir: key === 'no' || key === 'kode_indeks' ? 1 : -1 };
+      else sortState = { key, dir: key === 'no' || key === 'symbol' || key === 'name' ? 1 : -1 };
       renderTable();
     });
   });
@@ -145,10 +214,8 @@ document.addEventListener('DOMContentLoaded', () => {
     try {
       if (file.name.endsWith('.json')) {
         const parsed = JSON.parse(text);
-        const list = Array.isArray(parsed) ? parsed : (parsed.items || []);
-        allRows = list.map(normalizeItem);
-        document.getElementById('idxUpdatedAt').textContent = `Diimpor dari ${file.name} (${allRows.length} baris)`;
-        renderTable();
+        const list = Array.isArray(parsed) ? parsed : (parsed.gainers || parsed.items || []);
+        allRows = list.map(normalizeGainer);
       } else {
         const lines = text.trim().split(/\r?\n/).filter(Boolean);
         const headers = lines[0].split(',').map((h) => h.trim().replace(/^"|"$/g, ''));
@@ -156,11 +223,11 @@ document.addEventListener('DOMContentLoaded', () => {
           const cols = line.split(',').map((c) => c.trim().replace(/^"|"$/g, ''));
           const obj = {};
           headers.forEach((h, idx) => { obj[h] = cols[idx]; });
-          return normalizeItem(obj, i);
+          return normalizeGainer(obj, i);
         });
-        document.getElementById('idxUpdatedAt').textContent = `Diimpor dari ${file.name} (${allRows.length} baris)`;
-        renderTable();
       }
+      document.getElementById('idxUpdatedAt').textContent = `Diimpor dari ${file.name} (${allRows.length} baris)`;
+      renderTable();
     } catch (err) {
       alert('Format file tidak valid: ' + err.message);
     }
