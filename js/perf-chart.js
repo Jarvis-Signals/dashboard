@@ -21,6 +21,23 @@ const IHSG_SYMBOL = '^JKSE';
 const IHSG_STORAGE_KEY = 'dti_ihsg_cache_v1';
 const IHSG_TTL_MS = 5 * 60 * 1000;
 const WIB_OFFSET_SEC = 7 * 3600;
+const MINIMIZED_STORAGE_KEY = 'dti_perf_chart_minimized_v1';
+
+function loadMinimizedPref() {
+  try {
+    return localStorage.getItem(MINIMIZED_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function saveMinimizedPref(minimized) {
+  try {
+    localStorage.setItem(MINIMIZED_STORAGE_KEY, minimized ? '1' : '0');
+  } catch {
+    // Abaikan jika storage penuh / diblokir
+  }
+}
 
 const SVG_W = 640;
 const SVG_H = 196;
@@ -40,6 +57,7 @@ const state = {
   hoverIdx: null,
   renderToken: 0,
   isFetching: false,
+  minimized: loadMinimizedPref(),
 };
 
 function formatSignedPct(val, digits = 1) {
@@ -476,6 +494,55 @@ function buildGeom(timeline, series) {
   return { minV, maxV, xAt, yAt };
 }
 
+function buildSmoothSvgPath(pts) {
+  const n = pts.length;
+  if (n === 0) return '';
+  if (n === 1) return `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+  if (n === 2) {
+    return `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)} L ${pts[1].x.toFixed(1)} ${pts[1].y.toFixed(1)}`;
+  }
+
+  const h = new Array(n - 1);
+  const d = new Array(n - 1);
+  for (let i = 0; i < n - 1; i++) {
+    h[i] = pts[i + 1].x - pts[i].x;
+    d[i] = h[i] !== 0 ? (pts[i + 1].y - pts[i].y) / h[i] : 0;
+  }
+
+  const m = new Array(n);
+  m[0] = d[0];
+  m[n - 1] = d[n - 2];
+  for (let i = 1; i < n - 1; i++) {
+    m[i] = d[i - 1] * d[i] <= 0 ? 0 : (d[i - 1] + d[i]) / 2;
+  }
+
+  for (let i = 0; i < n - 1; i++) {
+    if (d[i] === 0) {
+      m[i] = 0;
+      m[i + 1] = 0;
+    } else {
+      const a = m[i] / d[i];
+      const b = m[i + 1] / d[i];
+      const s = a * a + b * b;
+      if (s > 9) {
+        const t = 3 / Math.sqrt(s);
+        m[i] = t * a * d[i];
+        m[i + 1] = t * b * d[i];
+      }
+    }
+  }
+
+  let path = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+  for (let i = 0; i < n - 1; i++) {
+    const cp1x = pts[i].x + h[i] / 3;
+    const cp1y = pts[i].y + (m[i] * h[i]) / 3;
+    const cp2x = pts[i + 1].x - h[i] / 3;
+    const cp2y = pts[i + 1].y - (m[i + 1] * h[i]) / 3;
+    path += ` C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${pts[i + 1].x.toFixed(1)} ${pts[i + 1].y.toFixed(1)}`;
+  }
+  return path;
+}
+
 function buildSvgMarkup(timeline, series, geom) {
   const { minV, maxV, xAt, yAt } = geom;
   const n = timeline.length;
@@ -514,12 +581,12 @@ function buildSvgMarkup(timeline, series, geom) {
     .map((m) => {
       const vals = series[m.key] || [];
       if (!vals.length) return '';
-      const d = vals
-        .map((v, i) => `${i === 0 ? 'M' : 'L'} ${xAt(i).toFixed(1)} ${yAt(v).toFixed(1)}`)
-        .join(' ');
-      const dash = m.key === 'ihsg' ? 'stroke-dasharray="4 3"' : '';
-      const width = m.key === 'signal' ? '2.4' : '1.9';
-      return `<path d="${d}" fill="none" stroke="${m.color}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" ${dash} />`;
+      const pts = vals.map((v, i) => ({ x: xAt(i), y: yAt(v) }));
+      const d = m.key === 'ihsg'
+        ? buildSmoothSvgPath(pts)
+        : pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
+      const width = m.key === 'signal' ? '2.4' : '2';
+      return `<path d="${d}" fill="none" stroke="${m.color}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" />`;
     })
     .join('');
 
@@ -615,12 +682,13 @@ function paintPerfChart(container) {
   const ihsgVal = series.ihsg[lastIdx] ?? 0;
   const alpha = sigVal - ihsgVal;
 
-  const sourceBadge =
-    source === 'yahoo'
-      ? 'Yahoo ^JKSE'
-      : source === 'cache'
-        ? 'Cache ^JKSE'
-        : 'Estimasi';
+  const isMin = state.minimized;
+  const badgeHtml =
+    source === 'fallback'
+      ? `<span class="perf-badge is-fallback">Estimasi${state.isFetching ? ' • ...' : ''}</span>`
+      : state.isFetching
+        ? `<span class="perf-badge">Memuat...</span>`
+        : '';
 
   const rangeButtons = RANGES.map(
     (r) =>
@@ -630,10 +698,9 @@ function paintPerfChart(container) {
   const legendItems = SERIES_META.map((m) => {
     const val = m.key === 'signal' ? sigVal : ihsgVal;
     const active = state.visible[m.key];
-    const lineStyle = m.key === 'ihsg' ? 'is-dashed' : '';
     return `
       <button type="button" class="perf-legend-btn ${active ? 'is-on' : 'is-off'}" data-perf-series="${m.key}" aria-pressed="${active}">
-        <span class="perf-legend-swatch ${lineStyle}" style="background:${m.color}"></span>
+        <span class="perf-legend-swatch" style="background:${m.color}"></span>
         <span>${m.label}${m.key === 'signal' && state.includeActive ? ' (+Active)' : ''}</span>
         <strong data-perf-val="${m.key}">${formatSignedPct(val, 1)}</strong>
       </button>
@@ -647,47 +714,69 @@ function paintPerfChart(container) {
         : 'Belum ada sinyal closed (TP/SL)'
       : `${state.calcMode === 'compound' ? 'Compound' : 'Sum'} • ${meta.closedInRange} closed${state.includeActive ? ` + ${meta.activeCount} active` : ''}`;
 
+  const miniSummaryHtml = isMin
+    ? `<span class="perf-mini-summary">Signal <strong>${formatSignedPct(sigVal, 1)}</strong> · IHSG <strong>${formatSignedPct(ihsgVal, 1)}</strong> · Alpha <strong class="${alpha >= 0 ? 'c-success' : 'c-danger'}">${formatSignedPct(alpha, 1)}</strong></span>`
+    : '';
+
+  const toggleLabel = isMin ? 'Tampilkan grafik' : 'Minimize grafik';
+
   container.innerHTML = `
-    <div class="perf-card">
+    <div class="perf-card ${isMin ? 'is-minimized' : ''}">
       <div class="perf-head">
         <div class="perf-title-wrap">
           <span class="perf-title">Cumulative Signal vs IHSG</span>
-          <span class="perf-badge ${source === 'fallback' ? 'is-fallback' : ''}">${sourceBadge}${state.isFetching ? ' • ...' : ''}</span>
+          ${badgeHtml}
+          ${miniSummaryHtml}
         </div>
-        <div class="perf-ranges" role="tablist" aria-label="Rentang waktu Cumulative Signal vs IHSG">
+        <div class="perf-ranges" role="tablist" aria-label="Rentang waktu Cumulative Signal vs IHSG" ${isMin ? 'hidden' : ''}>
           ${rangeButtons}
         </div>
-      </div>
-
-      <div class="perf-legend-row">
-        ${legendItems}
-        <span class="perf-alpha" title="Selisih performa kumulatif Signal dibanding IHSG (Alpha)">
-          Alpha: <strong data-perf-val="alpha" class="${alpha >= 0 ? 'c-success' : 'c-danger'}">${formatSignedPct(alpha, 1)}</strong>
-        </span>
-      </div>
-
-      <div class="perf-controls-row">
-        <div class="perf-mode-group" role="group" aria-label="Metode perhitungan kumulatif">
-          <button type="button" class="perf-chip ${state.calcMode === 'sum' ? 'is-active' : ''}" data-perf-mode="sum" title="Penjumlahan % (cocok dengan Net % di panel Winrate)">Sum %</button>
-          <button type="button" class="perf-chip ${state.calcMode === 'compound' ? 'is-active' : ''}" data-perf-mode="compound" title="Ekuitas majemuk berurutan">Compound</button>
-        </div>
-        <button type="button" class="perf-chip ${state.includeActive ? 'is-active' : ''}" data-perf-active-toggle aria-pressed="${state.includeActive}">
-          + Floating (${meta.activeCount})
+        <button
+          type="button"
+          class="perf-toggle-btn"
+          data-perf-toggle
+          aria-expanded="${!isMin}"
+          aria-controls="perfChartBody"
+          title="${toggleLabel}"
+          aria-label="${toggleLabel}"
+        >
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M6 15l6-6 6 6" />
+          </svg>
         </button>
       </div>
 
-      <div class="perf-canvas-wrap" data-perf-plot>
-        ${buildSvgMarkup(timeline, series, geom)}
-      </div>
+      <div id="perfChartBody" class="perf-body" ${isMin ? 'hidden' : ''}>
+        <div class="perf-legend-row">
+          ${legendItems}
+          <span class="perf-alpha" title="Selisih performa kumulatif Signal dibanding IHSG (Alpha)">
+            Alpha: <strong data-perf-val="alpha" class="${alpha >= 0 ? 'c-success' : 'c-danger'}">${formatSignedPct(alpha, 1)}</strong>
+          </span>
+        </div>
 
-      <div class="perf-foot">
-        <span data-perf-date>${escapeHtml(`${formatDayShort(timeline[lastIdx]?.day)} • ${meta.closedCountByDay[lastIdx] ?? 0} closed`)}</span>
-        <span>${escapeHtml(hintText)}</span>
+        <div class="perf-controls-row">
+          <div class="perf-mode-group" role="group" aria-label="Metode perhitungan kumulatif">
+            <button type="button" class="perf-chip ${state.calcMode === 'sum' ? 'is-active' : ''}" data-perf-mode="sum" title="Penjumlahan % (cocok dengan Net % di panel Winrate)">Sum %</button>
+            <button type="button" class="perf-chip ${state.calcMode === 'compound' ? 'is-active' : ''}" data-perf-mode="compound" title="Ekuitas majemuk berurutan">Compound</button>
+          </div>
+          <button type="button" class="perf-chip ${state.includeActive ? 'is-active' : ''}" data-perf-active-toggle aria-pressed="${state.includeActive}">
+            + Floating (${meta.activeCount})
+          </button>
+        </div>
+
+        <div class="perf-canvas-wrap" data-perf-plot>
+          ${buildSvgMarkup(timeline, series, geom)}
+        </div>
+
+        <div class="perf-foot">
+          <span data-perf-date>${escapeHtml(`${formatDayShort(timeline[lastIdx]?.day)} • ${meta.closedCountByDay[lastIdx] ?? 0} closed`)}</span>
+          <span>${escapeHtml(hintText)}</span>
+        </div>
       </div>
     </div>
   `;
 
-  updateHoverReadout(container);
+  if (!isMin) updateHoverReadout(container);
 }
 
 function rerenderFromCurrentTimeline(container) {
@@ -720,6 +809,14 @@ function bindEvents(container) {
   container.dataset.perfBound = '1';
 
   container.addEventListener('click', (e) => {
+    if (e.target.closest('[data-perf-toggle]')) {
+      state.minimized = !state.minimized;
+      state.hoverIdx = null;
+      saveMinimizedPref(state.minimized);
+      paintPerfChart(container);
+      return;
+    }
+
     const rangeBtn = e.target.closest('[data-perf-range]');
     if (rangeBtn) {
       state.range = rangeBtn.dataset.perfRange;

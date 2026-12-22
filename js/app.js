@@ -475,6 +475,74 @@ function setExtraBuyRowVisible(slot, visible) {
   }
 }
 
+function secToYmdWib(sec) {
+  if (!Number.isFinite(sec)) return '';
+  const d = new Date((sec + 7 * 3600) * 1000);
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(d.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function ymdToDmy(ymd) {
+  const m = String(ymd || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : '';
+}
+
+function parsePeriodToRange(periodText) {
+  const raw = String(periodText || '').trim();
+  if (!raw) return { start: '', end: '' };
+  const cleaned = raw.replace(/^(mulai|sejak)\s+/i, '').trim();
+  const parts = cleaned.split(/\s+[-–]\s+/);
+  const startSec = parts[0] ? parseStartTimestampSec({ StartDate: parts[0].trim() }) : null;
+  const endSec = parts[1] ? parseStartTimestampSec({ StartDate: parts[1].trim() }) : null;
+  return {
+    start: startSec !== null ? secToYmdWib(startSec) : '',
+    end: endSec !== null ? secToYmdWib(endSec) : ''
+  };
+}
+
+function formatPeriodRange(startYmd, endYmd) {
+  const s = ymdToDmy(startYmd);
+  const e = ymdToDmy(endYmd);
+  if (s && e) return `${s} - ${e}`;
+  if (s) return s;
+  if (e) return e;
+  return '';
+}
+
+function syncPeriodInputs(fallbackText = '') {
+  const startEl = document.getElementById('inputPeriodStart');
+  const endEl = document.getElementById('inputPeriodEnd');
+  const hiddenEl = document.getElementById('inputPeriod');
+  const previewEl = document.getElementById('periodPreview');
+  const clearBtn = document.getElementById('clearPeriodBtn');
+  if (!startEl || !endEl || !hiddenEl) return;
+
+  if (startEl.value || endEl.value) {
+    hiddenEl.dataset.periodCleared = '';
+  }
+
+  endEl.min = startEl.value || '';
+  startEl.max = endEl.value || '';
+  const formatted = formatPeriodRange(startEl.value, endEl.value);
+  hiddenEl.value = formatted;
+
+  const isCleared = hiddenEl.dataset.periodCleared === '1';
+  if (clearBtn) {
+    clearBtn.hidden = !startEl.value && !endEl.value && (!fallbackText || isCleared);
+  }
+  if (previewEl) {
+    if (formatted) {
+      previewEl.textContent = `Tersimpan: ${formatted}`;
+    } else if (fallbackText && !isCleared) {
+      previewEl.textContent = `Saat ini: ${fallbackText}`;
+    } else {
+      previewEl.textContent = 'Format: 22/12/2026 - 25/12/2026';
+    }
+  }
+}
+
 function openAddSignalModal() {
   if (!isAdminMode || !dom.addSignalModal) return;
   state.editingSignalId = null;
@@ -492,6 +560,9 @@ function openAddSignalModal() {
   if (statusEl) statusEl.value = 'Ongoing';
   const lockEl = document.getElementById('inputStatusLocked');
   if (lockEl) lockEl.checked = false;
+  const hiddenPeriodEl = document.getElementById('inputPeriod');
+  if (hiddenPeriodEl) hiddenPeriodEl.dataset.periodCleared = '';
+  syncPeriodInputs('');
   dom.addSignalModal.classList.add('open');
   syncBodyScrollLock();
   document.getElementById('inputTicker')?.focus();
@@ -514,7 +585,12 @@ function openEditSignalModal(item) {
   setVal('inputTP', item.TP || '');
   setVal('inputTP1Label', item.TP1Label || item.TPLabel || '');
   setVal('inputSL', item.SL || '');
-  setVal('inputPeriod', item.Period || '');
+  const hiddenPeriodEl = document.getElementById('inputPeriod');
+  if (hiddenPeriodEl) hiddenPeriodEl.dataset.periodCleared = '';
+  const { start: pStart, end: pEnd } = parsePeriodToRange(item.Period || '');
+  setVal('inputPeriodStart', pStart);
+  setVal('inputPeriodEnd', pEnd);
+  syncPeriodInputs(item.Period || '');
   setVal('inputAnalysis', item.Analysis || '');
   setVal('inputStatus', normalizeSignalStatus(item.Status));
   const lockEl = document.getElementById('inputStatusLocked');
@@ -555,6 +631,9 @@ function closeAddSignalModal() {
   if (!dom.addSignalModal) return;
   dom.addSignalModal.classList.remove('open');
   dom.addSignalForm?.reset();
+  const hiddenPeriodEl = document.getElementById('inputPeriod');
+  if (hiddenPeriodEl) hiddenPeriodEl.dataset.periodCleared = '';
+  syncPeriodInputs('');
   state.editingSignalId = null;
   setExtraBuyRowVisible(2, false);
   setExtraBuyRowVisible(3, false);
@@ -1955,6 +2034,21 @@ function bindEvents() {
       if (event.target === dom.addSignalModal) closeAddSignalModal();
     });
 
+    const periodStartEl = document.getElementById('inputPeriodStart');
+    const periodEndEl = document.getElementById('inputPeriodEnd');
+    periodStartEl?.addEventListener('change', () => syncPeriodInputs(''));
+    periodStartEl?.addEventListener('input', () => syncPeriodInputs(''));
+    periodEndEl?.addEventListener('change', () => syncPeriodInputs(''));
+    periodEndEl?.addEventListener('input', () => syncPeriodInputs(''));
+    document.getElementById('clearPeriodBtn')?.addEventListener('click', () => {
+      if (periodStartEl) periodStartEl.value = '';
+      if (periodEndEl) periodEndEl.value = '';
+      const hiddenEl = document.getElementById('inputPeriod');
+      if (hiddenEl) hiddenEl.dataset.periodCleared = '1';
+      syncPeriodInputs('');
+      periodStartEl?.focus();
+    });
+
     document.getElementById('toggleBuy2Btn')?.addEventListener('click', () => {
       setExtraBuyRowVisible(2, true);
       document.getElementById('inputBuy2')?.focus();
@@ -2017,7 +2111,14 @@ function bindEvents() {
       const sl = slRaw ? parseFloat(slRaw) : NaN;
       const status = normalizeSignalStatus(document.getElementById('inputStatus').value);
       const statusLocked = Boolean(document.getElementById('inputStatusLocked').checked);
-      const period = document.getElementById('inputPeriod').value.trim();
+      const periodStart = document.getElementById('inputPeriodStart')?.value || '';
+      const periodEnd = document.getElementById('inputPeriodEnd')?.value || '';
+      if (periodStart && periodEnd && periodEnd < periodStart) {
+        showToast('Tanggal akhir periode tidak boleh lebih awal dari tanggal mulai');
+        return;
+      }
+      const periodCleared = document.getElementById('inputPeriod')?.dataset.periodCleared === '1';
+      const period = formatPeriodRange(periodStart, periodEnd);
       const analysis = document.getElementById('inputAnalysis').value.trim();
 
       if (!rawTicker || !Number.isFinite(entry) || entry <= 0 || !Number.isFinite(tp) || tp <= 0) {
@@ -2108,12 +2209,12 @@ function bindEvents() {
         const existingItem = state.signals.find((s) => s.id === editId);
         if (existingItem?.isCustom) {
           const updatedCustom = loadCustomSignals().map((c) =>
-            c.id === editId ? { ...c, ...fields, Period: period || c.Period } : c
+            c.id === editId ? { ...c, ...fields, Period: periodCleared ? '' : (period || c.Period) } : c
           );
           writeJSON(STORAGE_KEYS.customSignals, updatedCustom);
         } else {
           const overrides = loadSignalOverrides();
-          overrides[editId] = { ...fields, Period: period || existingItem?.Period || '' };
+          overrides[editId] = { ...fields, Period: periodCleared ? '' : (period || existingItem?.Period || '') };
           writeJSON(STORAGE_KEYS.signalOverrides, overrides);
         }
         delete state.archivedMap[editId];
@@ -2134,7 +2235,7 @@ function bindEvents() {
         ...fields,
         StartDate: todayStr,
         createdAt: Date.now(),
-        Period: period || `Mulai ${todayStr}`,
+        Period: period || `Mulai ${ymdToDmy(todayStr)}`,
         ActionURL: ''
       };
 

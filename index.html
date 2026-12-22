@@ -221,20 +221,28 @@
           </div>
         </div>
 
-        <div class="form-row-2">
-          <label class="form-field">
-            <span>Status Sinyal</span>
-            <select id="inputStatus" name="status">
-              <option value="Ongoing">Ongoing</option>
-              <option value="Hold">Hold</option>
-              <option value="Hit Stoploss">Hit Stoploss</option>
-              <option value="Target Archived">Target Archived</option>
-            </select>
-          </label>
-          <label class="form-field">
+        <label class="form-field">
+          <span>Status Sinyal</span>
+          <select id="inputStatus" name="status">
+            <option value="Ongoing">Ongoing</option>
+            <option value="Hold">Hold</option>
+            <option value="Hit Stoploss">Hit Stoploss</option>
+            <option value="Target Archived">Target Archived</option>
+          </select>
+        </label>
+
+        <div class="form-field">
+          <div class="period-field-head">
             <span>Periode (opsional)</span>
-            <input type="text" id="inputPeriod" name="period" placeholder="20 Des 2026 - 20 Jan 2027" maxlength="60" />
-          </label>
+            <button type="button" id="clearPeriodBtn" class="period-clear-btn" hidden>Reset</button>
+          </div>
+          <div class="period-range-group">
+            <input type="date" id="inputPeriodStart" name="periodStart" lang="id-ID" aria-label="Tanggal mulai periode" />
+            <span class="period-range-sep" aria-hidden="true">-</span>
+            <input type="date" id="inputPeriodEnd" name="periodEnd" lang="id-ID" aria-label="Tanggal akhir periode" />
+          </div>
+          <input type="hidden" id="inputPeriod" name="period" value="" />
+          <small id="periodPreview" class="period-preview" aria-live="polite">Format: 22/12/2026 - 25/12/2026</small>
         </div>
 
         <label class="status-lock-check">

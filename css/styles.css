@@ -2227,21 +2227,29 @@ button.winrate-stat {
 
 /* Cumulative Signal vs IHSG Comparison Chart */
 .perf-panel {
+  width: 100%;
+  min-width: 0;
   padding:
-    10px
+    12px
     max(12px, env(safe-area-inset-right))
     0
     max(12px, env(safe-area-inset-left));
 }
 
 .perf-card {
+  width: 100%;
+  min-width: 0;
   background: linear-gradient(180deg, var(--bg-card) 0%, var(--bg-card-inner) 100%);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   padding: 12px;
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 10px;
+}
+
+.perf-card.is-minimized {
+  gap: 0;
 }
 
 .perf-head {
@@ -2253,10 +2261,59 @@ button.winrate-stat {
 }
 
 .perf-title-wrap {
+  order: 1;
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
+}
+
+.perf-mini-summary {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.perf-mini-summary strong {
+  color: var(--text-main);
+}
+
+.perf-toggle-btn {
+  order: 3;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-card);
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.perf-toggle-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-main);
+}
+
+.perf-toggle-btn svg {
+  transition: transform 0.2s ease;
+}
+
+.perf-card.is-minimized .perf-toggle-btn svg {
+  transform: rotate(180deg);
+}
+
+.perf-body {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-width: 0;
 }
 
 .perf-title {
@@ -2283,9 +2340,11 @@ button.winrate-stat {
 }
 
 .perf-ranges {
+  order: 2;
   display: flex;
   gap: 4px;
   flex-wrap: wrap;
+  margin-left: auto;
 }
 
 .perf-range-btn {
@@ -2337,16 +2396,10 @@ button.winrate-stat {
 }
 
 .perf-legend-swatch {
-  width: 10px;
-  height: 3px;
+  width: 12px;
+  height: 2.5px;
   border-radius: 99px;
   display: inline-block;
-}
-
-.perf-legend-swatch.is-dashed {
-  background: transparent !important;
-  border-top: 2px dashed #64748b;
-  height: 0;
 }
 
 .perf-alpha {
@@ -2446,8 +2499,107 @@ button.winrate-stat {
   font-variant-numeric: tabular-nums;
 }
 
+@media (max-width: 639px) {
+  .perf-toggle-btn {
+    order: 2;
+    margin-left: auto;
+  }
+
+  .perf-ranges {
+    order: 3;
+    flex: 0 0 100%;
+    margin-left: 0;
+  }
+}
+
 @media (max-width: 520px) {
   .perf-alpha {
     margin-left: 0;
+  }
+}
+
+@media (min-width: 640px) {
+  .perf-panel {
+    padding: 16px 18px 0;
+  }
+
+  .perf-card {
+    padding: 14px 16px;
+  }
+}
+
+@media (min-width: 1024px) {
+  .perf-panel {
+    padding: 20px 24px 0;
+  }
+
+  .perf-card {
+    padding: 16px 18px;
+  }
+}
+
+/* Date Range Picker Periode di modal form */
+.period-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.period-clear-btn {
+  border: 0;
+  background: transparent;
+  color: var(--primary);
+  font-size: 0.7rem;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 0 2px;
+}
+
+.period-clear-btn:hover {
+  text-decoration: underline;
+}
+
+.period-range-group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+
+.period-range-group input[type="date"] {
+  min-width: 0;
+  color-scheme: dark;
+}
+
+[data-theme="light"] .period-range-group input[type="date"] {
+  color-scheme: light;
+}
+
+.period-range-group input[type="date"]::-webkit-calendar-picker-indicator {
+  cursor: pointer;
+  opacity: 0.85;
+}
+
+.period-range-sep {
+  color: var(--text-muted);
+  font-weight: 600;
+  font-size: 0.85rem;
+}
+
+.period-preview {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 420px) {
+  .period-range-group {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+
+  .period-range-sep {
+    display: none;
   }
 }
