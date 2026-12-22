@@ -1653,9 +1653,20 @@ async function loadSignalList() {
   }
 
   const overrides = isAdminMode ? loadSignalOverrides() : {};
-  baseSignals = baseSignals.map((item) =>
-    overrides[item.id] ? { ...item, ...overrides[item.id], hasOverride: true } : item
-  );
+  baseSignals = baseSignals.map((item) => {
+    const sheetOrig = {
+      Tab: item.Tab,
+      Ticker: item.Ticker,
+      YahooSymbol: item.YahooSymbol,
+      Entry: item.Entry,
+      TP: item.TP,
+      SL: item.SL,
+      StartDate: item.StartDate
+    };
+    return overrides[item.id]
+      ? { ...item, ...overrides[item.id], hasOverride: true, _sheetOrig: sheetOrig }
+      : { ...item, _sheetOrig: sheetOrig };
+  });
   // Deduplikasi sinyal custom lokal yang sudah ada di baseSignals (Google Sheets)
   const baseSignatures = new Set(
     baseSignals.map((s) => [
@@ -2214,6 +2225,7 @@ function bindEvents() {
 
       if (editId) {
         const existingItem = state.signals.find((s) => s.id === editId);
+        const origItem = existingItem?._sheetOrig || existingItem;
         const finalPeriod = periodCleared ? '' : (period || existingItem?.Period || '');
         if (existingItem?.isCustom) {
           const updatedCustom = loadCustomSignals().map((c) =>
@@ -2232,28 +2244,62 @@ function bindEvents() {
         closeAddSignalModal();
 
         if (isAdminMode && CONFIG.SHEET_WEBAPP_URL) {
+          const updateBody = JSON.stringify({
+            action: 'update',
+            id: editId,
+            Tab: status === 'Target Archived' ? 'Archived' : status === 'Hit Stoploss' ? 'Stoploss' : (origItem?.Tab || existingItem?.Tab || 'Active'),
+            ...fields,
+            Period: finalPeriod,
+            StartDate: origItem?.StartDate ?? existingItem?.StartDate ?? '',
+            matchTicker: origItem?.Ticker || existingItem?.Ticker || '',
+            matchYahooSymbol: origItem?.YahooSymbol || existingItem?.YahooSymbol || '',
+            matchEntry: origItem?.Entry ?? existingItem?.Entry ?? '',
+            matchTP: origItem?.TP ?? existingItem?.TP ?? '',
+            matchStartDate: origItem?.StartDate ?? existingItem?.StartDate ?? ''
+          });
+          let sheetUpdated = false;
           try {
-            await fetch(CONFIG.SHEET_WEBAPP_URL, {
+            const resp = await fetch(CONFIG.SHEET_WEBAPP_URL, {
               method: 'POST',
-              mode: 'no-cors',
+              redirect: 'follow',
               headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-              body: JSON.stringify({
-                action: 'update',
-                id: editId,
-                Tab: status === 'Target Archived' ? 'Archived' : status === 'Hit Stoploss' ? 'Stoploss' : (existingItem?.Tab || 'Active'),
-                ...fields,
-                Period: finalPeriod,
-                StartDate: existingItem?.StartDate || '',
-                matchTicker: existingItem?.Ticker || '',
-                matchYahooSymbol: existingItem?.YahooSymbol || '',
-                matchEntry: existingItem?.Entry || '',
-                matchTP: existingItem?.TP || '',
-                matchStartDate: existingItem?.StartDate || ''
-              })
+              body: updateBody
             });
-            showToast(`Sinyal ${fields.Ticker} diperbarui & disinkronkan ke Google Sheets (${status})`);
+            const text = await resp.text();
+            let result = null;
+            try {
+              result = JSON.parse(text);
+            } catch {
+              result = null;
+            }
+            if (resp.ok && result && result.ok) {
+              sheetUpdated = true;
+              const overrides = loadSignalOverrides();
+              if (overrides[editId]) {
+                delete overrides[editId];
+                writeJSON(STORAGE_KEYS.signalOverrides, overrides);
+              }
+              showToast(`Sinyal ${fields.Ticker} tersimpan di Google Sheets${result.row ? ` (baris ${result.row})` : ''}`);
+            } else if (result && result.ok === false) {
+              showToast(`Gagal update Sheet: ${result.error || 'baris tidak ditemukan'}`, 4500);
+            } else {
+              showToast('Respons Apps Script tidak valid — cek Deploy New version & akses Anyone', 4500);
+            }
           } catch (err) {
-            showToast(`Sinyal ${fields.Ticker} diperbarui lokal (gagal sinkron ke Sheet)`);
+            try {
+              await fetch(CONFIG.SHEET_WEBAPP_URL, {
+                method: 'POST',
+                mode: 'no-cors',
+                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                body: updateBody
+              });
+              showToast(`Update ${fields.Ticker} dikirim tanpa konfirmasi respons — cek Google Sheets`, 4200);
+            } catch {
+              showToast(`Sinyal ${fields.Ticker} diperbarui lokal (gagal terhubung ke Sheet)`, 4000);
+            }
+          }
+          if (sheetUpdated) {
+            await new Promise((r) => setTimeout(r, 900));
           }
         } else {
           showToast(`Sinyal ${fields.Ticker} diperbarui (${status})`);

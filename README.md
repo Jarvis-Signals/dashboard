@@ -20,7 +20,7 @@ Aplikasi web & **PWA (Progressive Web App)** responsif yang mengambil data harga
 - **Grafik Cumulative Signal vs IHSG (`js/perf-chart.js`)**: membandingkan kurva kumulatif **Signal** vs **IHSG (`^JKSE`)** lengkap dengan nilai **Alpha**, rentang waktu `1W`, `1M`, `3M`, `YTD`, `1Y`, `All`, metode hitung **`Sum %`** vs **`Compound`**, opsi **`+ Floating`** (menyertakan sinyal aktif), toggle seri pada legenda, serta tombol **Minimize/Tampilkan** yang tersimpan di `localStorage`.
 - **Tanda `✓ Hit` Area Buy**: menandai otomatis tahap **`Buy 1 / Entry`**, **`Buy 2`**, dan **`Buy 3`** saat tersentuh harga, lengkap dengan highlight kartu dan penyimpanan di `localStorage`.
 - **Validasi Hit SL 1 Tick**: dengan `SL_REQUIRE_BREAK_ONE_TICK: true` di `js/config.js`, sinyal IDX baru dinyatakan **`Hit Stoploss`** jika harga **menembus 1 tick di bawah area SL** sesuai fraksi harga BEI (untuk saham non-IDX wajib `< SL`).
-- **Siap PWA & Offline**: Service Worker (`dti-shell-v27`), cache harga offline di `localStorage`, tombol Install, panduan iOS Safari, dan branding **Folk Trader (`build by Folk Trader @2026`)**.
+- **Siap PWA & Offline**: Service Worker (`dti-shell-v28`), cache harga offline di `localStorage`, tombol Install, panduan iOS Safari, dan branding **Folk Trader (`build by Folk Trader @2026`)**.
 
 ## Struktur Folder
 ```text
