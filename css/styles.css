@@ -2209,6 +2209,23 @@ button.winrate-stat {
   background: var(--bg-widget);
 }
 
+.metric-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.metric--entry.is-hit {
+  border-color: rgba(59, 130, 246, 0.5);
+  background: var(--primary-soft);
+}
+
+.metric--entry.is-hit .buy-hit-chip {
+  background: var(--bg-widget);
+}
+
+
 .c-indigo {
   color: #6366f1;
 }

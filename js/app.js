@@ -1120,13 +1120,17 @@ function evaluateAndPersistAll(notify = true) {
     const startDate = normalizeStartDateKey(item?.StartDate);
 
     // Persist extra Buy hits (Buy 2 / Buy 3) while ongoing or when closing
-    if (evalInfo.hasMultiBuy && Array.isArray(evalInfo.hitBuys) && evalInfo.hitBuys.length > 0 && !item?.StatusLocked) {
+    if ((evalInfo.buy1Hit || (evalInfo.hasMultiBuy && Array.isArray(evalInfo.hitBuys) && evalInfo.hitBuys.length > 0)) && !item?.StatusLocked) {
       const prevRec = state.buyHitsMap[key];
       const compatiblePrev = prevRec && isBuyHitsRecordCompatible(prevRec, item);
       const prevHits = compatiblePrev && prevRec.hits && typeof prevRec.hits === 'object' ? prevRec.hits : {};
       const nextHits = { ...prevHits };
       let addedNew = false;
-      for (const hb of evalInfo.hitBuys) {
+      const buyEntriesToPersist = [...(evalInfo.hitBuys || [])];
+      if (evalInfo.buy1Hit && Number.isFinite(entryNum) && !nextHits.BUY1) {
+        buyEntriesToPersist.push({ key: 'BUY1', shortLabel: 'Buy 1', hitPrice: entryNum, hitAt: Date.now() });
+      }
+      for (const hb of buyEntriesToPersist) {
         if (!nextHits[hb.key]) {
           nextHits[hb.key] = { hitPrice: hb.hitPrice, hitAt: hb.hitAt || Date.now() };
           addedNew = true;
@@ -1433,8 +1437,11 @@ function createCardMarkup(entry, idx) {
 
       <div class="card-body">
         <div class="metrics-grid">
-          <div class="metric">
-            <span class="metric-label">${escapeHtml(hasAveraged ? `Avg (${filledBuys.length}/${buys.length})` : hasMultiBuy ? (buy1?.label || 'Buy 1') : 'Entry')}</span>
+          <div class="metric metric--entry ${evalInfo.buy1Hit ? 'is-hit' : ''}">
+            <div class="metric-label-row">
+              <span class="metric-label">${escapeHtml(hasAveraged ? `Avg (${filledBuys.length}/${buys.length})` : hasMultiBuy ? (buy1?.label || 'Buy 1') : 'Entry')}</span>
+              ${evalInfo.buy1Hit ? '<span class="buy-hit-chip">✓ Hit</span>' : ''}
+            </div>
             <span class="metric-val c-primary">${escapeHtml(formatPrice(avgNum, item.Entry, cur))}</span>
             ${
               hasAveraged

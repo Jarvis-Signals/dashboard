@@ -833,6 +833,27 @@ export function parseYahooChartResponse(json, interval = '1d', requestedRange = 
  * Jika terdapat riwayat candle sejak StartDate/createdAt, pengecekan dilakukan secara kronologis
  * agar level pertama yang tersentuh (TP atau SL) tercatat akurat sesuai harga yang ditambahkan.
  */
+export function getIdxTickSize(price) {
+  if (!Number.isFinite(price) || price <= 0) return 1;
+  if (price < 200) return 1;
+  if (price < 500) return 2;
+  if (price < 2000) return 5;
+  if (price < 5000) return 10;
+  return 25;
+}
+
+export function isPriceBreakingSL(price, slNum, isLong = true, requireBreakOneTick = true, isIdx = true) {
+  if (!Number.isFinite(price) || !Number.isFinite(slNum)) return false;
+  if (!requireBreakOneTick) {
+    return isLong ? price <= slNum : price >= slNum;
+  }
+  if (isIdx) {
+    const tick = getIdxTickSize(slNum);
+    return isLong ? price <= slNum - tick : price >= slNum + tick;
+  }
+  return isLong ? price < slNum : price > slNum;
+}
+
 export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, buyHitsRecord = null) {
   const autoArchiveTP = config.AUTO_ARCHIVE_ON_TP !== false;
   const archiveOnFirstTP = config.ARCHIVE_ON_FIRST_TP === true;
@@ -843,6 +864,9 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
       ? config.AUTO_MOVE_SL_TO_STOPLOSS_TAB !== false
       : config.AUTO_MOVE_SL_TO_HISTORY_TAB !== false;
   const checkDayHighNoStart = config.CHECK_DAY_HIGH_WHEN_NO_START !== false;
+  const requireBreakOneTickSL = config.SL_REQUIRE_BREAK_ONE_TICK !== false;
+  const symbolStr = String(quote?.symbol || item?.Symbol || item?.Ticker || '').toUpperCase();
+  const isIdxSymbol = quote?.currency === 'IDR' || symbolStr.endsWith('.JK') || (!quote?.currency && !/[.=^\-]/.test(symbolStr));
 
   const rawTab = String(item?.Tab || '').trim().toLowerCase();
   const baseTab =
@@ -880,7 +904,7 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
 
   const hitBuysMap = new Map();
   const markBuyHit = (b, hitPrice, hitAt) => {
-    if (!b || b.key === 'BUY1' || hitBuysMap.has(b.key)) return;
+    if (!b || hitBuysMap.has(b.key)) return;
     hitBuysMap.set(b.key, {
       key: b.key,
       label: b.label,
@@ -893,7 +917,7 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
 
   // Seed persisted hitBuys from buyHitsRecord (ongoing persistence)
   if (buyHitsRecord && isBuyHitsRecordCompatible(buyHitsRecord, item) && buyHitsRecord.hits && typeof buyHitsRecord.hits === 'object') {
-    for (const b of extraBuys) {
+    for (const b of buys) {
       const saved = buyHitsRecord.hits[b.key];
       if (saved) markBuyHit(b, saved.hitPrice, saved.hitAt);
     }
@@ -902,13 +926,28 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
   const compatibleArchived = archivedRecord && isArchivedRecordCompatible(archivedRecord, item);
   if (compatibleArchived && Array.isArray(archivedRecord.hitBuys)) {
     for (const saved of archivedRecord.hitBuys) {
-      const b = extraBuys.find((x) => x.key === saved?.key);
+      const b = buys.find((x) => x.key === saved?.key);
       if (b) markBuyHit(b, saved.hitPrice, saved.hitAt);
     }
   }
 
   const checkCandleBuys = (candle, onlyBeforePrice = null) => {
-    if (!hasMultiBuy || !Number.isFinite(entryNum)) return;
+    if (!Number.isFinite(entryNum)) return;
+    if (buy1 && !hitBuysMap.has('BUY1')) {
+      const hitBuy1 = isLong
+        ? Number.isFinite(candle.low) && candle.low <= buy1.price
+        : Number.isFinite(candle.high) && candle.high >= buy1.price;
+      if (hitBuy1) {
+        const allowBuy1 =
+          onlyBeforePrice === null ||
+          !Number.isFinite(candle.open) ||
+          Math.abs(candle.open - buy1.price) <= Math.abs(candle.open - onlyBeforePrice);
+        if (allowBuy1) {
+          markBuyHit(buy1, isLong ? candle.low : candle.high, candle.ts * 1000);
+        }
+      }
+    }
+    if (!hasMultiBuy) return;
     for (const b of extraBuys) {
       if (hitBuysMap.has(b.key)) continue;
       const isBelowEntry = b.price < entryNum;
@@ -1033,6 +1072,7 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
       targetMarkers,
       buys,
       hasMultiBuy,
+      buy1Hit: hitBuysMap.has('BUY1'),
       hitBuys,
       filledBuys,
       effectiveAvg,
@@ -1227,7 +1267,7 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
       const barSL =
         autoMarkSL &&
         Number.isFinite(slNum) &&
-        (isLong ? Number.isFinite(c.low) && c.low <= slNum : Number.isFinite(c.high) && c.high >= slNum);
+        isPriceBreakingSL(isLong ? c.low : c.high, slNum, isLong, requireBreakOneTickSL, isIdxSymbol);
 
       if (barTP && barSL) {
         const slCloser =
@@ -1265,16 +1305,23 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
   const tpHit =
     autoArchiveTP && Number.isFinite(finalTpNum) && (isLong ? candidateHigh >= finalTpNum : candidateLow <= finalTpNum);
   const slHit =
-    autoMarkSL && Number.isFinite(slNum) && (isLong ? candidateLow <= slNum : candidateHigh >= slNum);
+    autoMarkSL &&
+    Number.isFinite(slNum) &&
+    isPriceBreakingSL(isLong ? candidateLow : candidateHigh, slNum, isLong, requireBreakOneTickSL, isIdxSymbol);
 
   const liveTimestamp = quote?.marketTime || Date.now();
   const tpHitPrice = isLong ? Math.max(currentPrice, candidateHigh) : Math.min(currentPrice, candidateLow);
   const slHitPrice = isLong ? Math.min(currentPrice, candidateLow) : Math.max(currentPrice, candidateHigh);
 
   const checkLiveBuys = (useDayRange = true) => {
-    if (!hasMultiBuy || !Number.isFinite(entryNum)) return;
+    if (!Number.isFinite(entryNum)) return;
     const ch = useDayRange ? candidateHigh : currentPrice;
     const cl = useDayRange ? candidateLow : currentPrice;
+    if (buy1 && !hitBuysMap.has('BUY1')) {
+      const hitBuy1 = isLong ? cl <= buy1.price : ch >= buy1.price;
+      if (hitBuy1) markBuyHit(buy1, isLong ? cl : ch, liveTimestamp);
+    }
+    if (!hasMultiBuy) return;
     for (const b of extraBuys) {
       if (hitBuysMap.has(b.key)) continue;
       const isBelowEntry = b.price < entryNum;
@@ -1284,7 +1331,7 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
   };
 
   if (tpHit && slHit) {
-    const liveHitSL = isLong ? currentPrice <= slNum : currentPrice >= slNum;
+    const liveHitSL = isPriceBreakingSL(currentPrice, slNum, isLong, requireBreakOneTickSL, isIdxSymbol);
     const liveHitTP = isLong ? currentPrice >= finalTpNum : currentPrice <= finalTpNum;
     if (liveHitSL) {
       checkLiveBuys(true);

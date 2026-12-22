@@ -38,6 +38,7 @@ export const CONFIG = {
   // Logika otomatis Stop Loss -> Stoploss Hit (tab Stoploss)
   AUTO_MARK_SL: true,                 // Ubah otomatis ke "Hit Stoploss" & simpan permanen saat SL tersentuh
   AUTO_MOVE_SL_TO_STOPLOSS_TAB: true, // Pindahkan otomatis sinyal Hit Stoploss ke tab khusus "Stoploss"
+  SL_REQUIRE_BREAK_ONE_TICK: true,    // Validasi SL: wajib tembus 1 price/tick di bawah area SL (fraksi BEI untuk IDX)
 
   // Kontrol akses UI: false = tampilan user (sembunyikan & hapus fitur Buat Target Sinyal)
   // Ubah ke true hanya pada deploy dashboard admin
