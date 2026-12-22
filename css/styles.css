@@ -2620,3 +2620,167 @@ button.winrate-stat {
     display: none;
   }
 }
+
+/* ========================================================
+   Copy Plan Popover & Footer Copy Trigger
+   ======================================================== */
+.btn-copy-trigger {
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.btn-copy-trigger > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.copy-caret {
+  flex-shrink: 0;
+  transition: transform 0.16s ease;
+}
+
+.btn-copy-trigger.is-open .copy-caret,
+.footer-btn-copy.is-open .copy-caret {
+  transform: rotate(180deg);
+}
+
+.footer-btn-copy {
+  flex: 0 0 auto;
+  padding: 8px 11px;
+  color: var(--text-muted);
+}
+
+.footer-btn-copy.is-open {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.copy-popover {
+  position: fixed;
+  z-index: 95;
+  width: min(244px, calc(100vw - 24px));
+  padding: 6px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  opacity: 0;
+  transform: translateY(-4px) scale(0.98);
+  transition: opacity 0.14s ease, transform 0.14s ease;
+}
+
+.copy-popover.is-above {
+  transform: translateY(4px) scale(0.98);
+}
+
+.copy-popover.open {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+.copy-popover[hidden] {
+  display: none;
+}
+
+.copy-popover-item {
+  width: 100%;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-main);
+  padding: 9px 10px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.copy-popover-item:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+
+.copy-popover-item:active {
+  background: var(--bg-hover);
+}
+
+.copy-popover-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-sm);
+  background: var(--primary-soft);
+  color: var(--primary);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.copy-popover-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.copy-popover-title {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-main);
+  line-height: 1.2;
+}
+
+.copy-popover-desc {
+  font-size: 0.68rem;
+  color: var(--text-muted);
+  line-height: 1.25;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .copy-popover-item:hover {
+    background: var(--bg-hover);
+  }
+
+  .footer-btn-copy:hover {
+    color: var(--primary);
+  }
+}
+
+@media (pointer: coarse) {
+  .copy-popover-item {
+    min-height: 46px;
+  }
+}
+
+@media (max-width: 400px) {
+  .actions-row {
+    gap: 5px;
+    padding: 9px 10px;
+  }
+
+  .btn-copy-trigger {
+    padding: 8px 8px;
+    font-size: 0.76rem;
+    gap: 3px;
+  }
+
+  .card-footer-actions--triple .footer-btn {
+    padding: 8px 7px;
+    font-size: 0.72rem;
+    gap: 4px;
+  }
+
+  .card-footer-actions--triple .footer-btn-copy {
+    padding: 8px 9px;
+  }
+}

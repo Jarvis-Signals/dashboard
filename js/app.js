@@ -218,6 +218,10 @@ const dom = {
 
 const isAdminMode = Boolean(CONFIG.ADMIN_MODE);
 let toastTimer = null;
+let copyPopoverEl = null;
+let copyPopoverTrigger = null;
+let copyPopoverIdx = -1;
+let brandLogoPromise = null;
 
 // ========================================================
 // Theme, Scroll Lock & Helpers
@@ -1533,6 +1537,1241 @@ function evaluateAndPersistAll(notify = true) {
 }
 
 // ========================================================
+// Copy Plan (Menu Popover: Teks & Signal Card PNG)
+// ========================================================
+const ID_SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+const CARD_FONT_FAMILY = "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+
+function getJakartaDateParts(ts = Date.now()) {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Jakarta',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23'
+  }).formatToParts(new Date(ts));
+  const map = {};
+  for (const p of parts) {
+    if (p.type !== 'literal') map[p.type] = p.value;
+  }
+  return map;
+}
+
+function formatCopyTimestampWIB(ts = Date.now()) {
+  const p = getJakartaDateParts(ts);
+  const monIdx = Math.max(0, Math.min(11, Number(p.month) - 1));
+  return `${Number(p.day)} ${ID_SHORT_MONTHS[monIdx]} ${p.year}, ${p.hour}:${p.minute}:${p.second} WIB`;
+}
+
+function formatCopyFilenameStampWIB(ts = Date.now()) {
+  const p = getJakartaDateParts(ts);
+  return `${p.year}${p.month}${p.day}-${p.hour}${p.minute}${p.second}`;
+}
+
+function buildCopyPlanText(item) {
+  const { symbol, quote, evalInfo } = getEvaluation(item);
+  const cur = quote?.currency || (symbol.endsWith('.JK') ? 'IDR' : '');
+  const planBuys = getSignalBuys(item).map((b) => `${b.label}: ${formatPrice(b.price, b.raw, cur)}`).join(' | ');
+  const avgPart =
+    evalInfo.hasMultiBuy && (evalInfo.filledBuys || []).length > 1
+      ? ` | Avg: ${formatPrice(evalInfo.effectiveAvg, '-', cur)}`
+      : '';
+  const planTargets = getSignalTargets(item).map((t) => `${t.label}: ${formatPrice(t.price, t.raw, cur)}`).join(' | ');
+  const displayTicker = item.Ticker || symbol.replace(/\.JK$/i, '');
+  const plan = `${displayTicker} | ${planBuys}${avgPart} | ${planTargets} | SL: ${formatPrice(parsePrice(item.SL), item.SL, cur)} | Status: ${evalInfo.status}`;
+  return { plan, displayTicker };
+}
+
+function fallbackCopyText(text) {
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.top = '-9999px';
+    ta.style.left = '-9999px';
+    document.body.appendChild(ta);
+    ta.select();
+    ta.setSelectionRange(0, text.length);
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return Boolean(ok);
+  } catch {
+    return false;
+  }
+}
+
+async function copyPlanAsText(item) {
+  const { plan, displayTicker } = buildCopyPlanText(item);
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(plan);
+      showToast(`Plan ${displayTicker} disalin!`);
+      return;
+    }
+  } catch {
+    // Fallback ke execCommand
+  }
+  if (fallbackCopyText(plan)) {
+    showToast(`Plan ${displayTicker} disalin!`);
+  } else {
+    showToast(plan, 4000);
+  }
+}
+
+function getSignalCardThemeTokens() {
+  const isLight = getCurrentTheme() === 'light';
+  const cs = getComputedStyle(document.documentElement);
+  const readVar = (name, fallback) => {
+    const val = cs.getPropertyValue(name)?.trim();
+    return val || fallback;
+  };
+  return {
+    isLight,
+    outerBg: readVar('--bg-page', isLight ? '#f1f5f9' : '#0b0f19'),
+    bgWidget: readVar('--bg-widget', isLight ? '#ffffff' : '#111827'),
+    bgCard: readVar('--bg-card', isLight ? '#ffffff' : '#161f33'),
+    bgCardInner: readVar('--bg-card-inner', isLight ? '#f8fafc' : '#121a2b'),
+    bgHover: readVar('--bg-hover', isLight ? '#e2e8f0' : '#1e293b'),
+    border: readVar('--border', isLight ? '#e2e8f0' : '#263248'),
+    textMain: readVar('--text-main', isLight ? '#0f172a' : '#f1f5f9'),
+    textMuted: readVar('--text-muted', isLight ? '#64748b' : '#94a3b8'),
+    primary: readVar('--primary', isLight ? '#2563eb' : '#3b82f6'),
+    primarySoft: readVar('--primary-soft', isLight ? 'rgba(37, 99, 235, 0.12)' : 'rgba(59, 130, 246, 0.16)'),
+    success: readVar('--success', isLight ? '#059669' : '#10b981'),
+    successSoft: readVar('--success-soft', isLight ? 'rgba(5, 150, 105, 0.12)' : 'rgba(16, 185, 129, 0.16)'),
+    danger: readVar('--danger', isLight ? '#dc2626' : '#ef4444'),
+    dangerSoft: readVar('--danger-soft', isLight ? 'rgba(220, 38, 38, 0.12)' : 'rgba(239, 68, 68, 0.16)'),
+    warning: readVar('--warning', isLight ? '#d97706' : '#f59e0b'),
+    warningSoft: readVar('--warning-soft', isLight ? 'rgba(217, 119, 6, 0.12)' : 'rgba(245, 158, 11, 0.16)'),
+    indigo: isLight ? '#4f46e5' : '#6366f1',
+    shadowColor: isLight ? 'rgba(15, 23, 42, 0.12)' : 'rgba(0, 0, 0, 0.45)',
+    archivedBorder: isLight ? 'rgba(5, 150, 105, 0.45)' : 'rgba(16, 185, 129, 0.5)',
+    slBorder: isLight ? 'rgba(220, 38, 38, 0.45)' : 'rgba(239, 68, 68, 0.5)',
+    primaryBorder: 'rgba(59, 130, 246, 0.42)',
+    warningBorder: 'rgba(245, 158, 11, 0.35)'
+  };
+}
+
+function roundRectPath(ctx, x, y, w, h, r) {
+  const radius = Math.max(0, Math.min(r, w / 2, h / 2));
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + w - radius, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+  ctx.lineTo(x + w, y + h - radius);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+  ctx.lineTo(x + radius, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.closePath();
+}
+
+function truncateCanvasText(ctx, text, maxWidth) {
+  const raw = String(text ?? '');
+  if (!raw || maxWidth <= 0) return '';
+  if (ctx.measureText(raw).width <= maxWidth) return raw;
+  const ell = '…';
+  let lo = 0;
+  let hi = raw.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (ctx.measureText(raw.slice(0, mid) + ell).width <= maxWidth) {
+      lo = mid;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return lo > 0 ? raw.slice(0, lo) + ell : ell;
+}
+
+function wrapCanvasText(ctx, text, maxWidth, maxLines = 2) {
+  const clean = String(text ?? '').trim();
+  if (!clean) return [];
+  const words = clean.split(/\s+/);
+  const lines = [];
+  let current = '';
+  for (let i = 0; i < words.length; i += 1) {
+    const word = words[i];
+    const candidate = current ? `${current} ${word}` : word;
+    if (ctx.measureText(candidate).width <= maxWidth) {
+      current = candidate;
+    } else if (!current) {
+      lines.push(truncateCanvasText(ctx, word, maxWidth));
+    } else {
+      lines.push(current);
+      current = word;
+    }
+    if (lines.length === maxLines - 1 && i < words.length - 1) {
+      const rest = [current, ...words.slice(i + 1)].filter(Boolean).join(' ');
+      if (ctx.measureText(rest).width <= maxWidth) {
+        lines.push(rest);
+      } else {
+        lines.push(truncateCanvasText(ctx, rest, maxWidth));
+      }
+      return lines;
+    }
+  }
+  if (current) lines.push(current);
+  return lines.slice(0, maxLines);
+}
+
+function drawVectorIcon(ctx, type, cx, cy, size, color) {
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  const r = size / 2;
+
+  if (type === 'check') {
+    ctx.lineWidth = Math.max(1.4, size * 0.2);
+    ctx.beginPath();
+    ctx.moveTo(cx - r * 0.72, cy + r * 0.05);
+    ctx.lineTo(cx - r * 0.16, cy + r * 0.62);
+    ctx.lineTo(cx + r * 0.78, cy - r * 0.56);
+    ctx.stroke();
+  } else if (type === 'cross') {
+    ctx.lineWidth = Math.max(1.4, size * 0.2);
+    ctx.beginPath();
+    ctx.moveTo(cx - r * 0.62, cy - r * 0.62);
+    ctx.lineTo(cx + r * 0.62, cy + r * 0.62);
+    ctx.moveTo(cx + r * 0.62, cy - r * 0.62);
+    ctx.lineTo(cx - r * 0.62, cy + r * 0.62);
+    ctx.stroke();
+  } else if (type === 'pause') {
+    const barW = Math.max(1.6, size * 0.22);
+    const barH = size * 0.8;
+    ctx.fillRect(cx - r * 0.48, cy - barH / 2, barW, barH);
+    ctx.fillRect(cx + r * 0.48 - barW, cy - barH / 2, barW, barH);
+  } else if (type === 'clock') {
+    ctx.lineWidth = Math.max(1.1, size * 0.11);
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * 0.82, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - r * 0.46);
+    ctx.lineTo(cx, cy + r * 0.04);
+    ctx.lineTo(cx + r * 0.36, cy + r * 0.28);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function loadImageForCanvas(url, { crossOrigin = null, timeoutMs = 1500 } = {}) {
+  if (!url) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const img = new Image();
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      img.onload = null;
+      img.onerror = null;
+      resolve(result);
+    };
+    const timer = setTimeout(() => finish(null), timeoutMs);
+    if (crossOrigin) img.crossOrigin = crossOrigin;
+    img.decoding = 'async';
+    img.onload = () => {
+      finish(img.naturalWidth > 0 && img.naturalHeight > 0 ? img : null);
+    };
+    img.onerror = () => finish(null);
+    img.src = url;
+  });
+}
+
+function getBrandLogoImage() {
+  if (!brandLogoPromise) {
+    brandLogoPromise = loadImageForCanvas('./assets/logo.png', { timeoutMs: 1200 }).then((img) => {
+      if (!img) brandLogoPromise = null;
+      return img;
+    });
+  }
+  return brandLogoPromise;
+}
+
+function fitMetricFontSize(ctx, text, maxWidth, baseSize = 15, minSize = 11) {
+  let size = baseSize;
+  while (size > minSize) {
+    ctx.font = `700 ${size}px ${CARD_FONT_FAMILY}`;
+    if (ctx.measureText(text).width <= maxWidth) return size;
+    size -= 0.5;
+  }
+  return minSize;
+}
+
+function buildSignalCardData(item, copiedAtMs) {
+  const { symbol, quote, evalInfo } = getEvaluation(item);
+  const entryNum = parsePrice(item.Entry);
+  const buys = evalInfo.buys || getSignalBuys(item);
+  const buy1 = buys.find((b) => b.key === 'BUY1') || null;
+  const extraBuysRaw = buys.filter((b) => b.key !== 'BUY1');
+  const hitBuySet = new Set((evalInfo.hitBuys || []).map((b) => b.key));
+  const filledBuys = evalInfo.filledBuys || (buy1 ? [buy1] : []);
+  const hasMultiBuy = Boolean(evalInfo.hasMultiBuy && extraBuysRaw.length > 0);
+  const avgNum =
+    Number.isFinite(evalInfo.effectiveAvg) && evalInfo.effectiveAvg > 0
+      ? evalInfo.effectiveAvg
+      : entryNum;
+  const hasAveraged = hasMultiBuy && filledBuys.length > 1;
+
+  const tpNum = parsePrice(item.TP);
+  const slNum = parsePrice(item.SL);
+  const tpPct = calcPct(avgNum, tpNum);
+  const slPct = calcPct(avgNum, slNum);
+  const rr = calcRR(avgNum, tpNum, slNum);
+  const cur = quote?.currency || (symbol.endsWith('.JK') ? 'IDR' : '');
+  const displayTicker = item.Ticker || symbol.replace(/\.JK$/i, '');
+  const initials = (displayTicker || '??').slice(0, 2).toUpperCase();
+  const hasQuote = Boolean(quote && Number.isFinite(quote.price));
+
+  const targets = evalInfo.targets || getSignalTargets(item);
+  const tp1 = targets.find((t) => t.key === 'TP1') || targets[0] || null;
+  const extraTargetsRaw = targets.filter((t) => t.key === 'TP2' || t.key === 'TP3');
+  const hitSet = new Set((evalInfo.hitTargets || []).map((t) => t.key));
+  const nextLabel = evalInfo.nextTarget?.shortLabel || 'TP';
+  const progressWidth = evalInfo.progressPct !== null ? Math.round(evalInfo.progressPct) : null;
+
+  const distText =
+    evalInfo.status === 'Target Archived'
+      ? 'Target Tercapai'
+      : evalInfo.status === 'Hit Stoploss'
+        ? 'SL Tercapai'
+        : Number.isFinite(evalInfo.distanceToTpPct)
+          ? evalInfo.distanceToTpPct > 0
+            ? `Ke ${nextLabel} ${evalInfo.distanceToTpPct.toFixed(1)}%`
+            : `Di atas ${nextLabel}`
+          : '';
+
+  let banner = null;
+  if (evalInfo.status === 'Target Archived') {
+    const tgtLabel = evalInfo.hitTargetLabel || evalInfo.finalTarget?.label || 'TP';
+    const pricePart = Number.isFinite(evalInfo.hitPrice) ? ` • Hit ${formatPrice(evalInfo.hitPrice, '-', cur)}` : '';
+    const refPart = Number.isFinite(evalInfo.targetLevel) ? ` (${tgtLabel} ${formatPrice(evalInfo.targetLevel, '-', cur)})` : '';
+    const timePart = evalInfo.hitAt ? ` • ${formatSavedTime(evalInfo.hitAt)}` : '';
+    banner = {
+      tone: 'success',
+      icon: 'check',
+      text: `Target Archived${pricePart}${refPart}${timePart}`
+    };
+  } else if (evalInfo.status === 'Hit Stoploss') {
+    const pricePart = Number.isFinite(evalInfo.hitPrice) ? ` • Hit ${formatPrice(evalInfo.hitPrice, '-', cur)}` : '';
+    const slPart = Number.isFinite(slNum) ? ` (SL ${formatPrice(slNum, '-', cur)})` : '';
+    const timePart = evalInfo.hitAt ? ` • ${formatSavedTime(evalInfo.hitAt)}` : '';
+    banner = {
+      tone: 'danger',
+      icon: 'cross',
+      text: `Hit Stoploss${pricePart}${slPart}${timePart}`
+    };
+  } else if ((evalInfo.hitTargets || []).length > 0 && extraTargetsRaw.length > 0) {
+    const hitNames = evalInfo.hitTargets.map((t) => t.shortLabel).join(', ');
+    const avgSuffix = hasAveraged ? ` • Avg ${formatPrice(avgNum, '-', cur)}` : '';
+    banner = {
+      tone: 'success',
+      icon: 'check',
+      text: `${hitNames} tercapai • Menuju ${nextLabel}${evalInfo.status === 'Hold' ? ' (Hold)' : ''}${avgSuffix}`
+    };
+  } else if (hasAveraged) {
+    const hitBuyNames = (evalInfo.hitBuys || []).map((b) => b.shortLabel).join(', ');
+    banner = {
+      tone: 'primary',
+      icon: 'check',
+      text: `${hitBuyNames} terisi • Avg aktif ${formatPrice(avgNum, '-', cur)}${evalInfo.status === 'Hold' ? ' (Hold)' : ''}`
+    };
+  } else if (evalInfo.status === 'Hold') {
+    banner = {
+      tone: 'warning',
+      icon: 'pause',
+      text: `Hold • Posisi ditahan${item.StatusLocked ? ' (Status Dikunci)' : ''}`
+    };
+  }
+
+  const extraBuys = extraBuysRaw.map((b, bIdx) => {
+    const isHit = hitBuySet.has(b.key);
+    const projBuys = buys.slice(0, (buy1 ? 1 : 0) + bIdx + 1);
+    const projAvg = calcAveragePrice(projBuys);
+    const sub = isHit
+      ? 'Masuk Avg'
+      : Number.isFinite(projAvg)
+        ? `Avg → ${formatPrice(projAvg, '-', cur)}`
+        : '';
+    return {
+      label: b.label,
+      value: formatPrice(b.price, b.raw, cur),
+      sub,
+      isHit
+    };
+  });
+
+  const extraTargets = extraTargetsRaw.map((t) => {
+    const pct = calcPct(avgNum, t.price);
+    const rrTxt = calcRR(avgNum, t.price, slNum);
+    return {
+      label: t.label,
+      value: formatPrice(t.price, t.raw, cur),
+      sub: [pct, rrTxt].filter(Boolean).join(' • '),
+      isHit: hitSet.has(t.key)
+    };
+  });
+
+  const badgeTone =
+    evalInfo.status === 'Target Archived'
+      ? 'success'
+      : evalInfo.status === 'Hit Stoploss'
+        ? 'danger'
+        : evalInfo.status === 'Hold'
+          ? 'warning'
+          : 'primary';
+
+  const { src: logoSrc, fallbackSrc: logoFallback } = resolveTickerLogo(item);
+  const subSymbol = symbol && symbol.toUpperCase() !== displayTicker.toUpperCase() ? symbol : '';
+
+  return {
+    displayTicker,
+    subSymbol,
+    initials,
+    logoSrc,
+    logoFallback,
+    rr,
+    status: evalInfo.status,
+    badgeTone,
+    cardTone:
+      evalInfo.status === 'Target Archived'
+        ? 'archived'
+        : evalInfo.status === 'Hit Stoploss'
+          ? 'sl'
+          : 'default',
+    banner,
+    hasQuote,
+    quoteLabel: `HARGA${quote?.isDemo ? ' (DEMO)' : ''}`,
+    quotePrice: hasQuote ? formatPrice(quote.price, '-', cur) : '-',
+    quoteChange: hasQuote && Number.isFinite(quote.changePct) ? formatSignedPct(quote.changePct) : '',
+    quoteChangePositive: hasQuote ? quote.changePct >= 0 : true,
+    quoteRange:
+      hasQuote && Number.isFinite(quote.dayHigh) && Number.isFinite(quote.dayLow)
+        ? `H ${formatPrice(quote.dayHigh, '-', cur)} / L ${formatPrice(quote.dayLow, '-', cur)}`
+        : '',
+    quoteVol:
+      hasQuote && Number.isFinite(quote.volume) && quote.volume > 0
+        ? `Vol ${formatVolume(quote.volume)}`
+        : '',
+    progressWidth,
+    progressTone:
+      evalInfo.status === 'Target Archived'
+        ? 'success'
+        : evalInfo.status === 'Hit Stoploss'
+          ? 'danger'
+          : 'primary',
+    targetMarkers: evalInfo.targetMarkers || [],
+    distText,
+    entryLabel: hasAveraged
+      ? `Avg (${filledBuys.length}/${buys.length})`
+      : hasMultiBuy
+        ? buy1?.label || 'Buy 1'
+        : 'Entry',
+    entryValue: formatPrice(avgNum, item.Entry, cur),
+    entrySub: hasAveraged
+      ? `Buy 1: ${formatPrice(entryNum, item.Entry, cur)}`
+      : hasMultiBuy
+        ? `${filledBuys.length}/${buys.length} terisi`
+        : '',
+    buy1Hit: Boolean(evalInfo.buy1Hit),
+    tpLabel: `${tp1?.label || 'Take Profit'}${hitSet.has('TP1') && extraTargetsRaw.length > 0 ? ' ✓' : ''}`,
+    tpValue: formatPrice(tpNum, item.TP, cur),
+    tpSub: tpPct || '',
+    slValue: formatPrice(slNum, item.SL, cur),
+    slSub: slPct || '',
+    extraBuys,
+    extraTargets,
+    periodText: item.Period || (item.StartDate ? `Sejak ${item.StartDate}` : '-'),
+    copiedText: `Disalin: ${formatCopyTimestampWIB(copiedAtMs)}`
+  };
+}
+
+function paintSignalCard(ctx, data, tokens, { tickerImg = null, brandImg = null, outerPad = 16, cardW = 420, dryRun = false } = {}) {
+  const padX = 14;
+  const innerW = cardW - padX * 2;
+  const x0 = outerPad;
+  const y0 = outerPad;
+  let y = y0;
+
+  // Hitung tinggi tiap blok lebih dulu agar clip/border kartu presisi di satu kali jalan
+  const headerH = data.subSymbol ? 56 : 52;
+
+  let bannerLines = [];
+  let bannerH = 0;
+  if (data.banner) {
+    ctx.font = `600 11px ${CARD_FONT_FAMILY}`;
+    bannerLines = wrapCanvasText(ctx, data.banner.text, innerW - 18, 2);
+    bannerH = 12 + bannerLines.length * 15;
+  }
+
+  const hasMetaRow = Boolean(data.quoteRange || data.quoteVol);
+  const hasProgress = data.progressWidth !== null;
+  let quoteH = 10 + 22 + 10;
+  if (hasMetaRow) quoteH += 16;
+  if (hasProgress) quoteH += 18;
+
+  const hasAnyMetricSub = Boolean(data.entrySub || data.tpSub || data.slSub);
+  const metricsH = 13 + 16 + 22 + (hasAnyMetricSub ? 15 : 0) + 12;
+
+  const extraBuysH = data.extraBuys.length > 0 ? 58 + 9 : 0;
+  const extraTargetsH = data.extraTargets.length > 0 ? 58 + 11 : 0;
+
+  const metaH = 38;
+  const brandFooterH = 38;
+  const cardH = headerH + bannerH + quoteH + metricsH + extraBuysH + extraTargetsH + metaH + brandFooterH;
+  const totalH = cardH + outerPad * 2;
+
+  if (dryRun) {
+    return { cardH, totalH };
+  }
+
+  const totalW = cardW + outerPad * 2;
+
+  // Background luar kanvas
+  ctx.fillStyle = tokens.outerBg;
+  ctx.fillRect(0, 0, totalW, totalH);
+
+  // Soft shadow di bawah kartu
+  ctx.save();
+  roundRectPath(ctx, x0, y0, cardW, cardH, 12);
+  ctx.shadowColor = tokens.shadowColor;
+  ctx.shadowBlur = 18;
+  ctx.shadowOffsetY = 6;
+  ctx.fillStyle = tokens.bgCard;
+  ctx.fill();
+  ctx.restore();
+
+  // Clip isi kartu ke sudut rounded
+  ctx.save();
+  roundRectPath(ctx, x0, y0, cardW, cardH, 12);
+  ctx.clip();
+
+  // Background gradient tubuh kartu
+  const bodyGrad = ctx.createLinearGradient(0, y0, 0, y0 + cardH);
+  bodyGrad.addColorStop(0, tokens.bgCard);
+  bodyGrad.addColorStop(1, tokens.bgCardInner);
+  ctx.fillStyle = bodyGrad;
+  ctx.fillRect(x0, y0, cardW, cardH);
+
+  // ── 1. Header Kartu (.card-top) ──
+  ctx.fillStyle = tokens.bgCard;
+  ctx.fillRect(x0, y, cardW, headerH);
+
+  const avatarR = 16;
+  const avatarCx = x0 + padX + avatarR;
+  const avatarCy = y + headerH / 2;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(avatarCx, avatarCy, avatarR, 0, Math.PI * 2);
+  ctx.closePath();
+  ctx.clip();
+  if (tickerImg) {
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(avatarCx - avatarR, avatarCy - avatarR, avatarR * 2, avatarR * 2);
+    const scale = Math.max((avatarR * 2) / tickerImg.naturalWidth, (avatarR * 2) / tickerImg.naturalHeight);
+    const drawW = tickerImg.naturalWidth * scale;
+    const drawH = tickerImg.naturalHeight * scale;
+    ctx.drawImage(tickerImg, avatarCx - drawW / 2, avatarCy - drawH / 2, drawW, drawH);
+  } else {
+    ctx.fillStyle = tokens.primarySoft;
+    ctx.fillRect(avatarCx - avatarR, avatarCy - avatarR, avatarR * 2, avatarR * 2);
+    ctx.fillStyle = tokens.primary;
+    ctx.font = `700 11.5px ${CARD_FONT_FAMILY}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(data.initials, avatarCx, avatarCy + 0.5);
+  }
+  ctx.restore();
+
+  // Border tipis avatar
+  ctx.beginPath();
+  ctx.arc(avatarCx, avatarCy, avatarR, 0, Math.PI * 2);
+  ctx.strokeStyle = tokens.border;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  // R/R Pill kanan
+  let rrReservedW = 0;
+  if (data.rr) {
+    ctx.font = `600 11px ${CARD_FONT_FAMILY}`;
+    const pillTextW = ctx.measureText(data.rr).width;
+    const pillW = pillTextW + 18;
+    const pillH = 22;
+    const pillX = x0 + cardW - padX - pillW;
+    const pillY = y + (headerH - pillH) / 2;
+    rrReservedW = pillW + 10;
+    roundRectPath(ctx, pillX, pillY, pillW, pillH, 99);
+    ctx.fillStyle = tokens.bgCardInner;
+    ctx.fill();
+    ctx.strokeStyle = tokens.border;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = tokens.textMuted;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(data.rr, pillX + pillW / 2, pillY + pillH / 2 + 0.5);
+  }
+
+  // Ticker & YahooSymbol
+  const textX = avatarCx + avatarR + 10;
+  const maxTickerW = innerW - avatarR * 2 - 10 - rrReservedW;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  if (data.subSymbol) {
+    ctx.fillStyle = tokens.textMain;
+    ctx.font = `700 15.5px ${CARD_FONT_FAMILY}`;
+    ctx.fillText(truncateCanvasText(ctx, data.displayTicker, maxTickerW), textX, y + headerH / 2 - 7);
+    ctx.fillStyle = tokens.textMuted;
+    ctx.font = `500 10.5px ${CARD_FONT_FAMILY}`;
+    ctx.fillText(truncateCanvasText(ctx, data.subSymbol, maxTickerW), textX, y + headerH / 2 + 9);
+  } else {
+    ctx.fillStyle = tokens.textMain;
+    ctx.font = `700 16px ${CARD_FONT_FAMILY}`;
+    ctx.fillText(truncateCanvasText(ctx, data.displayTicker, maxTickerW), textX, y + headerH / 2 + 0.5);
+  }
+
+  y += headerH;
+  ctx.strokeStyle = tokens.border;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(x0, y + 0.5);
+  ctx.lineTo(x0 + cardW, y + 0.5);
+  ctx.stroke();
+
+  // ── 2. Hit Banner (jika ada) ──
+  if (data.banner) {
+    const toneMap = {
+      success: { bg: tokens.successSoft, fg: tokens.success, border: tokens.archivedBorder },
+      danger: { bg: tokens.dangerSoft, fg: tokens.danger, border: tokens.slBorder },
+      primary: { bg: tokens.primarySoft, fg: tokens.primary, border: tokens.primaryBorder },
+      warning: { bg: tokens.warningSoft, fg: tokens.warning, border: tokens.warningBorder }
+    };
+    const t = toneMap[data.banner.tone] || toneMap.primary;
+    ctx.fillStyle = t.bg;
+    ctx.fillRect(x0, y, cardW, bannerH);
+
+    drawVectorIcon(ctx, data.banner.icon, x0 + padX + 5, y + 13.5, 10, t.fg);
+
+    ctx.fillStyle = t.fg;
+    ctx.font = `600 11px ${CARD_FONT_FAMILY}`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    bannerLines.forEach((line, idx) => {
+      ctx.fillText(line, x0 + padX + 16, y + 13.5 + idx * 15);
+    });
+
+    y += bannerH;
+    ctx.strokeStyle = t.border;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x0, y + 0.5);
+    ctx.lineTo(x0 + cardW, y + 0.5);
+    ctx.stroke();
+  }
+
+  // ── 3. Live Quote Strip ──
+  ctx.fillStyle = tokens.bgCardInner;
+  ctx.fillRect(x0, y, cardW, quoteH);
+
+  let qy = y + 10;
+  ctx.textBaseline = 'alphabetic';
+  ctx.textAlign = 'left';
+  ctx.fillStyle = tokens.textMuted;
+  ctx.font = `600 10px ${CARD_FONT_FAMILY}`;
+  ctx.fillText(data.quoteLabel, x0 + padX, qy + 15);
+  const labelW = ctx.measureText(data.quoteLabel).width;
+
+  ctx.fillStyle = tokens.textMain;
+  ctx.font = `700 16px ${CARD_FONT_FAMILY}`;
+  ctx.fillText(data.quotePrice, x0 + padX + labelW + 8, qy + 16);
+  const priceW = ctx.measureText(data.quotePrice).width;
+
+  if (data.quoteChange) {
+    ctx.fillStyle = data.quoteChangePositive ? tokens.success : tokens.danger;
+    ctx.font = `600 12px ${CARD_FONT_FAMILY}`;
+    ctx.fillText(data.quoteChange, x0 + padX + labelW + 8 + priceW + 8, qy + 15);
+  }
+  qy += 22;
+
+  if (hasMetaRow) {
+    ctx.fillStyle = tokens.textMuted;
+    ctx.font = `500 10.5px ${CARD_FONT_FAMILY}`;
+    ctx.textAlign = 'left';
+    ctx.fillText(data.quoteRange, x0 + padX, qy + 11);
+    ctx.textAlign = 'right';
+    ctx.fillText(data.quoteVol, x0 + cardW - padX, qy + 11);
+    qy += 16;
+  }
+
+  if (hasProgress) {
+    const barY = qy + 7;
+    const barH = 6;
+    ctx.font = `500 10px ${CARD_FONT_FAMILY}`;
+    const distW = data.distText ? ctx.measureText(data.distText).width + 10 : 0;
+    const barW = Math.max(80, innerW - distW);
+
+    roundRectPath(ctx, x0 + padX, barY, barW, barH, 99);
+    ctx.fillStyle = tokens.bgHover;
+    ctx.fill();
+
+    const pctClamped = Math.max(0, Math.min(100, data.progressWidth));
+    if (pctClamped > 0) {
+      ctx.save();
+      roundRectPath(ctx, x0 + padX, barY, barW, barH, 99);
+      ctx.clip();
+      const fillColor =
+        data.progressTone === 'success'
+          ? tokens.success
+          : data.progressTone === 'danger'
+            ? tokens.danger
+            : tokens.primary;
+      ctx.fillStyle = fillColor;
+      ctx.fillRect(x0 + padX, barY, (barW * pctClamped) / 100, barH);
+      ctx.restore();
+    }
+
+    for (const m of data.targetMarkers) {
+      const mx = x0 + padX + (barW * Math.max(0, Math.min(100, m.pct))) / 100;
+      ctx.fillStyle = tokens.bgWidget;
+      ctx.fillRect(mx - 1, barY, 2, barH);
+    }
+
+    if (data.distText) {
+      ctx.fillStyle = tokens.textMuted;
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(data.distText, x0 + cardW - padX, barY + barH / 2 + 0.5);
+    }
+  }
+
+  y += quoteH;
+  ctx.strokeStyle = tokens.border;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(x0, y + 0.5);
+  ctx.lineTo(x0 + cardW, y + 0.5);
+  ctx.stroke();
+
+  // ── 4. Metrics Grid (Entry / TP / SL) ──
+  const gap = 8;
+  const colW = (innerW - gap * 2) / 3;
+  const metrics = [
+    {
+      label: data.entryLabel,
+      val: data.entryValue,
+      sub: data.entrySub,
+      color: tokens.primary,
+      subColor: tokens.textMuted,
+      hitChip: data.buy1Hit
+    },
+    {
+      label: data.tpLabel,
+      val: data.tpValue,
+      sub: data.tpSub,
+      color: tokens.success,
+      subColor: tokens.success,
+      hitChip: false
+    },
+    {
+      label: 'Stop Loss',
+      val: data.slValue,
+      sub: data.slSub,
+      color: tokens.danger,
+      subColor: tokens.danger,
+      hitChip: false
+    }
+  ];
+
+  const my = y + 13;
+  metrics.forEach((m, idx) => {
+    const mx = x0 + padX + idx * (colW + gap);
+    let labelMaxW = colW;
+    if (m.hitChip) {
+      const chipW = 36;
+      const chipH = 14;
+      const chipX = mx + colW - chipW;
+      const chipY = my - 1;
+      labelMaxW = Math.max(20, colW - chipW - 4);
+      roundRectPath(ctx, chipX, chipY, chipW, chipH, 99);
+      ctx.fillStyle = tokens.primarySoft;
+      ctx.fill();
+      drawVectorIcon(ctx, 'check', chipX + 9, chipY + chipH / 2 + 0.2, 7.5, tokens.primary);
+      ctx.fillStyle = tokens.primary;
+      ctx.font = `700 8.8px ${CARD_FONT_FAMILY}`;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('Hit', chipX + 15, chipY + chipH / 2 + 0.5);
+    }
+
+    ctx.fillStyle = tokens.textMuted;
+    ctx.font = `500 10.5px ${CARD_FONT_FAMILY}`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillText(truncateCanvasText(ctx, m.label, labelMaxW), mx, my);
+
+    const valFontSize = fitMetricFontSize(ctx, m.val, colW, 15, 11);
+    ctx.fillStyle = m.color;
+    ctx.font = `700 ${valFontSize}px ${CARD_FONT_FAMILY}`;
+    ctx.fillText(truncateCanvasText(ctx, m.val, colW), mx, my + 16);
+
+    if (m.sub) {
+      ctx.fillStyle = m.subColor;
+      ctx.font = `500 10.5px ${CARD_FONT_FAMILY}`;
+      ctx.fillText(truncateCanvasText(ctx, m.sub, colW), mx, my + 37);
+    }
+  });
+
+  y += metricsH;
+
+  // ── 5. Extra Buys (Buy 2 / Buy 3) ──
+  const drawMiniBoxRow = (items, tone) => {
+    if (!items.length) return;
+    const cols = items.length;
+    const boxW = (innerW - gap * (cols - 1)) / cols;
+    const boxH = 58;
+    const accent = tone === 'buy' ? tokens.primary : tokens.success;
+    const accentSoft = tone === 'buy' ? tokens.primarySoft : tokens.successSoft;
+    const valColor = tone === 'buy' ? tokens.indigo : tokens.success;
+    const dashBorder = tone === 'buy' ? 'rgba(59, 130, 246, 0.35)' : tokens.border;
+    const solidBorder = tone === 'buy' ? 'rgba(59, 130, 246, 0.55)' : 'rgba(16, 185, 129, 0.5)';
+
+    items.forEach((box, idx) => {
+      const bx = x0 + padX + idx * (boxW + gap);
+      ctx.save();
+      roundRectPath(ctx, bx, y, boxW, boxH, 7);
+      ctx.fillStyle = box.isHit ? accentSoft : tokens.bgCardInner;
+      ctx.fill();
+      ctx.strokeStyle = box.isHit ? solidBorder : dashBorder;
+      ctx.lineWidth = 1;
+      if (!box.isHit) ctx.setLineDash([4, 3]);
+      ctx.stroke();
+      ctx.restore();
+
+      let lMaxW = boxW - 18;
+      if (box.isHit) {
+        const chipW = 36;
+        const chipH = 14;
+        const chipX = bx + boxW - 9 - chipW;
+        const chipY = y + 7;
+        lMaxW = Math.max(20, boxW - 18 - chipW - 4);
+        roundRectPath(ctx, chipX, chipY, chipW, chipH, 99);
+        ctx.fillStyle = tokens.bgWidget;
+        ctx.fill();
+        drawVectorIcon(ctx, 'check', chipX + 9, chipY + chipH / 2 + 0.2, 7.5, accent);
+        ctx.fillStyle = accent;
+        ctx.font = `700 8.8px ${CARD_FONT_FAMILY}`;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('Hit', chipX + 15, chipY + chipH / 2 + 0.5);
+      }
+
+      ctx.fillStyle = tokens.textMuted;
+      ctx.font = `500 10.5px ${CARD_FONT_FAMILY}`;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillText(truncateCanvasText(ctx, box.label, lMaxW), bx + 9, y + 7);
+
+      const vSize = fitMetricFontSize(ctx, box.value, boxW - 18, 13.5, 10.5);
+      ctx.fillStyle = valColor;
+      ctx.font = `700 ${vSize}px ${CARD_FONT_FAMILY}`;
+      ctx.fillText(truncateCanvasText(ctx, box.value, boxW - 18), bx + 9, y + 23);
+
+      if (box.sub) {
+        ctx.fillStyle = tone === 'buy' ? (box.isHit ? tokens.primary : tokens.textMuted) : tokens.success;
+        ctx.font = `500 10px ${CARD_FONT_FAMILY}`;
+        ctx.fillText(truncateCanvasText(ctx, box.sub, boxW - 18), bx + 9, y + 40);
+      }
+    });
+  };
+
+  if (data.extraBuys.length > 0) {
+    drawMiniBoxRow(data.extraBuys, 'buy');
+    y += 58 + 9;
+  }
+
+  // ── 6. Extra Targets (TP 2 / TP 3) ──
+  if (data.extraTargets.length > 0) {
+    drawMiniBoxRow(data.extraTargets, 'tp');
+    y += 58 + 11;
+  }
+
+  // Divider sebelum Meta Row
+  ctx.strokeStyle = tokens.border;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(x0, y + 0.5);
+  ctx.lineTo(x0 + cardW, y + 0.5);
+  ctx.stroke();
+
+  // ── 7. Meta Row (Periode & Status Badge) ──
+  const metaCy = y + metaH / 2;
+  ctx.font = `600 10.5px ${CARD_FONT_FAMILY}`;
+  const badgeTextW = ctx.measureText(data.status).width;
+  const badgeW = badgeTextW + 18;
+  const badgeH = 21;
+  const badgeX = x0 + cardW - padX - badgeW;
+  const badgeY = metaCy - badgeH / 2;
+  const badgeColors = {
+    success: { bg: tokens.successSoft, fg: tokens.success },
+    danger: { bg: tokens.dangerSoft, fg: tokens.danger },
+    warning: { bg: tokens.warningSoft, fg: tokens.warning },
+    primary: { bg: tokens.primarySoft, fg: tokens.primary }
+  };
+  const bc = badgeColors[data.badgeTone] || badgeColors.primary;
+  roundRectPath(ctx, badgeX, badgeY, badgeW, badgeH, 6);
+  ctx.fillStyle = bc.bg;
+  ctx.fill();
+  ctx.fillStyle = bc.fg;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(data.status, badgeX + badgeW / 2, metaCy + 0.5);
+
+  drawVectorIcon(ctx, 'clock', x0 + padX + 6, metaCy, 12, tokens.textMuted);
+  ctx.fillStyle = tokens.textMuted;
+  ctx.font = `500 11px ${CARD_FONT_FAMILY}`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  const periodMaxW = Math.max(40, innerW - badgeW - 28);
+  ctx.fillText(truncateCanvasText(ctx, data.periodText, periodMaxW), x0 + padX + 18, metaCy + 0.5);
+
+  y += metaH;
+
+  // Divider sebelum Brand + Timestamp Footer
+  ctx.strokeStyle = tokens.border;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(x0, y + 0.5);
+  ctx.lineTo(x0 + cardW, y + 0.5);
+  ctx.stroke();
+
+  // ── 8. Footer Branding & Timestamp Salin ──
+  ctx.fillStyle = tokens.bgCardInner;
+  ctx.fillRect(x0, y, cardW, brandFooterH);
+  const footCy = y + brandFooterH / 2;
+
+  let brandX = x0 + padX;
+  if (brandImg) {
+    const logoSize = 20;
+    const logoY = footCy - logoSize / 2;
+    ctx.save();
+    roundRectPath(ctx, brandX, logoY, logoSize, logoSize, 5);
+    ctx.clip();
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(brandX, logoY, logoSize, logoSize);
+    ctx.drawImage(brandImg, brandX, logoY, logoSize, logoSize);
+    ctx.restore();
+
+    roundRectPath(ctx, brandX, logoY, logoSize, logoSize, 5);
+    ctx.strokeStyle = tokens.border;
+    ctx.lineWidth = 0.8;
+    ctx.stroke();
+    brandX += logoSize + 7;
+  }
+
+  ctx.fillStyle = tokens.textMain;
+  ctx.font = `700 11px ${CARD_FONT_FAMILY}`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('Folk Trader', brandX, footCy + 0.5);
+
+  // Timestamp kanan
+  ctx.font = `600 9.6px ${CARD_FONT_FAMILY}`;
+  const tsTextW = ctx.measureText(data.copiedText).width;
+  ctx.fillStyle = tokens.textMuted;
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(data.copiedText, x0 + cardW - padX, footCy + 0.5);
+  drawVectorIcon(ctx, 'clock', x0 + cardW - padX - tsTextW - 8, footCy, 10, tokens.textMuted);
+
+  ctx.restore();
+
+  // Border luar kartu sesuai status
+  roundRectPath(ctx, x0 + 0.5, y0 + 0.5, cardW - 1, cardH - 1, 12);
+  ctx.strokeStyle =
+    data.cardTone === 'archived'
+      ? tokens.archivedBorder
+      : data.cardTone === 'sl'
+        ? tokens.slBorder
+        : tokens.border;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  return { cardH, totalH };
+}
+
+function canvasToPngBlob(canvas) {
+  return new Promise((resolve, reject) => {
+    try {
+      canvas.toBlob((blob) => {
+        if (blob) {
+          resolve(blob);
+        } else {
+          reject(new Error('Gagal membuat blob PNG'));
+        }
+      }, 'image/png');
+    } catch (err) {
+      reject(err);
+    }
+  });
+}
+
+async function renderSignalCardBlob(item, copiedAtMs) {
+  const data = buildSignalCardData(item, copiedAtMs);
+  const tokens = getSignalCardThemeTokens();
+  const outerPad = 16;
+  const cardW = 420;
+  const dpr = 2;
+
+  // Tunggu sebentar agar webfont Inter siap jika tersedia
+  if (document.fonts && document.fonts.ready) {
+    await Promise.race([
+      document.fonts.ready.catch(() => {}),
+      new Promise((resolve) => setTimeout(resolve, 350))
+    ]);
+  }
+
+  const brandImgPromise = getBrandLogoImage();
+  const tickerImgPromise = (async () => {
+    if (!data.logoSrc) return null;
+    const primaryImg = await loadImageForCanvas(data.logoSrc, { crossOrigin: 'anonymous', timeoutMs: 1400 });
+    if (primaryImg) return primaryImg;
+    if (data.logoFallback && data.logoFallback !== data.logoSrc) {
+      return loadImageForCanvas(data.logoFallback, { crossOrigin: 'anonymous', timeoutMs: 1200 });
+    }
+    return null;
+  })();
+
+  const [brandImg, tickerImg] = await Promise.all([brandImgPromise, tickerImgPromise]);
+
+  const drawWithAssets = (resolvedTickerImg) => {
+    const measureCanvas = document.createElement('canvas');
+    const mCtx = measureCanvas.getContext('2d');
+    const { totalH } = paintSignalCard(mCtx, data, tokens, {
+      tickerImg: resolvedTickerImg,
+      brandImg,
+      outerPad,
+      cardW,
+      dryRun: true
+    });
+
+    const canvas = document.createElement('canvas');
+    const totalW = cardW + outerPad * 2;
+    canvas.width = Math.round(totalW * dpr);
+    canvas.height = Math.round(totalH * dpr);
+    const ctx = canvas.getContext('2d');
+    ctx.scale(dpr, dpr);
+    paintSignalCard(ctx, data, tokens, {
+      tickerImg: resolvedTickerImg,
+      brandImg,
+      outerPad,
+      cardW,
+      dryRun: false
+    });
+    return canvas;
+  };
+
+  try {
+    const canvas = drawWithAssets(tickerImg);
+    return await canvasToPngBlob(canvas);
+  } catch {
+    // Jika gambar emiten eksternal memicu tainted canvas, render ulang dengan avatar inisial
+    const safeCanvas = drawWithAssets(null);
+    return canvasToPngBlob(safeCanvas);
+  }
+}
+
+function downloadBlobFile(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+async function copyPlanAsSignalCard(item) {
+  const copiedAtMs = Date.now();
+  const { symbol } = getEvaluation(item);
+  const displayTicker = item.Ticker || symbol.replace(/\.JK$/i, '') || 'SIGNAL';
+  const safeTicker = displayTicker.replace(/[^A-Za-z0-9_-]+/g, '').toUpperCase() || 'SIGNAL';
+  const filename = `signal-${safeTicker}-${formatCopyFilenameStampWIB(copiedAtMs)}.png`;
+
+  const blobPromise = renderSignalCardBlob(item, copiedAtMs);
+
+  // 1) Safari/iOS: panggil ClipboardItem dengan Promise langsung di dalam klik gesture
+  if (typeof ClipboardItem !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.write === 'function') {
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blobPromise })]);
+      showToast(`Signal Card ${displayTicker} disalin (+ waktu salin)!`, 3000);
+      return;
+    } catch {
+      // Lanjut coba metode Blob ter-resolve
+    }
+  }
+
+  let blob;
+  try {
+    blob = await blobPromise;
+  } catch {
+    showToast(`Gagal membuat Signal Card ${displayTicker}`);
+    return;
+  }
+
+  // 2) Beberapa versi Chromium/Android menolak Promise di dalam ClipboardItem
+  if (typeof ClipboardItem !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.write === 'function') {
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+      showToast(`Signal Card ${displayTicker} disalin (+ waktu salin)!`, 3000);
+      return;
+    } catch {
+      // Lanjut fallback unduh PNG
+    }
+  }
+
+  // 3) Fallback otomatis jika browser memblokir salin gambar ke clipboard (mis. HTTP / izin ditolak)
+  downloadBlobFile(blob, filename);
+  showToast(`Salin gambar tidak diizinkan browser — ${displayTicker} diunduh (PNG)`, 3600);
+}
+
+function ensureCopyPopover() {
+  if (copyPopoverEl) return copyPopoverEl;
+  const el = document.createElement('div');
+  el.id = 'copyPlanPopover';
+  el.className = 'copy-popover';
+  el.setAttribute('role', 'menu');
+  el.setAttribute('aria-label', 'Pilihan salin plan');
+  el.hidden = true;
+  el.innerHTML = `
+    <button type="button" class="copy-popover-item" role="menuitem" data-copy-mode="text">
+      <span class="copy-popover-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+          <path d="M14 2v6h6" />
+          <line x1="8" x2="16" y1="13" y2="13" />
+          <line x1="8" x2="13" y1="17" y2="17" />
+        </svg>
+      </span>
+      <span class="copy-popover-text">
+        <span class="copy-popover-title">Copy Text</span>
+        <span class="copy-popover-desc">Format teks ringkas</span>
+      </span>
+    </button>
+    <button type="button" class="copy-popover-item" role="menuitem" data-copy-mode="card">
+      <span class="copy-popover-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect width="18" height="18" x="3" y="3" rx="3" />
+          <circle cx="9" cy="9" r="2" />
+          <path d="m21 15-3.09-3.09a2 2 0 0 0-2.82 0L6 21" />
+        </svg>
+      </span>
+      <span class="copy-popover-text">
+        <span class="copy-popover-title">Copy Signal Card</span>
+        <span class="copy-popover-desc">Kartu PNG + waktu salin</span>
+      </span>
+    </button>
+  `;
+
+  el.addEventListener('click', (event) => {
+    const itemBtn = event.target.closest('button[data-copy-mode]');
+    if (!itemBtn) return;
+    const mode = itemBtn.dataset.copyMode;
+    const targetSignal = state.signals[copyPopoverIdx];
+    closeCopyPopover();
+    if (!targetSignal) return;
+    if (mode === 'text') {
+      void copyPlanAsText(targetSignal);
+    } else if (mode === 'card') {
+      void copyPlanAsSignalCard(targetSignal);
+    }
+  });
+
+  document.body.appendChild(el);
+  copyPopoverEl = el;
+  return el;
+}
+
+function positionCopyPopover(triggerBtn, popoverEl) {
+  const rect = triggerBtn.getBoundingClientRect();
+  const popRect = popoverEl.getBoundingClientRect();
+  const popW = popRect.width || 236;
+  const popH = popRect.height || 104;
+  const gap = 6;
+  const margin = 12;
+
+  let left = rect.left;
+  if (left + popW > window.innerWidth - margin) {
+    left = rect.right - popW;
+  }
+  left = Math.max(margin, Math.min(left, window.innerWidth - popW - margin));
+
+  let top = rect.bottom + gap;
+  let openAbove = false;
+  if (top + popH > window.innerHeight - margin && rect.top - popH - gap >= margin) {
+    top = rect.top - popH - gap;
+    openAbove = true;
+  } else if (top + popH > window.innerHeight - margin) {
+    top = Math.max(margin, window.innerHeight - popH - margin);
+  }
+
+  popoverEl.style.left = `${Math.round(left)}px`;
+  popoverEl.style.top = `${Math.round(top)}px`;
+  popoverEl.classList.toggle('is-above', openAbove);
+}
+
+function closeCopyPopover({ returnFocus = false } = {}) {
+  const prevTrigger = copyPopoverTrigger;
+  copyPopoverTrigger = null;
+  copyPopoverIdx = -1;
+  if (prevTrigger) {
+    prevTrigger.classList.remove('is-open');
+    prevTrigger.setAttribute('aria-expanded', 'false');
+  }
+  if (copyPopoverEl && !copyPopoverEl.hidden) {
+    copyPopoverEl.classList.remove('open');
+    copyPopoverEl.hidden = true;
+  }
+  if (returnFocus && prevTrigger && prevTrigger.isConnected) {
+    prevTrigger.focus({ preventScroll: true });
+  }
+}
+
+function openCopyPopover(triggerBtn, ideaIdx) {
+  if (!Number.isInteger(ideaIdx) || !state.signals[ideaIdx]) return;
+  if (copyPopoverTrigger === triggerBtn && copyPopoverEl && !copyPopoverEl.hidden) {
+    closeCopyPopover();
+    return;
+  }
+
+  closeCopyPopover();
+  const popoverEl = ensureCopyPopover();
+  copyPopoverTrigger = triggerBtn;
+  copyPopoverIdx = ideaIdx;
+  triggerBtn.classList.add('is-open');
+  triggerBtn.setAttribute('aria-expanded', 'true');
+
+  popoverEl.hidden = false;
+  popoverEl.style.visibility = 'hidden';
+  positionCopyPopover(triggerBtn, popoverEl);
+  popoverEl.style.visibility = '';
+  requestAnimationFrame(() => {
+    if (copyPopoverEl && !copyPopoverEl.hidden) {
+      copyPopoverEl.classList.add('open');
+    }
+  });
+}
+
+// ========================================================
 // Rendering Kartu Sinyal
 // ========================================================
 function createCardMarkup(entry, idx) {
@@ -1667,6 +2906,9 @@ function createCardMarkup(entry, idx) {
         ? 'is-sl'
         : '';
 
+  const hasActionUrl = Boolean(safeUrl(item.ActionURL));
+  const safeTickerLabel = escapeHtml(item.Ticker || symbol.replace(/\.JK$/i, ''));
+
   return `
     <article class="idea-card ${cardStateClass}" data-key="${uniqueKey}">
       <div class="card-top">
@@ -1753,9 +2995,23 @@ function createCardMarkup(entry, idx) {
         <hr class="divider" />
 
         <div class="actions-row">
-          <button type="button" class="btn-buy" data-action="buy" data-idx="${ideaIdx}">
-            ${safeUrl(item.ActionURL) ? 'Buy / Open' : 'Copy Plan'}
-          </button>
+          ${
+            hasActionUrl
+              ? `<button type="button" class="btn-buy" data-action="buy" data-idx="${ideaIdx}">Buy / Open</button>`
+              : `<button
+                  type="button"
+                  class="btn-buy btn-copy-trigger"
+                  data-action="copy-menu"
+                  data-idx="${ideaIdx}"
+                  aria-haspopup="menu"
+                  aria-expanded="false"
+                >
+                  <span>Copy Plan</span>
+                  <svg class="copy-caret" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="m6 9 6 6 6-6" />
+                  </svg>
+                </button>`
+          }
           <button
             type="button"
             class="btn-star ${isStarred ? 'starred' : ''}"
@@ -1800,8 +3056,29 @@ function createCardMarkup(entry, idx) {
         </div>
       </div>
 
-      <div class="card-footer-actions">
-        <button type="button" class="footer-btn footer-btn-chart" data-action="chart" data-idx="${ideaIdx}" title="Buka chart ${escapeHtml(item.Ticker || symbol.replace(/\.JK$/i, ''))}">
+      <div class="card-footer-actions${hasActionUrl ? ' card-footer-actions--triple' : ''}">
+        ${
+          hasActionUrl
+            ? `<button
+                type="button"
+                class="footer-btn footer-btn-copy"
+                data-action="copy-menu"
+                data-idx="${ideaIdx}"
+                title="Salin plan (Teks / Signal Card)"
+                aria-label="Salin plan ${safeTickerLabel}"
+                aria-haspopup="menu"
+                aria-expanded="false"
+              >
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
+                  <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+                </svg>
+                Copy
+              </button>
+              <span class="footer-sep" aria-hidden="true"></span>`
+            : ''
+        }
+        <button type="button" class="footer-btn footer-btn-chart" data-action="chart" data-idx="${ideaIdx}" title="Buka chart ${safeTickerLabel}">
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M3 3v18h18" />
             <path d="m7 14 4-4 4 3 5-6" />
@@ -1822,6 +3099,7 @@ function createCardMarkup(entry, idx) {
 }
 
 function renderIdeas() {
+  closeCopyPopover();
   const evaluatedAll = state.signals.map((item) => getEvaluation(item));
   updateCounts(evaluatedAll);
 
@@ -2347,6 +3625,11 @@ function bindEvents() {
       return;
     }
 
+    if (action === 'copy-menu') {
+      openCopyPopover(btn, Number(btn.dataset.idx));
+      return;
+    }
+
     if (action === 'buy') {
       const item = state.signals[Number(btn.dataset.idx)];
       if (!item) return;
@@ -2355,20 +3638,7 @@ function bindEvents() {
         window.open(url, '_blank', 'noopener,noreferrer');
         return;
       }
-
-      const { symbol, quote, evalInfo } = getEvaluation(item);
-      const cur = quote?.currency || (symbol.endsWith('.JK') ? 'IDR' : '');
-      const planBuys = getSignalBuys(item).map((b) => `${b.label}: ${formatPrice(b.price, b.raw, cur)}`).join(' | ');
-      const avgPart = evalInfo.hasMultiBuy && (evalInfo.filledBuys || []).length > 1 ? ` | Avg: ${formatPrice(evalInfo.effectiveAvg, '-', cur)}` : '';
-      const planTargets = getSignalTargets(item).map((t) => `${t.label}: ${formatPrice(t.price, t.raw, cur)}`).join(' | ');
-      const displayTicker = item.Ticker || symbol.replace(/\.JK$/i, '');
-      const plan = `${displayTicker} | ${planBuys}${avgPart} | ${planTargets} | SL: ${formatPrice(parsePrice(item.SL), item.SL, cur)} | Status: ${evalInfo.status}`;
-      try {
-        await navigator.clipboard.writeText(plan);
-        showToast(`Plan ${displayTicker} disalin!`);
-      } catch {
-        showToast(plan);
-      }
+      await copyPlanAsText(item);
     }
   });
 
@@ -2795,9 +4065,24 @@ function bindEvents() {
     if (event.target === dom.chartModal) closeChartModal();
   });
 
-  // Escape tutup modal
+  // Tutup popover Copy Plan saat klik di luar, scroll, resize, atau Escape
+  document.addEventListener('click', (event) => {
+    if (!copyPopoverEl || copyPopoverEl.hidden) return;
+    if (copyPopoverEl.contains(event.target)) return;
+    if (copyPopoverTrigger && copyPopoverTrigger.contains(event.target)) return;
+    closeCopyPopover();
+  });
+
+  window.addEventListener('scroll', () => closeCopyPopover(), { passive: true, capture: true });
+  window.addEventListener('resize', () => closeCopyPopover(), { passive: true });
+
+  // Escape tutup popover / modal
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {
+      if (copyPopoverEl && !copyPopoverEl.hidden) {
+        closeCopyPopover({ returnFocus: true });
+        return;
+      }
       if (dom.chartModal.classList.contains('open')) closeChartModal();
       if (dom.addSignalModal?.classList.contains('open')) closeAddSignalModal();
       if (dom.disclaimerModal.classList.contains('open')) closeDisclaimerModal();
