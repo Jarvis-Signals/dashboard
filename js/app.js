@@ -1,0 +1,2294 @@
+import { CONFIG, DEFAULT_SIGNALS, DEMO_QUOTES, STORAGE_KEYS } from './config.js';
+import {
+  escapeHtml,
+  safeUrl,
+  parsePrice,
+  formatPrice,
+  formatVolume,
+  formatSignedPct,
+  calcPct,
+  calcRR,
+  resolveYahooSymbol,
+  buildYahooFinanceUrl,
+  buildStockbitLogoUrl,
+  resolveTickerLogo,
+  normalizeSignalStatus,
+  getStatusBadgeClass,
+  getSignalTargets,
+  getHighestTarget,
+  getSignalBuys,
+  calcAveragePrice,
+  getSignalKey,
+  parseStartTimestampSec,
+  normalizeStartDateKey,
+  isArchivedRecordCompatible,
+  isBuyHitsRecordCompatible,
+  isIntradayInterval,
+  evaluateTargetStatus,
+  calculateWinrateStats,
+  buildDemoChartData
+} from './utils.js';
+import {
+  isYahooProxyConfigured,
+  isSheetConfigured,
+  fetchYahooChart,
+  fetchYahooQuote,
+  fetchSheetSignals,
+  ensureLightweightCharts
+} from './api.js';
+import { initPWA } from './pwa.js';
+
+// ========================================================
+// Safe LocalStorage Helpers
+// ========================================================
+function readJSON(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJSON(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Abaikan jika storage diblokir
+  }
+}
+
+function loadWatchlist() {
+  const arr = readJSON(STORAGE_KEYS.watchlist, []);
+  return new Set(Array.isArray(arr) ? arr : []);
+}
+
+function loadCustomSignals() {
+  const arr = readJSON(STORAGE_KEYS.customSignals, []);
+  return Array.isArray(arr) ? arr : [];
+}
+
+function loadSignalOverrides() {
+  const obj = readJSON(STORAGE_KEYS.signalOverrides, {});
+  return obj && typeof obj === 'object' ? obj : {};
+}
+
+function loadArchivedMap() {
+  const obj = readJSON(STORAGE_KEYS.archivedState, {});
+  return obj && typeof obj === 'object' ? obj : {};
+}
+
+function loadBuyHitsMap() {
+  const key = STORAGE_KEYS.buyHitsState || 'dti_buy_hits_yf';
+  const obj = readJSON(key, {});
+  return obj && typeof obj === 'object' ? obj : {};
+}
+
+function persistBuyHitsMap() {
+  const key = STORAGE_KEYS.buyHitsState || 'dti_buy_hits_yf';
+  writeJSON(key, state.buyHitsMap);
+}
+
+function loadQuotesCache() {
+  const obj = readJSON(STORAGE_KEYS.quotesCache, {});
+  return obj && typeof obj === 'object' ? obj : {};
+}
+
+function persistQuotesCache() {
+  const slimCache = {};
+  for (const [sym, q] of Object.entries(state.quotes)) {
+    if (q && !q.isDemo) {
+      const { rawCandles, ...rest } = q;
+      slimCache[sym] = rest;
+    }
+  }
+  writeJSON(STORAGE_KEYS.quotesCache, slimCache);
+}
+
+function formatSavedTime(timestamp) {
+  if (!Number.isFinite(timestamp)) return '-';
+  return new Date(timestamp).toLocaleString('id-ID', {
+    day: '2-digit',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit'
+  });
+}
+
+function formatShortSignedPct(val) {
+  if (!Number.isFinite(val)) return '-';
+  return `${val >= 0 ? '+' : ''}${val.toFixed(1)}%`;
+}
+
+// ========================================================
+// App State & DOM References
+// ========================================================
+const state = {
+  signals: [],            // Gabungan DEFAULT_SIGNALS / Google Sheet + customSignals
+  quotes: loadQuotesCache(),
+  archivedMap: loadArchivedMap(),
+  buyHitsMap: loadBuyHitsMap(),
+  watchlist: loadWatchlist(),
+  currentTab: 'Active',
+  activeSubFilter: 'all',
+  editingSignalId: null,
+  onlyWatchlist: false,
+  demoMode: !isYahooProxyConfigured(),
+  loading: false,
+  lastRefreshAt: 0,
+  sheetStatus: {
+    configured: isSheetConfigured(),
+    ok: true,
+    source: 'default',
+    count: 0,
+    error: ''
+  },
+  activeChartSignal: null,
+  activeRange: '1mo',
+  activeInterval: '1d',
+  chartInstance: null,
+  chartRequestId: 0
+};
+
+const dom = {
+  themeColorMeta: document.getElementById('themeColorMeta'),
+  winratePanel: document.getElementById('winratePanel'),
+  cardsContainer: document.getElementById('cardsContainer'),
+  addSignalBtn: document.getElementById('addSignalBtn'),
+  addSignalModal: document.getElementById('addSignalModal'),
+  closeAddSignalBtn: document.getElementById('closeAddSignalBtn'),
+  cancelAddSignalBtn: document.getElementById('cancelAddSignalBtn'),
+  addSignalForm: document.getElementById('addSignalForm'),
+  refreshBtn: document.getElementById('refreshBtn'),
+  statusStrip: document.getElementById('statusStrip'),
+  statusText: document.getElementById('statusText'),
+  lastUpdated: document.getElementById('lastUpdated'),
+  countActive: document.getElementById('countActive'),
+  countArchived: document.getElementById('countArchived'),
+  countStoploss: document.getElementById('countStoploss'),
+  activeSubfilter: document.getElementById('activeSubfilter'),
+  subCountAll: document.getElementById('subCountAll'),
+  subCountOngoing: document.getElementById('subCountOngoing'),
+  subCountHold: document.getElementById('subCountHold'),
+  addSignalTitle: document.getElementById('addSignalTitle'),
+  submitSignalBtn: document.getElementById('submitSignalBtn'),
+  resetOverrideBtn: document.getElementById('resetOverrideBtn'),
+  starFilterBtn: document.getElementById('starFilterBtn'),
+  themeBtn: document.getElementById('themeBtn'),
+  disclaimerBtn: document.getElementById('disclaimerBtn'),
+  disclaimerModal: document.getElementById('disclaimerModal'),
+  closeDisclaimerBtn: document.getElementById('closeDisclaimerBtn'),
+  chartModal: document.getElementById('chartModal'),
+  chartModalTitle: document.getElementById('chartModalTitle'),
+  chartSymbolBadge: document.getElementById('chartSymbolBadge'),
+  chartLivePrice: document.getElementById('chartLivePrice'),
+  chartLevels: document.getElementById('chartLevels'),
+  chartOhlcReadout: document.getElementById('chartOhlcReadout'),
+  chartMount: document.getElementById('chartMount'),
+  chartSourceNote: document.getElementById('chartSourceNote'),
+  chartExtLink: document.getElementById('chartExtLink'),
+  closeChartBtn: document.getElementById('closeChartBtn'),
+  tfButtons: document.querySelectorAll('.tf-btn'),
+  toast: document.getElementById('toast'),
+  tabButtons: document.querySelectorAll('.tab-btn')
+};
+
+const isAdminMode = Boolean(CONFIG.ADMIN_MODE);
+let toastTimer = null;
+
+// ========================================================
+// Theme, Scroll Lock & Helpers
+// ========================================================
+function getCurrentTheme() {
+  return document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+}
+
+function syncThemeColor(theme) {
+  dom.themeColorMeta?.setAttribute('content', theme === 'light' ? '#ffffff' : '#111827');
+}
+
+function initTheme() {
+  let saved = '';
+  try {
+    saved = localStorage.getItem(STORAGE_KEYS.theme) || '';
+  } catch {
+    saved = '';
+  }
+  const active = saved === 'light' || saved === 'dark' ? saved : getCurrentTheme();
+  document.documentElement.setAttribute('data-theme', active);
+  syncThemeColor(active);
+}
+
+function syncBodyScrollLock() {
+  const hasOpenModal = Boolean(document.querySelector('.modal-backdrop.open'));
+  document.body.classList.toggle('modal-open', hasOpenModal);
+}
+
+function showToast(msg, duration = 2600) {
+  dom.toast.textContent = msg;
+  dom.toast.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => dom.toast.classList.remove('show'), duration);
+}
+
+function updateTimestamp(ts = Date.now()) {
+  dom.lastUpdated.textContent = new Date(ts).toLocaleTimeString('id-ID', {
+    hour: '2-digit',
+    minute: '2-digit'
+  });
+}
+
+function setActiveTab(nextTab) {
+  if (!['Active', 'Archived', 'Stoploss'].includes(nextTab)) return;
+  state.currentTab = nextTab;
+  dom.tabButtons.forEach((t) => t.classList.toggle('active', t.dataset.tab === nextTab));
+  if (dom.activeSubfilter) dom.activeSubfilter.hidden = nextTab !== 'Active';
+  renderIdeas();
+}
+
+function getEvaluation(item) {
+  const symbol = resolveYahooSymbol(item, CONFIG.DEFAULT_SUFFIX);
+  const key = getSignalKey(item);
+  const quote = state.quotes[symbol] || null;
+  const archivedRecord = state.archivedMap[key] || null;
+  const buyHitsRecord = state.buyHitsMap[key] || null;
+  const todayKey = new Date().toISOString().slice(0, 10);
+  const isFreshCustom = Boolean(item?.isCustom) && !archivedRecord && (!item?.StartDate || item.StartDate === todayKey);
+  const evalQuote = isFreshCustom && quote
+    ? { ...quote, dayHigh: quote.price, dayLow: quote.price }
+    : quote;
+  return {
+    item,
+    symbol,
+    key,
+    quote,
+    archivedRecord,
+    buyHitsRecord,
+    evalInfo: evaluateTargetStatus(item, evalQuote, archivedRecord, CONFIG, buyHitsRecord)
+  };
+}
+
+function updateCounts(evaluatedAll) {
+  let activeCount = 0;
+  let archivedCount = 0;
+  let stoplossCount = 0;
+
+  for (const entry of evaluatedAll) {
+    if (entry.evalInfo.tab === 'Archived') archivedCount++;
+    else if (entry.evalInfo.tab === 'Stoploss') stoplossCount++;
+    else activeCount++;
+  }
+
+  dom.countActive.textContent = activeCount;
+  dom.countArchived.textContent = archivedCount;
+  dom.countArchived.classList.toggle('has-tp', archivedCount > 0);
+  if (dom.countStoploss) {
+    dom.countStoploss.textContent = stoplossCount;
+    dom.countStoploss.classList.toggle('has-sl', stoplossCount > 0);
+  }
+}
+
+function renderWinratePanel(evaluatedScope) {
+  if (!dom.winratePanel) return;
+
+  const stats = calculateWinrateStats(evaluatedScope);
+  const hasClosed = stats.totalClosed > 0;
+  const winRateLabel = hasClosed ? `${stats.winRatePct.toFixed(1)}%` : '-';
+  const lossRateLabel = hasClosed ? `${stats.lossRatePct.toFixed(1)}%` : '-';
+  const winBarWidth = hasClosed ? stats.winRatePct : 0;
+  const lossBarWidth = hasClosed ? stats.lossRatePct : 0;
+
+  const headlineClass = !hasClosed
+    ? 'is-muted'
+    : stats.winRatePct >= 50
+      ? 'is-win'
+      : 'is-loss';
+
+  const pfLabel =
+    stats.profitFactor === null
+      ? '-'
+      : stats.profitFactor === Infinity
+        ? '∞'
+        : stats.profitFactor.toFixed(2);
+
+  const netLabel = formatShortSignedPct(stats.netReturnPct);
+  const netClass =
+    !Number.isFinite(stats.netReturnPct)
+      ? ''
+      : stats.netReturnPct >= 0
+        ? 'c-success'
+        : 'c-danger';
+
+  const scopeLabel = state.onlyWatchlist ? '★ Watchlist' : 'Semua Sinyal';
+  const headlineSub = hasClosed
+    ? `${stats.winCount} Hit Archived • ${stats.lossCount} Stoploss (${stats.totalClosed} Closed)`
+    : 'Belum ada sinyal closed (TP / SL)';
+
+  dom.winratePanel.innerHTML = `
+    <div class="winrate-card">
+      <div class="winrate-head">
+        <div class="winrate-title-group">
+          <div class="winrate-title-row">
+            <span class="winrate-title">Winrate Performance</span>
+            <span class="winrate-scope">${escapeHtml(scopeLabel)}</span>
+          </div>
+          <span class="winrate-subtitle">${escapeHtml(headlineSub)}</span>
+        </div>
+        <div class="winrate-headline ${headlineClass}" aria-label="Winrate ${escapeHtml(winRateLabel)}">
+          <span class="winrate-pct">${escapeHtml(winRateLabel)}</span>
+          <span class="winrate-pct-label">Winrate</span>
+        </div>
+      </div>
+
+      <div class="winrate-bar-block">
+        <div class="winrate-bar-track" role="img" aria-label="Rasio Hit Archived ${escapeHtml(winRateLabel)} dibanding Stoploss ${escapeHtml(lossRateLabel)}">
+          <div class="winrate-bar-seg winrate-bar-tp" style="width: ${winBarWidth.toFixed(2)}%"></div>
+          <div class="winrate-bar-seg winrate-bar-sl" style="width: ${lossBarWidth.toFixed(2)}%"></div>
+        </div>
+        <div class="winrate-bar-legend">
+          <span class="legend-item"><span class="legend-dot is-tp"></span>Hit Archived <strong>${escapeHtml(winRateLabel)}</strong></span>
+          <span class="legend-item"><span class="legend-dot is-sl"></span>Stoploss <strong>${escapeHtml(lossRateLabel)}</strong></span>
+        </div>
+      </div>
+
+      <div class="winrate-stats-grid">
+        <button type="button" class="winrate-stat winrate-stat--tp ${state.currentTab === 'Archived' ? 'is-selected' : ''}" data-goto-tab="Archived" title="Lihat daftar sinyal Target Archived">
+          <span class="winrate-stat-label">Hit Archived</span>
+          <span class="winrate-stat-val c-success">${stats.winCount} <small>(${escapeHtml(winRateLabel)})</small></span>
+          <span class="winrate-stat-sub">${stats.avgWinPct !== null ? `Avg TP ${escapeHtml(formatShortSignedPct(stats.avgWinPct))}` : 'Belum ada TP'}</span>
+        </button>
+
+        <button type="button" class="winrate-stat winrate-stat--sl ${state.currentTab === 'Stoploss' ? 'is-selected' : ''}" data-goto-tab="Stoploss" title="Lihat daftar sinyal Hit Stoploss">
+          <span class="winrate-stat-label">Stoploss</span>
+          <span class="winrate-stat-val c-danger">${stats.lossCount} <small>(${escapeHtml(lossRateLabel)})</small></span>
+          <span class="winrate-stat-sub">${stats.avgLossPct !== null ? `Avg SL ${escapeHtml(formatShortSignedPct(stats.avgLossPct))}` : 'Belum ada SL'}</span>
+        </button>
+
+        <button type="button" class="winrate-stat winrate-stat--active ${state.currentTab === 'Active' ? 'is-selected' : ''}" data-goto-tab="Active" title="Lihat sinyal aktif">
+          <span class="winrate-stat-label">Ongoing</span>
+          <span class="winrate-stat-val c-primary">${stats.activeCount} <small>/ ${stats.totalSignals}</small></span>
+          <span class="winrate-stat-sub">${stats.ongoingCount} Ongoing • ${stats.holdCount} Hold</span>
+        </button>
+
+        <div class="winrate-stat winrate-stat--static" title="Akumulasi % & Profit Factor (Total Gain % ÷ Total Loss %) berdasarkan level Entry → TP/SL">
+          <span class="winrate-stat-label">Net &amp; PF</span>
+          <span class="winrate-stat-val ${netClass}">${escapeHtml(netLabel)}</span>
+          <span class="winrate-stat-sub">PF ${escapeHtml(pfLabel)}</span>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function getDemoQuoteFor(item, symbol) {
+  if (DEMO_QUOTES[symbol]) {
+    return {
+      symbol,
+      ...DEMO_QUOTES[symbol],
+      change: DEMO_QUOTES[symbol].price - DEMO_QUOTES[symbol].previousClose,
+      changePct:
+        ((DEMO_QUOTES[symbol].price - DEMO_QUOTES[symbol].previousClose) /
+          DEMO_QUOTES[symbol].previousClose) *
+        100,
+      marketTime: Date.now(),
+      hasDailyPrevClose: true,
+      dailyPrevCloseSource: 'demo',
+      dailyPrevCloseVerified: true,
+      isDemo: true,
+      rawCandles: []
+    };
+  }
+
+  // Untuk sinyal custom di Mode Demo, gunakan harga sedikit di atas Entry agar simulasi realistis
+  const entry = parsePrice(item.Entry);
+  const base = Number.isFinite(entry) && entry > 0 ? entry : 1000;
+  const price = base >= 100 ? Math.round(base * 1.015) : Number((base * 1.015).toFixed(2));
+  const previousClose = base;
+  const change = price - previousClose;
+  return {
+    symbol,
+    currency: symbol.endsWith('.JK') ? 'IDR' : 'USD',
+    price,
+    previousClose,
+    change,
+    changePct: (change / previousClose) * 100,
+    dayHigh: price,
+    dayLow: base * 0.99,
+    volume: 1250000,
+    marketTime: Date.now(),
+    hasDailyPrevClose: true,
+    dailyPrevCloseSource: 'demo',
+    dailyPrevCloseVerified: true,
+    isDemo: true,
+    rawCandles: []
+  };
+}
+
+// ========================================================
+// Kontrol Tampilan Admin (Buat / Hapus Target Sinyal)
+// ========================================================
+function applyAdminMode() {
+  if (isAdminMode) {
+    document.body.classList.add('role-admin');
+    dom.addSignalBtn?.removeAttribute('hidden');
+    dom.addSignalModal?.removeAttribute('hidden');
+    return;
+  }
+
+  document.body.classList.remove('role-admin');
+  document.querySelectorAll('.admin-only').forEach((el) => el.remove());
+  dom.addSignalBtn = null;
+  dom.addSignalModal = null;
+  dom.closeAddSignalBtn = null;
+  dom.cancelAddSignalBtn = null;
+  dom.addSignalForm = null;
+}
+
+// ========================================================
+// Modals: Tambah Sinyal & Disclaimer
+// ========================================================
+function setExtraTargetRowVisible(slot, visible) {
+  const row = document.getElementById(`tp${slot}Row`);
+  const btn = document.getElementById(`toggleTP${slot}Btn`);
+  if (row) row.hidden = !visible;
+  if (btn) btn.hidden = visible;
+  if (!visible) {
+    const valEl = document.getElementById(`inputTP${slot}`);
+    const lblEl = document.getElementById(`inputTP${slot}Label`);
+    if (valEl) valEl.value = '';
+    if (lblEl) lblEl.value = '';
+  }
+}
+
+function setExtraBuyRowVisible(slot, visible) {
+  const row = document.getElementById(`buy${slot}Row`);
+  const btn = document.getElementById(`toggleBuy${slot}Btn`);
+  if (row) row.hidden = !visible;
+  if (btn) btn.hidden = visible;
+  if (!visible) {
+    const valEl = document.getElementById(`inputBuy${slot}`);
+    const lblEl = document.getElementById(`inputBuy${slot}Label`);
+    if (valEl) valEl.value = '';
+    if (lblEl) lblEl.value = '';
+  }
+}
+
+function openAddSignalModal() {
+  if (!isAdminMode || !dom.addSignalModal) return;
+  state.editingSignalId = null;
+  dom.addSignalForm?.reset();
+  const editIdEl = document.getElementById('inputEditId');
+  if (editIdEl) editIdEl.value = '';
+  if (dom.addSignalTitle) dom.addSignalTitle.textContent = 'Buat Target Sinyal';
+  if (dom.submitSignalBtn) dom.submitSignalBtn.textContent = 'Simpan & Pantau Harga';
+  if (dom.resetOverrideBtn) dom.resetOverrideBtn.hidden = true;
+  setExtraBuyRowVisible(2, false);
+  setExtraBuyRowVisible(3, false);
+  setExtraTargetRowVisible(2, false);
+  setExtraTargetRowVisible(3, false);
+  const statusEl = document.getElementById('inputStatus');
+  if (statusEl) statusEl.value = 'Ongoing';
+  const lockEl = document.getElementById('inputStatusLocked');
+  if (lockEl) lockEl.checked = false;
+  dom.addSignalModal.classList.add('open');
+  syncBodyScrollLock();
+  document.getElementById('inputTicker')?.focus();
+}
+
+function openEditSignalModal(item) {
+  if (!isAdminMode || !dom.addSignalModal || !item) return;
+  state.editingSignalId = item.id;
+  dom.addSignalForm?.reset();
+  const editIdEl = document.getElementById('inputEditId');
+  if (editIdEl) editIdEl.value = item.id || '';
+  if (dom.addSignalTitle) dom.addSignalTitle.textContent = `Edit Sinyal ${item.Ticker || ''}`;
+  if (dom.submitSignalBtn) dom.submitSignalBtn.textContent = 'Simpan Perubahan';
+  if (dom.resetOverrideBtn) dom.resetOverrideBtn.hidden = !item.hasOverride;
+
+  const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v ?? ''; };
+  setVal('inputTicker', item.Ticker || '');
+  setVal('inputMarket', item.Market === 'RAW' ? 'RAW' : 'IDX');
+  setVal('inputEntry', item.Entry || '');
+  setVal('inputTP', item.TP || '');
+  setVal('inputTP1Label', item.TP1Label || item.TPLabel || '');
+  setVal('inputSL', item.SL || '');
+  setVal('inputPeriod', item.Period || '');
+  setVal('inputAnalysis', item.Analysis || '');
+  setVal('inputStatus', normalizeSignalStatus(item.Status));
+  const lockEl = document.getElementById('inputStatusLocked');
+  if (lockEl) lockEl.checked = Boolean(item.StatusLocked);
+
+  const hasBuy2 = Boolean(item.Buy2 && String(item.Buy2).trim() !== '');
+  const hasBuy3 = Boolean(item.Buy3 && String(item.Buy3).trim() !== '');
+  setExtraBuyRowVisible(2, hasBuy2);
+  setExtraBuyRowVisible(3, hasBuy3);
+  if (hasBuy2) {
+    setVal('inputBuy2', item.Buy2);
+    setVal('inputBuy2Label', item.Buy2Label || '');
+  }
+  if (hasBuy3) {
+    setVal('inputBuy3', item.Buy3);
+    setVal('inputBuy3Label', item.Buy3Label || '');
+  }
+
+  const hasTP2 = Boolean(item.TP2 && String(item.TP2).trim() !== '');
+  const hasTP3 = Boolean(item.TP3 && String(item.TP3).trim() !== '');
+  setExtraTargetRowVisible(2, hasTP2);
+  setExtraTargetRowVisible(3, hasTP3);
+  if (hasTP2) {
+    setVal('inputTP2', item.TP2);
+    setVal('inputTP2Label', item.TP2Label || '');
+  }
+  if (hasTP3) {
+    setVal('inputTP3', item.TP3);
+    setVal('inputTP3Label', item.TP3Label || '');
+  }
+
+  dom.addSignalModal.classList.add('open');
+  syncBodyScrollLock();
+  document.getElementById('inputTP')?.focus();
+}
+
+function closeAddSignalModal() {
+  if (!dom.addSignalModal) return;
+  dom.addSignalModal.classList.remove('open');
+  dom.addSignalForm?.reset();
+  state.editingSignalId = null;
+  setExtraBuyRowVisible(2, false);
+  setExtraBuyRowVisible(3, false);
+  setExtraTargetRowVisible(2, false);
+  setExtraTargetRowVisible(3, false);
+  syncBodyScrollLock();
+}
+
+function openDisclaimerModal() {
+  dom.disclaimerModal.classList.add('open');
+  syncBodyScrollLock();
+}
+
+function closeDisclaimerModal() {
+  dom.disclaimerModal.classList.remove('open');
+  syncBodyScrollLock();
+}
+
+// ========================================================
+// Chart Modal: Yahoo Finance OHLCV via Lightweight Charts v5
+// ========================================================
+function destroyChartInstance() {
+  if (state.chartInstance) {
+    try {
+      state.chartInstance.remove();
+    } catch {
+      // Abaikan jika sudah terhapus
+    }
+    state.chartInstance = null;
+  }
+}
+
+function setChartReadout(candle, currency) {
+  if (!candle) {
+    dom.chartOhlcReadout.textContent = 'Geser grafik untuk melihat OHLC';
+    return;
+  }
+  const o = formatPrice(candle.open, '-', currency);
+  const h = formatPrice(candle.high, '-', currency);
+  const l = formatPrice(candle.low, '-', currency);
+  const c = formatPrice(candle.close, '-', currency);
+  dom.chartOhlcReadout.textContent = `O ${o}  H ${h}  L ${l}  C ${c}`;
+}
+
+function isVerifiedDailyQuote(quote) {
+  return Boolean(
+    quote &&
+      !quote.isDemo &&
+      Number.isFinite(quote.price) &&
+      quote.dailyPrevCloseVerified === true &&
+      (quote.dailyPrevCloseSource === '1d_chart' || quote.dailyPrevCloseSource === 'meta') &&
+      Number.isFinite(quote.changePct)
+  );
+}
+
+function updateChartHeaderAndLevels(item, symbol, quote, evalInfo) {
+  const entryNum = parsePrice(item.Entry);
+  const slNum = parsePrice(item.SL);
+  const targets = evalInfo.targets || getSignalTargets(item);
+  const cur = quote?.currency || (symbol.endsWith('.JK') ? 'IDR' : '');
+
+  dom.chartModalTitle.textContent = item.Ticker;
+  if (dom.chartSymbolBadge) {
+    dom.chartSymbolBadge.textContent = '';
+    dom.chartSymbolBadge.hidden = true;
+  }
+  dom.chartExtLink.href = buildYahooFinanceUrl(symbol);
+
+  if (quote && Number.isFinite(quote.price)) {
+    const hasPct = Number.isFinite(quote.changePct);
+    const pctStr = hasPct ? formatSignedPct(quote.changePct) : '';
+    const dirClass = !hasPct ? '' : quote.changePct >= 0 ? 'is-up' : 'is-down';
+    dom.chartLivePrice.className = dirClass ? `chart-live-pill ${dirClass}` : 'chart-live-pill';
+    dom.chartLivePrice.textContent = pctStr
+      ? `${formatPrice(quote.price, '-', cur)} (${pctStr})`
+      : formatPrice(quote.price, '-', cur);
+  } else {
+    dom.chartLivePrice.className = 'chart-live-pill';
+    dom.chartLivePrice.textContent = '-';
+  }
+
+  const chartBuys = evalInfo.buys || getSignalBuys(item);
+  const hitBuySet = new Set((evalInfo.hitBuys || []).map((b) => b.key));
+  const filledBuys = evalInfo.filledBuys || [];
+  const effectiveAvg = Number.isFinite(evalInfo.effectiveAvg) && evalInfo.effectiveAvg > 0 ? evalInfo.effectiveAvg : entryNum;
+
+  const buyItemsHtml = evalInfo.hasMultiBuy
+    ? chartBuys.map((b) => {
+        const isHit = b.key === 'BUY1' || hitBuySet.has(b.key);
+        const cls = b.key === 'BUY1' ? 'c-primary' : 'c-indigo';
+        return `
+    <div class="chart-level-item">
+      <span class="chart-level-label">${escapeHtml(b.label)}${isHit && b.key !== 'BUY1' ? ' ✓' : ''}</span>
+      <span class="chart-level-val ${cls}">${escapeHtml(formatPrice(b.price, b.raw, cur))}</span>
+    </div>`;
+      }).join('') + (filledBuys.length > 1
+        ? `
+    <div class="chart-level-item">
+      <span class="chart-level-label">Avg (${filledBuys.length}/${chartBuys.length})</span>
+      <span class="chart-level-val c-primary">${escapeHtml(formatPrice(effectiveAvg, '-', cur))}</span>
+    </div>`
+        : '')
+    : `
+    <div class="chart-level-item">
+      <span class="chart-level-label">Entry</span>
+      <span class="chart-level-val c-primary">${escapeHtml(formatPrice(entryNum, item.Entry, cur))}</span>
+    </div>`;
+
+  const tpItemsHtml = targets.map((t) => `
+    <div class="chart-level-item">
+      <span class="chart-level-label">${escapeHtml(t.label)}</span>
+      <span class="chart-level-val c-success">${escapeHtml(formatPrice(t.price, t.raw, cur))}</span>
+    </div>`).join('');
+
+  const statusColor =
+    evalInfo.status === 'Target Archived'
+      ? 'c-success'
+      : evalInfo.status === 'Hit Stoploss'
+        ? 'c-danger'
+        : evalInfo.status === 'Hold'
+          ? 'c-warning'
+          : 'c-primary';
+
+  dom.chartLevels.innerHTML = `
+    ${buyItemsHtml}
+    ${tpItemsHtml}
+    <div class="chart-level-item">
+      <span class="chart-level-label">Stop Loss</span>
+      <span class="chart-level-val c-danger">${escapeHtml(formatPrice(slNum, item.SL, cur))}</span>
+    </div>
+    <div class="chart-level-item">
+      <span class="chart-level-label">Status</span>
+      <span class="chart-level-val ${statusColor}">${escapeHtml(evalInfo.status)}</span>
+    </div>
+  `;
+}
+
+async function renderYahooChart() {
+  const item = state.activeChartSignal;
+  if (!item) return;
+
+  const requestId = ++state.chartRequestId;
+  const symbol = resolveYahooSymbol(item, CONFIG.DEFAULT_SUFFIX);
+  const range = state.activeRange;
+  const interval = state.activeInterval;
+  const isIntraday = isIntradayInterval(interval);
+
+  destroyChartInstance();
+  dom.chartMount.innerHTML = '<div class="chart-placeholder">Memuat grafik Yahoo Finance...</div>';
+  dom.chartOhlcReadout.textContent = 'Memuat OHLC...';
+
+  dom.tfButtons.forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.range === range && btn.dataset.interval === interval);
+  });
+
+  try {
+    let chartData;
+    let displayQuote = state.quotes[symbol] || null;
+    const isDemo = !isYahooProxyConfigured();
+
+    if (isDemo) {
+      const demoQuote = state.quotes[symbol] || getDemoQuoteFor(item, symbol);
+      displayQuote = demoQuote;
+      chartData = buildDemoChartData(
+        symbol,
+        parsePrice(item.Entry),
+        parsePrice(item.TP),
+        parsePrice(item.SL),
+        demoQuote,
+        range,
+        interval
+      );
+      dom.chartSourceNote.textContent =
+        'Data Simulasi Demo — isi YAHOO_PROXY_URL (Cloudflare Worker) untuk OHLCV live Yahoo Finance.';
+    } else {
+      chartData = await fetchYahooChart(symbol, { range, interval });
+      if (requestId !== state.chartRequestId || !dom.chartModal.classList.contains('open')) {
+        return;
+      }
+
+      const existingQuote = state.quotes[symbol] || null;
+      const existingVerified = isVerifiedDailyQuote(existingQuote);
+      const incomingQuote = chartData.quote || null;
+      const incomingVerified = isVerifiedDailyQuote(incomingQuote);
+      const incomingMarketTime = Number.isFinite(incomingQuote?.marketTime) ? incomingQuote.marketTime : 0;
+      const existingMarketTime = Number.isFinite(existingQuote?.marketTime) ? existingQuote.marketTime : 0;
+
+      if (range === '1d') {
+        // Range 1D adalah sumber kanonik untuk last price & % harian Yahoo Finance
+        const shouldUpdateFrom1d =
+          incomingVerified
+            ? !existingVerified ||
+              existingQuote.dailyPrevCloseSource !== '1d_chart' ||
+              incomingMarketTime >= existingMarketTime
+            : !existingVerified && Number.isFinite(incomingQuote?.price);
+
+        if (shouldUpdateFrom1d) {
+          state.quotes[symbol] = {
+            ...incomingQuote,
+            rawCandles: existingQuote?.rawCandles || []
+          };
+          persistQuotesCache();
+          evaluateAndPersistAll(false);
+          renderIdeas();
+          displayQuote = state.quotes[symbol];
+        } else {
+          displayQuote = existingQuote;
+        }
+      } else if (existingVerified) {
+        // Untuk 5D/1M/3M/6M/1Y: kunci #chartLivePrice ke quote harian Yahoo Finance yang sudah terverifikasi
+        displayQuote = existingQuote;
+      } else {
+        // Belum ada quote harian terverifikasi (mis. cache lama v1/v2/v3) -> ambil langsung dari range 1d/5m
+        try {
+          const liveQuote = await fetchYahooQuote(symbol);
+          if (requestId !== state.chartRequestId || !dom.chartModal.classList.contains('open')) {
+            return;
+          }
+          if (liveQuote && Number.isFinite(liveQuote.price)) {
+            if (isVerifiedDailyQuote(liveQuote) || !existingQuote) {
+              state.quotes[symbol] = {
+                ...liveQuote,
+                rawCandles: existingQuote?.rawCandles || []
+              };
+              persistQuotesCache();
+              evaluateAndPersistAll(false);
+              renderIdeas();
+              displayQuote = state.quotes[symbol];
+            } else {
+              displayQuote = existingQuote;
+            }
+          } else {
+            displayQuote = existingQuote || incomingQuote;
+          }
+        } catch {
+          displayQuote = existingQuote || incomingQuote;
+        }
+      }
+
+      dom.chartSourceNote.textContent = 'Sumber Yahoo Finance ( delayed )';
+    }
+
+    const { evalInfo } = getEvaluation(item);
+    updateChartHeaderAndLevels(item, symbol, displayQuote || chartData.quote, evalInfo);
+
+    const LWC = await ensureLightweightCharts();
+    if (requestId !== state.chartRequestId || !dom.chartModal.classList.contains('open')) {
+      return;
+    }
+
+    if (!chartData.candles || chartData.candles.length === 0) {
+      dom.chartMount.innerHTML = `
+        <div class="chart-placeholder">
+          <div>Data candle untuk rentang ${escapeHtml(range.toUpperCase())} tidak tersedia.</div>
+          <a class="btn-retry" href="${escapeHtml(buildYahooFinanceUrl(symbol))}" target="_blank" rel="noopener noreferrer">
+            Buka ${escapeHtml(item.Ticker || symbol.replace(/\.JK$/i, ''))} di Yahoo Finance ↗
+          </a>
+        </div>`;
+      return;
+    }
+
+    const isLight = getCurrentTheme() === 'light';
+    const textColor = isLight ? '#475569' : '#94a3b8';
+    const bgColor = isLight ? '#ffffff' : '#111827';
+    const gridColor = isLight ? '#e2e8f0' : '#1e293b';
+    const borderColor = isLight ? '#cbd5e1' : '#263248';
+    const cur = displayQuote?.currency || chartData.quote?.currency || (symbol.endsWith('.JK') ? 'IDR' : '');
+
+    dom.chartMount.innerHTML = '';
+    const chart = LWC.createChart(dom.chartMount, {
+      autoSize: true,
+      layout: {
+        background: { type: LWC.ColorType.Solid, color: bgColor },
+        textColor,
+        attributionLogo: true,
+        fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, sans-serif"
+      },
+      grid: {
+        vertLines: { color: gridColor },
+        horzLines: { color: gridColor }
+      },
+      rightPriceScale: {
+        borderColor,
+        scaleMargins: { top: 0.1, bottom: 0.25 }
+      },
+      timeScale: {
+        borderColor,
+        timeVisible: isIntraday,
+        secondsVisible: false
+      },
+      crosshair: {
+        mode: LWC.CrosshairMode ? LWC.CrosshairMode.Normal : 0
+      }
+    });
+
+    const candleSeries = chart.addSeries(LWC.CandlestickSeries, {
+      upColor: '#10b981',
+      downColor: '#ef4444',
+      borderVisible: false,
+      wickUpColor: '#10b981',
+      wickDownColor: '#ef4444',
+      priceScaleId: 'right',
+      lastValueVisible: true,
+      priceLineVisible: true
+    });
+
+    const volumeSeries = chart.addSeries(LWC.HistogramSeries, {
+      priceFormat: { type: 'volume' },
+      priceScaleId: ''
+    });
+
+    volumeSeries.priceScale().applyOptions({
+      scaleMargins: { top: 0.78, bottom: 0 }
+    });
+
+    candleSeries.setData(chartData.candles);
+    volumeSeries.setData(chartData.volume);
+
+    const entryNum = parsePrice(item.Entry);
+    const tpNum = parsePrice(item.TP);
+    const slNum = parsePrice(item.SL);
+
+    const chartTargets = evalInfo.targets || getSignalTargets(item);
+    const tpColors = { TP1: '#10b981', TP2: '#14b8a6', TP3: '#06b6d4' };
+    for (const t of chartTargets) {
+      candleSeries.createPriceLine({
+        price: t.price,
+        color: tpColors[t.key] || '#10b981',
+        lineWidth: 2,
+        lineStyle: LWC.LineStyle.Dashed,
+        axisLabelVisible: true,
+        title: t.shortLabel || t.key
+      });
+    }
+    const chartBuys = evalInfo.buys || getSignalBuys(item);
+    const buyColors = { BUY1: '#3b82f6', BUY2: '#6366f1', BUY3: '#8b5cf6' };
+    if (evalInfo.hasMultiBuy) {
+      for (const b of chartBuys) {
+        candleSeries.createPriceLine({
+          price: b.price,
+          color: buyColors[b.key] || '#6366f1',
+          lineWidth: 1,
+          lineStyle: LWC.LineStyle.Dotted,
+          axisLabelVisible: true,
+          title: b.shortLabel || b.key
+        });
+      }
+      if ((evalInfo.filledBuys || []).length > 1 && Number.isFinite(evalInfo.effectiveAvg)) {
+        candleSeries.createPriceLine({
+          price: evalInfo.effectiveAvg,
+          color: '#0ea5e9',
+          lineWidth: 2,
+          lineStyle: LWC.LineStyle.Solid,
+          axisLabelVisible: true,
+          title: 'Avg'
+        });
+      }
+    } else if (Number.isFinite(entryNum)) {
+      candleSeries.createPriceLine({
+        price: entryNum,
+        color: '#3b82f6',
+        lineWidth: 1,
+        lineStyle: LWC.LineStyle.Dotted,
+        axisLabelVisible: true,
+        title: 'Entry'
+      });
+    }
+    if (Number.isFinite(slNum)) {
+      candleSeries.createPriceLine({
+        price: slNum,
+        color: '#ef4444',
+        lineWidth: 2,
+        lineStyle: LWC.LineStyle.Dashed,
+        axisLabelVisible: true,
+        title: 'SL'
+      });
+    }
+
+    const latest = chartData.candles[chartData.candles.length - 1];
+    setChartReadout(latest, cur);
+
+    chart.subscribeCrosshairMove((param) => {
+      if (!param || !param.time) {
+        setChartReadout(latest, cur);
+        return;
+      }
+      const hovered = param.seriesData.get(candleSeries);
+      setChartReadout(hovered || latest, cur);
+    });
+
+    chart.timeScale().fitContent();
+    state.chartInstance = chart;
+  } catch (err) {
+    if (requestId !== state.chartRequestId) return;
+    console.error('Gagal memuat grafik Yahoo Finance:', err);
+    dom.chartOhlcReadout.textContent = 'Gagal memuat chart';
+    dom.chartMount.innerHTML = `
+      <div class="chart-placeholder">
+        <div>Grafik tidak dapat dimuat: ${escapeHtml(err?.message || 'cek koneksi atau YAHOO_PROXY_URL')}.</div>
+        <a class="btn-retry" href="${escapeHtml(buildYahooFinanceUrl(symbol))}" target="_blank" rel="noopener noreferrer">
+          Buka ${escapeHtml(item.Ticker || symbol.replace(/\.JK$/i, ''))} di Yahoo Finance ↗
+        </a>
+      </div>`;
+  }
+}
+
+function openChartModal(item) {
+  const { symbol, quote, evalInfo } = getEvaluation(item);
+  if (!symbol) {
+    showToast('Simbol Yahoo Finance tidak valid');
+    return;
+  }
+
+  state.activeChartSignal = item;
+  updateChartHeaderAndLevels(item, symbol, quote, evalInfo);
+  dom.chartModal.classList.add('open');
+  syncBodyScrollLock();
+  renderYahooChart();
+}
+
+function closeChartModal() {
+  state.chartRequestId++;
+  dom.chartModal.classList.remove('open');
+  destroyChartInstance();
+  dom.chartMount.innerHTML = '';
+  state.activeChartSignal = null;
+  syncBodyScrollLock();
+}
+
+// ========================================================
+// Evaluasi Target Price / Stop Loss -> Target Archived / Hit Stoploss
+// ========================================================
+function syncArchivedStateWithSheet(sheetRows) {
+  const liveMap = new Map();
+  for (const item of sheetRows) {
+    liveMap.set(getSignalKey(item), item);
+  }
+
+  let changed = false;
+  for (const key of Object.keys(state.archivedMap)) {
+    if (!key.startsWith('sheet_')) continue;
+    const liveItem = liveMap.get(key);
+    if (!liveItem || !isArchivedRecordCompatible(state.archivedMap[key], liveItem)) {
+      delete state.archivedMap[key];
+      changed = true;
+    }
+  }
+
+  if (changed) {
+    writeJSON(STORAGE_KEYS.archivedState, state.archivedMap);
+  }
+
+  let buyChanged = false;
+  for (const key of Object.keys(state.buyHitsMap)) {
+    if (!key.startsWith('sheet_')) continue;
+    const liveItem = liveMap.get(key);
+    if (!liveItem || !isBuyHitsRecordCompatible(state.buyHitsMap[key], liveItem)) {
+      delete state.buyHitsMap[key];
+      buyChanged = true;
+    }
+  }
+  if (buyChanged) {
+    persistBuyHitsMap();
+  }
+}
+
+function evaluateAndPersistAll(notify = true) {
+  let changed = false;
+  let buyHitsChanged = false;
+  const newlyArchived = [];
+  const newlySL = [];
+  const newlyBuyHits = [];
+
+  for (const item of state.signals) {
+    const { symbol, key, evalInfo } = getEvaluation(item);
+    const existing = state.archivedMap[key];
+    const entryNum = parsePrice(item?.Entry);
+    const buy2Num = parsePrice(item?.Buy2);
+    const buy3Num = parsePrice(item?.Buy3);
+    const tpNum = parsePrice(item?.TP);
+    const tp2Num = parsePrice(item?.TP2);
+    const tp3Num = parsePrice(item?.TP3);
+    const slNum = parsePrice(item?.SL);
+    const startDate = normalizeStartDateKey(item?.StartDate);
+
+    // Persist extra Buy hits (Buy 2 / Buy 3) while ongoing or when closing
+    if (evalInfo.hasMultiBuy && Array.isArray(evalInfo.hitBuys) && evalInfo.hitBuys.length > 0 && !item?.StatusLocked) {
+      const prevRec = state.buyHitsMap[key];
+      const compatiblePrev = prevRec && isBuyHitsRecordCompatible(prevRec, item);
+      const prevHits = compatiblePrev && prevRec.hits && typeof prevRec.hits === 'object' ? prevRec.hits : {};
+      const nextHits = { ...prevHits };
+      let addedNew = false;
+      for (const hb of evalInfo.hitBuys) {
+        if (!nextHits[hb.key]) {
+          nextHits[hb.key] = { hitPrice: hb.hitPrice, hitAt: hb.hitAt || Date.now() };
+          addedNew = true;
+          if (!evalInfo.isArchived && !evalInfo.isStoploss) {
+            newlyBuyHits.push({
+              ticker: item.Ticker,
+              label: hb.shortLabel || hb.key,
+              avg: evalInfo.effectiveAvg
+            });
+          }
+        }
+      }
+      if (!compatiblePrev || addedNew) {
+        state.buyHitsMap[key] = {
+          entryLevel: Number.isFinite(entryNum) ? entryNum : null,
+          buy2Level: Number.isFinite(buy2Num) ? buy2Num : null,
+          buy3Level: Number.isFinite(buy3Num) ? buy3Num : null,
+          startDate,
+          hits: nextHits
+        };
+        buyHitsChanged = true;
+      }
+    }
+
+    if (evalInfo.justArchived) {
+      const sameSaved =
+        existing &&
+        existing.status === 'Target Archived' &&
+        isArchivedRecordCompatible(existing, item);
+      if (!sameSaved) {
+        state.archivedMap[key] = {
+          status: 'Target Archived',
+          hitPrice: evalInfo.hitPrice,
+          hitAt: evalInfo.hitAt || Date.now(),
+          hitReason: 'TP',
+          targetLevel: Number.isFinite(evalInfo.targetLevel) ? evalInfo.targetLevel : undefined,
+          hitTargetLabel: evalInfo.hitTargetLabel || undefined,
+          entryLevel: Number.isFinite(entryNum) ? entryNum : null,
+          buy2Level: Number.isFinite(buy2Num) ? buy2Num : null,
+          buy3Level: Number.isFinite(buy3Num) ? buy3Num : null,
+          hitBuys: evalInfo.hasMultiBuy ? evalInfo.hitBuys : [],
+          effectiveAvg: Number.isFinite(evalInfo.effectiveAvg) ? evalInfo.effectiveAvg : null,
+          tpLevel: Number.isFinite(tpNum) ? tpNum : null,
+          tp2Level: Number.isFinite(tp2Num) ? tp2Num : null,
+          tp3Level: Number.isFinite(tp3Num) ? tp3Num : null,
+          slLevel: Number.isFinite(slNum) ? slNum : null,
+          startDate,
+          symbol
+        };
+        changed = true;
+        newlyArchived.push({ ticker: item.Ticker, symbol, tp: item.TP });
+      }
+    } else if (evalInfo.justHitSL) {
+      const sameSaved =
+        existing &&
+        (existing.status === 'Hit Stoploss' || existing.status === 'Stop Loss') &&
+        isArchivedRecordCompatible(existing, item);
+      if (!sameSaved) {
+        state.archivedMap[key] = {
+          status: 'Hit Stoploss',
+          hitPrice: evalInfo.hitPrice,
+          hitAt: evalInfo.hitAt || Date.now(),
+          hitReason: 'SL',
+          targetLevel: Number.isFinite(evalInfo.targetLevel) ? evalInfo.targetLevel : undefined,
+          hitTargetLabel: evalInfo.hitTargetLabel || undefined,
+          entryLevel: Number.isFinite(entryNum) ? entryNum : null,
+          buy2Level: Number.isFinite(buy2Num) ? buy2Num : null,
+          buy3Level: Number.isFinite(buy3Num) ? buy3Num : null,
+          hitBuys: evalInfo.hasMultiBuy ? evalInfo.hitBuys : [],
+          effectiveAvg: Number.isFinite(evalInfo.effectiveAvg) ? evalInfo.effectiveAvg : null,
+          tpLevel: Number.isFinite(tpNum) ? tpNum : null,
+          tp2Level: Number.isFinite(tp2Num) ? tp2Num : null,
+          tp3Level: Number.isFinite(tp3Num) ? tp3Num : null,
+          slLevel: Number.isFinite(slNum) ? slNum : null,
+          startDate,
+          symbol
+        };
+        changed = true;
+        newlySL.push({ ticker: item.Ticker, symbol, sl: item.SL });
+      }
+    }
+  }
+
+  let notified = false;
+  if (buyHitsChanged) {
+    persistBuyHitsMap();
+  }
+  if (changed) {
+    writeJSON(STORAGE_KEYS.archivedState, state.archivedMap);
+    if (notify && (newlyArchived.length > 0 || newlySL.length > 0)) {
+      const moveSLToStoploss = CONFIG.AUTO_MOVE_SL_TO_STOPLOSS_TAB !== false;
+      let msg = '';
+      if (newlyArchived.length > 0 && newlySL.length > 0) {
+        msg = moveSLToStoploss
+          ? `🎯 ${newlyArchived.length} Hit Archived (tab Archived) • 🛑 ${newlySL.length} Hit Stoploss (tab Stoploss)!`
+          : `🎯 ${newlyArchived.length} Target Archived • 🛑 ${newlySL.length} Hit Stoploss!`;
+      } else if (newlyArchived.length === 1) {
+        const first = newlyArchived[0];
+        msg = `🎯 ${first.symbol} hit TP ${first.tp} → dipindahkan ke tab Archived!`;
+      } else if (newlyArchived.length > 1) {
+        msg = `🎯 ${newlyArchived.length} sinyal hit TP → dipindahkan ke tab Archived!`;
+      } else if (newlySL.length === 1) {
+        const first = newlySL[0];
+        msg = moveSLToStoploss
+          ? `🛑 ${first.symbol} hit SL ${first.sl} → dipindahkan ke tab Stoploss!`
+          : `🛑 ${first.symbol} hit SL ${first.sl} → otomatis Hit Stoploss!`;
+      } else {
+        msg = moveSLToStoploss
+          ? `🛑 ${newlySL.length} sinyal hit SL → dipindahkan ke tab Stoploss!`
+          : `🛑 ${newlySL.length} sinyal hit SL → otomatis Hit Stoploss!`;
+      }
+      showToast(msg, 3800);
+      notified = true;
+    }
+  } else if (buyHitsChanged && notify && newlyBuyHits.length > 0) {
+    const first = newlyBuyHits[0];
+    const avgTxt = Number.isFinite(first.avg) ? ` → Avg ${formatPrice(first.avg, '-', 'IDR')}` : '';
+    const msg =
+      newlyBuyHits.length === 1
+        ? `📥 ${first.ticker} menyentuh ${first.label}${avgTxt}`
+        : `📥 ${newlyBuyHits.length} tahap Buy baru terisi — Avg diperbarui!`;
+    showToast(msg, 3500);
+    notified = true;
+  }
+
+  return notified;
+}
+
+// ========================================================
+// Rendering Kartu Sinyal
+// ========================================================
+function createCardMarkup(entry, idx) {
+  const { item, symbol, key, quote, evalInfo } = entry;
+  const ideaIdx = state.signals.indexOf(item);
+  const entryNum = parsePrice(item.Entry);
+  const buys = evalInfo.buys || getSignalBuys(item);
+  const buy1 = buys.find((b) => b.key === 'BUY1') || null;
+  const extraBuys = buys.filter((b) => b.key !== 'BUY1');
+  const hitBuySet = new Set((evalInfo.hitBuys || []).map((b) => b.key));
+  const filledBuys = evalInfo.filledBuys || (buy1 ? [buy1] : []);
+  const hasMultiBuy = Boolean(evalInfo.hasMultiBuy && extraBuys.length > 0);
+  const avgNum =
+    Number.isFinite(evalInfo.effectiveAvg) && evalInfo.effectiveAvg > 0
+      ? evalInfo.effectiveAvg
+      : entryNum;
+  const hasAveraged = hasMultiBuy && filledBuys.length > 1;
+
+  const tpNum = parsePrice(item.TP);
+  const slNum = parsePrice(item.SL);
+  const tpPct = calcPct(avgNum, tpNum);
+  const slPct = calcPct(avgNum, slNum);
+  const rr = calcRR(avgNum, tpNum, slNum);
+  const cur = quote?.currency || (symbol.endsWith('.JK') ? 'IDR' : '');
+  const { src: logo, fallbackSrc: logoFallback } = resolveTickerLogo(item);
+  const initials = item.Ticker.slice(0, 2) || '??';
+  const isStarred = state.watchlist.has(symbol) || state.watchlist.has(item.Ticker);
+  const badgeClass = getStatusBadgeClass(evalInfo.status);
+  const analysisText = item.Analysis || 'Tidak ada catatan analisis tambahan.';
+  const isCustom = Boolean(item.isCustom);
+  const uniqueKey = escapeHtml(`${state.currentTab}-${idx}-${key}`);
+
+  const hasQuote = quote && Number.isFinite(quote.price);
+  const changeClass = hasQuote && quote.changePct >= 0 ? 'c-success' : 'c-danger';
+  const progressWidth = evalInfo.progressPct !== null ? Math.round(evalInfo.progressPct) : null;
+  const targets = evalInfo.targets || getSignalTargets(item);
+  const tp1 = targets.find((t) => t.key === 'TP1') || targets[0] || null;
+  const extraTargets = targets.filter((t) => t.key === 'TP2' || t.key === 'TP3');
+  const hitSet = new Set((evalInfo.hitTargets || []).map((t) => t.key));
+  const nextLabel = evalInfo.nextTarget?.shortLabel || 'TP';
+
+  const distText =
+    evalInfo.status === 'Target Archived'
+      ? 'Target Tercapai'
+      : evalInfo.status === 'Hit Stoploss'
+        ? 'SL Tercapai'
+        : Number.isFinite(evalInfo.distanceToTpPct)
+          ? evalInfo.distanceToTpPct > 0
+            ? `Ke ${nextLabel} ${evalInfo.distanceToTpPct.toFixed(1)}%`
+            : `Di atas ${nextLabel}`
+          : '';
+
+  const progressMarkersHtml = (evalInfo.targetMarkers || [])
+    .map((m) => `<span class="tp-progress-marker" style="left: ${m.pct.toFixed(1)}%" title="${escapeHtml(m.label)}"></span>`)
+    .join('');
+
+  let hitBanner = '';
+  if (evalInfo.status === 'Target Archived') {
+    const tgtLabel = evalInfo.hitTargetLabel || evalInfo.finalTarget?.label || 'TP';
+    const pricePart = Number.isFinite(evalInfo.hitPrice) ? ` • Hit ${formatPrice(evalInfo.hitPrice, '-', cur)}` : '';
+    const refPart = Number.isFinite(evalInfo.targetLevel) ? ` (${tgtLabel} ${formatPrice(evalInfo.targetLevel, '-', cur)})` : '';
+    hitBanner = `<div class="archived-banner">✓ Target Archived${escapeHtml(pricePart)}${escapeHtml(refPart)}${evalInfo.hitAt ? ` • ${escapeHtml(formatSavedTime(evalInfo.hitAt))}` : ''}</div>`;
+  } else if (evalInfo.status === 'Hit Stoploss') {
+    const pricePart = Number.isFinite(evalInfo.hitPrice) ? ` • Hit ${formatPrice(evalInfo.hitPrice, '-', cur)}` : '';
+    const slPart = Number.isFinite(slNum) ? ` (SL ${formatPrice(slNum, '-', cur)})` : '';
+    hitBanner = `<div class="sl-banner">✕ Hit Stoploss${escapeHtml(pricePart)}${escapeHtml(slPart)}${evalInfo.hitAt ? ` • ${escapeHtml(formatSavedTime(evalInfo.hitAt))}` : ''}</div>`;
+  } else if ((evalInfo.hitTargets || []).length > 0 && extraTargets.length > 0) {
+    const hitNames = evalInfo.hitTargets.map((t) => t.shortLabel).join(', ');
+    const avgSuffix = hasAveraged ? ` • Avg ${formatPrice(avgNum, '-', cur)}` : '';
+    hitBanner = `<div class="partial-tp-banner">✓ ${escapeHtml(hitNames)} tercapai • Menuju ${escapeHtml(nextLabel)}${evalInfo.status === 'Hold' ? ' (Hold)' : ''}${escapeHtml(avgSuffix)}</div>`;
+  } else if (hasAveraged) {
+    const hitBuyNames = (evalInfo.hitBuys || []).map((b) => b.shortLabel).join(', ');
+    hitBanner = `<div class="buy-hit-banner">✓ ${escapeHtml(hitBuyNames)} terisi • Avg aktif ${escapeHtml(formatPrice(avgNum, '-', cur))}${evalInfo.status === 'Hold' ? ' (Hold)' : ''}</div>`;
+  } else if (evalInfo.status === 'Hold') {
+    hitBanner = `<div class="hold-banner">⏸ Hold • Posisi ditahan${item.StatusLocked ? ' (Status Dikunci)' : ''}</div>`;
+  }
+
+  const extraBuysHtml = extraBuys.length > 0
+    ? `<div class="extra-buys-row extra-buys-row--${extraBuys.length}">
+        ${extraBuys.map((b, bIdx) => {
+          const isHit = hitBuySet.has(b.key);
+          const projBuys = buys.slice(0, (buy1 ? 1 : 0) + bIdx + 1);
+          const projAvg = calcAveragePrice(projBuys);
+          const subTxt = isHit
+            ? 'Masuk Avg'
+            : Number.isFinite(projAvg)
+              ? `Avg → ${formatPrice(projAvg, '-', cur)}`
+              : '';
+          return `
+            <div class="extra-buy-item ${isHit ? 'is-hit' : ''}">
+              <div class="extra-buy-top">
+                <span class="metric-label">${escapeHtml(b.label)}</span>
+                ${isHit ? '<span class="buy-hit-chip">✓ Hit</span>' : ''}
+              </div>
+              <span class="extra-buy-val c-indigo">${escapeHtml(formatPrice(b.price, b.raw, cur))}</span>
+              ${subTxt ? `<span class="metric-sub ${isHit ? 'c-primary' : 'metric-sub--muted'}">${escapeHtml(subTxt)}</span>` : ''}
+            </div>`;
+        }).join('')}
+      </div>`
+    : '';
+
+  const extraTargetsHtml = extraTargets.length > 0
+    ? `<div class="extra-targets-row extra-targets-row--${extraTargets.length}">
+        ${extraTargets.map((t) => {
+          const pct = calcPct(avgNum, t.price);
+          const rrTxt = calcRR(avgNum, t.price, slNum);
+          const isHit = hitSet.has(t.key);
+          return `
+            <div class="extra-target-item ${isHit ? 'is-hit' : ''}">
+              <div class="extra-target-top">
+                <span class="metric-label">${escapeHtml(t.label)}</span>
+                ${isHit ? '<span class="tp-hit-chip">✓ Hit</span>' : ''}
+              </div>
+              <span class="extra-target-val c-success">${escapeHtml(formatPrice(t.price, t.raw, cur))}</span>
+              <span class="metric-sub c-success">${escapeHtml([pct, rrTxt].filter(Boolean).join(' • '))}</span>
+            </div>`;
+        }).join('')}
+      </div>`
+    : '';
+
+  const cardStateClass =
+    evalInfo.status === 'Target Archived'
+      ? 'idea-card--archived'
+      : evalInfo.status === 'Hit Stoploss'
+        ? 'idea-card--sl'
+        : '';
+
+  const progressFillClass =
+    evalInfo.status === 'Target Archived'
+      ? 'is-hit'
+      : evalInfo.status === 'Hit Stoploss'
+        ? 'is-sl'
+        : '';
+
+  return `
+    <article class="idea-card ${cardStateClass}" data-key="${uniqueKey}">
+      <div class="card-top">
+        <div class="ticker-wrap">
+          <div class="avatar">
+            ${logo ? `<img src="${escapeHtml(logo)}"${logoFallback ? ` data-fallback-src="${escapeHtml(logoFallback)}"` : ''} alt="Logo ${escapeHtml(item.Ticker)}" referrerpolicy="no-referrer" loading="lazy" decoding="async" />` : ''}
+            <span>${escapeHtml(initials)}</span>
+          </div>
+          <div class="ticker-stack">
+            <span class="ticker-code">${escapeHtml(item.Ticker)}</span>
+          </div>
+        </div>
+        <div class="card-top-right">
+          ${rr ? `<span class="rr-pill">${escapeHtml(rr)}</span>` : ''}
+        </div>
+      </div>
+
+      ${hitBanner}
+
+      <div class="live-quote-strip">
+        <div class="live-quote-main">
+          <span class="live-quote-label">Harga${quote?.isDemo ? ' (Demo)' : ''}</span>
+          <span class="live-quote-price">${hasQuote ? escapeHtml(formatPrice(quote.price, '-', cur)) : '-'}</span>
+          ${hasQuote && Number.isFinite(quote.changePct) ? `<span class="live-quote-chg ${changeClass}">${escapeHtml(formatSignedPct(quote.changePct))}</span>` : ''}
+        </div>
+        <div class="live-quote-meta">
+          ${hasQuote && Number.isFinite(quote.dayHigh) && Number.isFinite(quote.dayLow) ? `<span>H ${escapeHtml(formatPrice(quote.dayHigh, '-', cur))} / L ${escapeHtml(formatPrice(quote.dayLow, '-', cur))}</span>` : ''}
+          ${hasQuote && Number.isFinite(quote.volume) && quote.volume > 0 ? `<span>Vol ${escapeHtml(formatVolume(quote.volume))}</span>` : ''}
+        </div>
+        ${
+          progressWidth !== null
+            ? `<div class="tp-progress-wrap">
+                <div class="tp-progress-bar">
+                  <div class="tp-progress-fill ${progressFillClass}" style="width: ${progressWidth}%"></div>${progressMarkersHtml}
+                </div>
+                <span class="tp-progress-text">${escapeHtml(distText)}</span>
+              </div>`
+            : ''
+        }
+      </div>
+
+      <div class="card-body">
+        <div class="metrics-grid">
+          <div class="metric">
+            <span class="metric-label">${escapeHtml(hasAveraged ? `Avg (${filledBuys.length}/${buys.length})` : hasMultiBuy ? (buy1?.label || 'Buy 1') : 'Entry')}</span>
+            <span class="metric-val c-primary">${escapeHtml(formatPrice(avgNum, item.Entry, cur))}</span>
+            ${
+              hasAveraged
+                ? `<span class="metric-sub metric-sub--muted">Buy 1: ${escapeHtml(formatPrice(entryNum, item.Entry, cur))}</span>`
+                : hasMultiBuy
+                  ? `<span class="metric-sub metric-sub--muted">${filledBuys.length}/${buys.length} terisi</span>`
+                  : ''
+            }
+          </div>
+          <div class="metric">
+            <span class="metric-label">${escapeHtml(tp1?.label || 'Take Profit')}${hitSet.has('TP1') && extraTargets.length > 0 ? ' ✓' : ''}</span>
+            <span class="metric-val c-success">${escapeHtml(formatPrice(tpNum, item.TP, cur))}</span>
+            ${tpPct ? `<span class="metric-sub c-success">${escapeHtml(tpPct)}</span>` : ''}
+          </div>
+          <div class="metric">
+            <span class="metric-label">Stop Loss</span>
+            <span class="metric-val c-danger">${escapeHtml(formatPrice(slNum, item.SL, cur))}</span>
+            ${slPct ? `<span class="metric-sub c-danger">${escapeHtml(slPct)}</span>` : ''}
+          </div>
+        </div>
+        ${extraBuysHtml}
+        ${extraTargetsHtml}
+
+        <hr class="divider" />
+
+        <div class="meta-row">
+          <span class="period">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">
+              <path d="M12 20a7 7 0 0 1-7-7a7 7 0 0 1 7-7a7 7 0 0 1 7 7a7 7 0 0 1-7 7m0-16a9 9 0 0 0-9 9a9 9 0 0 0 9 9a9 9 0 0 0 9-9a9 9 0 0 0-9-9m.5 4H11v6l4.75 2.85l.75-1.23l-4-2.37z" />
+            </svg>
+            ${escapeHtml(item.Period || (item.StartDate ? `Sejak ${item.StartDate}` : '-'))}
+          </span>
+          <span class="badge ${badgeClass}">${escapeHtml(evalInfo.status)}</span>
+        </div>
+
+        <hr class="divider" />
+
+        <div class="actions-row">
+          <button type="button" class="btn-buy" data-action="buy" data-idx="${ideaIdx}">
+            ${safeUrl(item.ActionURL) ? 'Buy / Open' : 'Copy Plan'}
+          </button>
+          <button
+            type="button"
+            class="btn-star ${isStarred ? 'starred' : ''}"
+            data-action="star"
+            data-symbol="${escapeHtml(symbol)}"
+            aria-label="Simpan ${escapeHtml(item.Ticker || symbol.replace(/\.JK$/i, ''))} ke Watchlist"
+            title="Watchlist"
+          >
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="${isStarred ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="m12 17.75l-6.172 3.245l1.179-6.873l-5-4.867l6.9-1l3.086-6.253l3.086 6.253l6.9 1l-5 4.867l1.179 6.873z" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            class="btn-icon-outline btn-icon-outline--calc"
+            data-action="calc"
+            data-idx="${ideaIdx}"
+            aria-label="Hitung ${escapeHtml(item.Ticker)} di Kalkulator Saham"
+            title="Hitung di Kalkulator Saham"
+          >
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect width="16" height="20" x="4" y="2" rx="2" />
+              <line x1="8" x2="16" y1="6" y2="6" />
+              <path d="M16 10h.01M12 10h.01M8 10h.01M12 14h.01M8 14h.01M16 14v4M12 18h.01M8 18h.01" />
+            </svg>
+          </button>
+                    ${
+            isAdminMode
+              ? `<button type="button" class="btn-icon-outline btn-icon-outline--edit admin-only" data-action="edit" data-idx="${ideaIdx}" title="Edit Target 2/3 &amp; Status" aria-label="Edit sinyal">✎</button>`
+              : ''
+          }
+          ${
+            isAdminMode && (evalInfo.status === 'Target Archived' || evalInfo.status === 'Hit Stoploss') && state.archivedMap[key]
+              ? `<button type="button" class="btn-icon-outline admin-only" data-action="unarchive" data-idx="${ideaIdx}" title="Reset status &amp; cek ulang" aria-label="Reset status">↺</button>`
+              : ''
+          }
+          ${
+            isAdminMode
+              ? `<button type="button" class="btn-icon-outline btn-icon-outline--danger admin-only" data-action="delete" data-idx="${ideaIdx}" title="Hapus sinyal (Dashboard &amp; Google Sheets)" aria-label="Hapus sinyal">✕</button>`
+              : ''
+          }
+        </div>
+      </div>
+
+      <div class="card-footer-actions">
+        <button type="button" class="footer-btn footer-btn-chart" data-action="chart" data-idx="${ideaIdx}" title="Buka chart ${escapeHtml(item.Ticker || symbol.replace(/\.JK$/i, ''))}">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 3v18h18" />
+            <path d="m7 14 4-4 4 3 5-6" />
+          </svg>
+          Chart
+        </button>
+        <span class="footer-sep" aria-hidden="true"></span>
+        <button type="button" class="footer-btn analysis-toggle" data-action="toggle" aria-expanded="false">
+          Read Analysis
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true">
+            <path d="M7.41 8.58L12 13.17l4.59-4.59L18 10l-6 6l-6-6z" />
+          </svg>
+        </button>
+      </div>
+      <div class="analysis-panel">${escapeHtml(analysisText)}</div>
+    </article>
+  `;
+}
+
+function renderIdeas() {
+  const evaluatedAll = state.signals.map((item) => getEvaluation(item));
+  updateCounts(evaluatedAll);
+
+  const scopeEntries = state.onlyWatchlist
+    ? evaluatedAll.filter(
+        ({ item, symbol }) => state.watchlist.has(symbol) || state.watchlist.has(item.Ticker)
+      )
+    : evaluatedAll;
+
+  renderWinratePanel(scopeEntries);
+
+  const activeScope = scopeEntries.filter(({ evalInfo }) => evalInfo.tab !== 'Archived' && evalInfo.tab !== 'Stoploss');
+  const ongoingInScope = activeScope.filter(({ evalInfo }) => evalInfo.status !== 'Hold').length;
+  const holdInScope = activeScope.filter(({ evalInfo }) => evalInfo.status === 'Hold').length;
+  if (dom.subCountAll) dom.subCountAll.textContent = activeScope.length;
+  if (dom.subCountOngoing) dom.subCountOngoing.textContent = ongoingInScope;
+  if (dom.subCountHold) dom.subCountHold.textContent = holdInScope;
+  if (dom.activeSubfilter) dom.activeSubfilter.hidden = state.currentTab !== 'Active';
+
+  const filtered = scopeEntries.filter(({ evalInfo }) => {
+    if (state.currentTab === 'Archived') return evalInfo.tab === 'Archived';
+    if (state.currentTab === 'Stoploss') return evalInfo.tab === 'Stoploss';
+    if (evalInfo.tab === 'Archived' || evalInfo.tab === 'Stoploss') return false;
+    if (state.activeSubFilter === 'Hold') return evalInfo.status === 'Hold';
+    if (state.activeSubFilter === 'Ongoing') return evalInfo.status !== 'Hold';
+    return true;
+  });
+
+  if (filtered.length === 0) {
+    dom.cardsContainer.innerHTML = `
+      <div class="state-box">
+        <div>${
+          state.onlyWatchlist
+            ? 'Belum ada emiten di Watchlist tab ini.'
+            : state.currentTab === 'Archived'
+              ? 'Belum ada sinyal Target Archived. Saat harga menyentuh TP, sinyal akan otomatis pindah ke tab Archived.'
+              : state.currentTab === 'Stoploss'
+                ? 'Belum ada sinyal Hit Stoploss. Saat harga menyentuh SL, sinyal akan otomatis pindah ke tab Stoploss.'
+                : isAdminMode
+                  ? 'Belum ada sinyal aktif. Klik tombol <strong>+</strong> di atas untuk membuat target sinyal baru.'
+                  : 'Belum ada sinyal aktif saat ini.'
+        }</div>
+      </div>`;
+    return;
+  }
+
+  dom.cardsContainer.innerHTML = filtered.map((entry, idx) => createCardMarkup(entry, idx)).join('');
+}
+
+// ========================================================
+// Load Daftar Sinyal & Sinkronisasi Harga Yahoo Finance
+// ========================================================
+async function loadSignalList() {
+  const custom = isAdminMode ? loadCustomSignals() : [];
+  let baseSignals = DEFAULT_SIGNALS.map((x) => ({ ...x }));
+
+  if (isSheetConfigured()) {
+    try {
+      const sheetRows = await fetchSheetSignals();
+      baseSignals = sheetRows;
+      writeJSON(STORAGE_KEYS.sheetCache, sheetRows);
+      syncArchivedStateWithSheet(sheetRows);
+      state.sheetStatus = {
+        configured: true,
+        ok: true,
+        source: 'sheet',
+        count: sheetRows.length,
+        error: ''
+      };
+    } catch (err) {
+      const message = err?.message || 'Gagal mengambil Google Sheet';
+      console.warn('Gagal mengambil Google Sheet, pakai cache/default:', err);
+      const cachedSheet = readJSON(STORAGE_KEYS.sheetCache, null);
+      if (Array.isArray(cachedSheet)) {
+        baseSignals = cachedSheet;
+        state.sheetStatus = {
+          configured: true,
+          ok: false,
+          source: 'cache',
+          count: cachedSheet.length,
+          error: message
+        };
+      } else {
+        state.sheetStatus = {
+          configured: true,
+          ok: false,
+          source: 'default',
+          count: baseSignals.length,
+          error: message
+        };
+      }
+    }
+  } else {
+    state.sheetStatus = {
+      configured: false,
+      ok: true,
+      source: 'default',
+      count: baseSignals.length,
+      error: ''
+    };
+  }
+
+  const overrides = isAdminMode ? loadSignalOverrides() : {};
+  baseSignals = baseSignals.map((item) =>
+    overrides[item.id] ? { ...item, ...overrides[item.id], hasOverride: true } : item
+  );
+  // Deduplikasi sinyal custom lokal yang sudah ada di baseSignals (Google Sheets)
+  const baseSignatures = new Set(
+    baseSignals.map((s) => [
+      String(s.YahooSymbol || s.Ticker || '').trim().toUpperCase(),
+      String(s.Entry ?? '').trim(),
+      String(s.TP ?? '').trim(),
+      String(s.SL ?? '').trim()
+    ].join('|'))
+  );
+  const dedupedCustom = custom.filter((c) => {
+    const sig = [
+      String(c.YahooSymbol || c.Ticker || '').trim().toUpperCase(),
+      String(c.Entry ?? '').trim(),
+      String(c.TP ?? '').trim(),
+      String(c.SL ?? '').trim()
+    ].join('|');
+    return !baseSignatures.has(sig);
+  });
+  // Taruh sinyal custom buatan pengguna di bagian atas agar mudah dipantau
+  state.signals = [...dedupedCustom, ...baseSignals];
+}
+
+async function refreshData({ notifyArchived = true, notifySheetError = false } = {}) {
+  if (state.loading) return;
+  state.loading = true;
+  state.lastRefreshAt = Date.now();
+  dom.refreshBtn.classList.add('spinning');
+
+  try {
+    await loadSignalList();
+    const { sheetStatus } = state;
+    const sheetFailed = sheetStatus.configured && !sheetStatus.ok;
+    const sheetSourceLabel = sheetStatus.source === 'cache' ? 'cache' : 'default';
+    dom.statusStrip.title = sheetFailed ? sheetStatus.error : '';
+
+    if (!isYahooProxyConfigured()) {
+      state.demoMode = true;
+      for (const item of state.signals) {
+        const symbol = resolveYahooSymbol(item, CONFIG.DEFAULT_SUFFIX);
+        if (symbol) state.quotes[symbol] = getDemoQuoteFor(item, symbol);
+      }
+      const offline = !navigator.onLine;
+      dom.statusStrip.classList.toggle('offline', offline);
+      dom.statusStrip.classList.toggle('demo', !offline && !sheetFailed);
+      dom.statusStrip.classList.toggle('sheet-warn', !offline && sheetFailed);
+      if (offline) {
+        dom.statusText.textContent = 'Offline • Mode Demo Yahoo Finance';
+      } else if (sheetFailed) {
+        dom.statusText.textContent = `Sheet gagal sinkron (pakai ${sheetSourceLabel}) • Mode Demo`;
+      } else if (sheetStatus.configured) {
+        dom.statusText.textContent = 'Mode Demo';
+      } else {
+        dom.statusText.textContent = 'Mode Demo Yahoo Finance — isi YAHOO_PROXY_URL di js/config.js';
+      }
+      const didNotifyHit = evaluateAndPersistAll(notifyArchived);
+      if (notifySheetError && sheetFailed && !offline && !didNotifyHit) {
+        showToast(sheetStatus.error, 3800);
+      }
+      updateTimestamp();
+      renderIdeas();
+      return;
+    }
+
+    state.demoMode = false;
+
+    // Fetch setiap simbol unik (dengan startTimestamp paling awal agar tidak false-trigger)
+    const symbolMap = new Map();
+    for (const item of state.signals) {
+      const symbol = resolveYahooSymbol(item, CONFIG.DEFAULT_SUFFIX);
+      if (!symbol) continue;
+      const startSec = parseStartTimestampSec(item);
+      if (!symbolMap.has(symbol)) {
+        symbolMap.set(symbol, startSec);
+      } else {
+        const existing = symbolMap.get(symbol);
+        if (existing === null || (startSec !== null && startSec < existing)) {
+          symbolMap.set(symbol, startSec);
+        }
+      }
+    }
+
+    const entries = [...symbolMap.entries()];
+    const results = await Promise.allSettled(
+      entries.map(async ([symbol, startSec]) => {
+        const quote = await fetchYahooQuote(symbol, startSec);
+        return { symbol, quote };
+      })
+    );
+
+    let okCount = 0;
+    let failCount = 0;
+    for (const res of results) {
+      if (res.status === 'fulfilled' && res.value?.quote) {
+        const sym = res.value.symbol;
+        const nextQuote = res.value.quote;
+        const prevQuote = state.quotes[sym] || null;
+
+        if (!isVerifiedDailyQuote(nextQuote) && isVerifiedDailyQuote(prevQuote)) {
+          state.quotes[sym] = {
+            ...prevQuote,
+            rawCandles: Array.isArray(nextQuote.rawCandles) && nextQuote.rawCandles.length > 0
+              ? nextQuote.rawCandles
+              : prevQuote.rawCandles || []
+          };
+        } else {
+          state.quotes[sym] = nextQuote;
+        }
+        okCount++;
+      } else {
+        failCount++;
+        console.warn('Yahoo quote gagal:', res.reason);
+      }
+    }
+
+    persistQuotesCache();
+
+    const didNotifyHit = evaluateAndPersistAll(notifyArchived);
+    const offline = !navigator.onLine;
+
+    if (entries.length === 0 && failCount === 0) {
+      dom.statusStrip.classList.toggle('offline', offline);
+      dom.statusStrip.classList.remove('demo');
+      dom.statusStrip.classList.toggle('sheet-warn', !offline && sheetFailed);
+      if (offline) {
+        dom.statusText.textContent = 'Offline • 0 sinyal tersimpan';
+      } else if (sheetFailed) {
+        dom.statusText.textContent = `Sheet gagal sinkron (pakai ${sheetSourceLabel}, 0 sinyal)`;
+      } else {
+        dom.statusText.textContent = sheetStatus.configured
+          ? 'Live • Sheet aktif (0 sinyal)'
+          : 'Live • Belum ada sinyal aktif';
+      }
+      if (!sheetFailed && !offline) updateTimestamp();
+      if (notifySheetError && sheetFailed && !offline && !didNotifyHit) {
+        showToast(sheetStatus.error, 3800);
+      }
+    } else if (okCount > 0) {
+      dom.statusStrip.classList.remove('demo', 'offline');
+      dom.statusStrip.classList.toggle('sheet-warn', sheetFailed);
+      if (sheetFailed) {
+        dom.statusText.textContent = `Sheet gagal sinkron (pakai ${sheetSourceLabel})`;
+      } else {
+        dom.statusText.textContent = failCount > 0 ? `Live (${failCount} gagal)` : 'Live';
+      }
+      if (notifySheetError && sheetFailed && !didNotifyHit) {
+        showToast(sheetStatus.error, 3800);
+      }
+      updateTimestamp();
+    } else {
+      dom.statusStrip.classList.toggle('offline', offline);
+      dom.statusStrip.classList.toggle('sheet-warn', !offline && sheetFailed);
+      dom.statusStrip.classList.toggle('demo', !offline && !sheetFailed);
+      if (offline) {
+        dom.statusText.textContent = 'Offline • data Yahoo tersimpan';
+        if (!didNotifyHit) showToast('Menampilkan harga offline tersimpan');
+      } else if (sheetFailed) {
+        dom.statusText.textContent = `Yahoo & Sheet gagal sinkron (pakai ${sheetSourceLabel})`;
+        if (!didNotifyHit) showToast(sheetStatus.error, 3800);
+      } else {
+        dom.statusText.textContent = 'Gagal terhubung ke proxy Yahoo Finance';
+        if (!didNotifyHit) showToast('Gagal memuat data Yahoo Finance');
+      }
+      if (sheetStatus.ok && sheetStatus.source === 'sheet') updateTimestamp();
+    }
+
+    renderIdeas();
+    if (dom.chartModal.classList.contains('open') && state.activeChartSignal) {
+      const { symbol: activeSym, quote: activeQuote, evalInfo: activeEval } = getEvaluation(state.activeChartSignal);
+      if (activeSym) {
+        updateChartHeaderAndLevels(state.activeChartSignal, activeSym, activeQuote, activeEval);
+      }
+    }
+  } finally {
+    state.loading = false;
+    dom.refreshBtn.classList.remove('spinning');
+  }
+}
+
+// ========================================================
+// Event Listeners
+// ========================================================
+function bindEvents() {
+  // Klik pintasan tab pada panel Winrate
+  dom.winratePanel?.addEventListener('click', (event) => {
+    const btn = event.target.closest('button[data-goto-tab]');
+    if (!btn) return;
+    setActiveTab(btn.dataset.gotoTab);
+  });
+
+  // Fallback logo emiten: coba URL Stockbit cadangan dulu, lalu ke inisial tanpa inline onerror
+  dom.cardsContainer.addEventListener(
+    'error',
+    (event) => {
+      if (!(event.target instanceof HTMLImageElement)) return;
+      const img = event.target;
+      const fallbackSrc = img.dataset.fallbackSrc;
+      if (fallbackSrc) {
+        delete img.dataset.fallbackSrc;
+        img.src = fallbackSrc;
+        return;
+      }
+      img.remove();
+    },
+    true
+  );
+
+  // Delegasi klik pada kartu
+  dom.cardsContainer.addEventListener('click', async (event) => {
+    const btn = event.target.closest('button[data-action]');
+    if (!btn) return;
+    const action = btn.dataset.action;
+
+    if (action === 'toggle') {
+      const panel = btn.closest('.idea-card')?.querySelector('.analysis-panel');
+      if (!panel) return;
+      const isOpen = panel.classList.toggle('open');
+      btn.classList.toggle('open', isOpen);
+      btn.setAttribute('aria-expanded', String(isOpen));
+      return;
+    }
+
+    if (action === 'calc') {
+      const item = state.signals[Number(btn.dataset.idx)];
+      if (!item) return;
+      const params = new URLSearchParams();
+      if (item.Ticker) params.set('ticker', item.Ticker);
+      const { quote } = getEvaluation(item);
+      const entryNum = parsePrice(item.Entry);
+      const buy2Num = parsePrice(item.Buy2);
+      const buy3Num = parsePrice(item.Buy3);
+      const tpNum = parsePrice(item.TP);
+      const slNum = parsePrice(item.SL);
+      if (Number.isFinite(entryNum) && entryNum > 0) params.set('entry', String(entryNum));
+      const hasMultiBuy = (Number.isFinite(buy2Num) && buy2Num > 0) || (Number.isFinite(buy3Num) && buy3Num > 0);
+      if (Number.isFinite(buy2Num) && buy2Num > 0) {
+        params.set('buy2', String(buy2Num));
+        if (item.Buy2Label) params.set('buy2l', String(item.Buy2Label).slice(0, 24));
+      }
+      if (Number.isFinite(buy3Num) && buy3Num > 0) {
+        params.set('buy3', String(buy3Num));
+        if (item.Buy3Label) params.set('buy3l', String(item.Buy3Label).slice(0, 24));
+      }
+      const tp2Num = parsePrice(item.TP2);
+      const tp3Num = parsePrice(item.TP3);
+      if (Number.isFinite(tpNum) && tpNum > 0) params.set('tp', String(tpNum));
+      if (Number.isFinite(tp2Num) && tp2Num > 0) {
+        params.set('tp2', String(tp2Num));
+        if (item.TP2Label) params.set('tp2l', String(item.TP2Label).slice(0, 24));
+      }
+      if (Number.isFinite(tp3Num) && tp3Num > 0) {
+        params.set('tp3', String(tp3Num));
+        if (item.TP3Label) params.set('tp3l', String(item.TP3Label).slice(0, 24));
+      }
+      if (Number.isFinite(slNum) && slNum > 0) params.set('sl', String(slNum));
+      if (quote && Number.isFinite(quote.price) && quote.price > 0) {
+        params.set('price', String(quote.price));
+      }
+      if (hasMultiBuy) {
+        params.set('tab', 'average-down');
+      }
+      window.location.href = `./kalkulator.html?${params.toString()}`;
+      return;
+    }
+
+    if (action === 'chart') {
+      const item = state.signals[Number(btn.dataset.idx)];
+      if (item) openChartModal(item);
+      return;
+    }
+
+    if (action === 'star') {
+      const symbol = btn.dataset.symbol;
+      if (state.watchlist.has(symbol)) {
+        state.watchlist.delete(symbol);
+        showToast(`${symbol} dihapus dari Watchlist`);
+      } else {
+        state.watchlist.add(symbol);
+        showToast(`${symbol} ditambahkan ke Watchlist`);
+      }
+      writeJSON(STORAGE_KEYS.watchlist, [...state.watchlist]);
+      renderIdeas();
+      return;
+    }
+
+    if (action === 'edit') {
+      if (!isAdminMode) return;
+      const item = state.signals[Number(btn.dataset.idx)];
+      if (item) openEditSignalModal(item);
+      return;
+    }
+
+    if (action === 'unarchive') {
+      if (!isAdminMode) return;
+      const item = state.signals[Number(btn.dataset.idx)];
+      if (!item) return;
+      const key = getSignalKey(item);
+      delete state.archivedMap[key];
+      writeJSON(STORAGE_KEYS.archivedState, state.archivedMap);
+      delete state.buyHitsMap[key];
+      persistBuyHitsMap();
+      showToast(`Status ${item.Ticker} di-reset, dicek ulang terhadap harga terbaru`);
+      renderIdeas();
+      return;
+    }
+
+    if (action === 'delete') {
+      if (!isAdminMode) return;
+      const item = state.signals[Number(btn.dataset.idx)];
+      if (!item) return;
+      const tickerLabel = item.Ticker || item.YahooSymbol || 'sinyal';
+      if (!confirm(`Hapus sinyal ${tickerLabel} dari dashboard dan Google Sheets?`)) return;
+
+      if (item.isCustom) {
+        const custom = loadCustomSignals().filter((c) => c.id !== item.id);
+        writeJSON(STORAGE_KEYS.customSignals, custom);
+      }
+
+      const key = getSignalKey(item);
+      delete state.archivedMap[key];
+      writeJSON(STORAGE_KEYS.archivedState, state.archivedMap);
+      delete state.buyHitsMap[key];
+      persistBuyHitsMap();
+      state.signals = state.signals.filter((s) => s.id !== item.id);
+      renderIdeas();
+
+      if (CONFIG.SHEET_WEBAPP_URL) {
+        try {
+          await fetch(CONFIG.SHEET_WEBAPP_URL, {
+            method: 'POST',
+            mode: 'no-cors',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({
+              action: 'delete',
+              id: item.id || '',
+              Ticker: item.Ticker || '',
+              YahooSymbol: item.YahooSymbol || '',
+              Entry: item.Entry || '',
+              TP: item.TP || '',
+              StartDate: item.StartDate || ''
+            })
+          });
+          showToast(`Sinyal ${tickerLabel} dihapus & disinkronkan ke Google Sheets`);
+        } catch (err) {
+          showToast(`Sinyal ${tickerLabel} dihapus lokal (gagal hapus di Sheet)`);
+        }
+      } else {
+        showToast(`Sinyal ${tickerLabel} dihapus`);
+      }
+      return;
+    }
+
+    if (action === 'buy') {
+      const item = state.signals[Number(btn.dataset.idx)];
+      if (!item) return;
+      const url = safeUrl(item.ActionURL);
+      if (url) {
+        window.open(url, '_blank', 'noopener,noreferrer');
+        return;
+      }
+
+      const { symbol, quote, evalInfo } = getEvaluation(item);
+      const cur = quote?.currency || (symbol.endsWith('.JK') ? 'IDR' : '');
+      const planBuys = getSignalBuys(item).map((b) => `${b.label}: ${formatPrice(b.price, b.raw, cur)}`).join(' | ');
+      const avgPart = evalInfo.hasMultiBuy && (evalInfo.filledBuys || []).length > 1 ? ` | Avg: ${formatPrice(evalInfo.effectiveAvg, '-', cur)}` : '';
+      const planTargets = getSignalTargets(item).map((t) => `${t.label}: ${formatPrice(t.price, t.raw, cur)}`).join(' | ');
+      const displayTicker = item.Ticker || symbol.replace(/\.JK$/i, '');
+      const plan = `${displayTicker} | ${planBuys}${avgPart} | ${planTargets} | SL: ${formatPrice(parsePrice(item.SL), item.SL, cur)} | Status: ${evalInfo.status}`;
+      try {
+        await navigator.clipboard.writeText(plan);
+        showToast(`Plan ${displayTicker} disalin!`);
+      } catch {
+        showToast(plan);
+      }
+    }
+  });
+
+  // Tambah sinyal custom (khusus dashboard admin)
+  if (isAdminMode && dom.addSignalBtn && dom.addSignalModal && dom.addSignalForm) {
+    dom.addSignalBtn.addEventListener('click', openAddSignalModal);
+    dom.closeAddSignalBtn?.addEventListener('click', closeAddSignalModal);
+    dom.cancelAddSignalBtn?.addEventListener('click', closeAddSignalModal);
+    dom.addSignalModal.addEventListener('click', (event) => {
+      if (event.target === dom.addSignalModal) closeAddSignalModal();
+    });
+
+    document.getElementById('toggleBuy2Btn')?.addEventListener('click', () => {
+      setExtraBuyRowVisible(2, true);
+      document.getElementById('inputBuy2')?.focus();
+    });
+    document.getElementById('toggleBuy3Btn')?.addEventListener('click', () => {
+      setExtraBuyRowVisible(3, true);
+      document.getElementById('inputBuy3')?.focus();
+    });
+    dom.addSignalForm.querySelectorAll('.extra-buy-remove-btn').forEach((btn) => {
+      btn.addEventListener('click', () => setExtraBuyRowVisible(btn.dataset.removeBuy, false));
+    });
+    document.getElementById('toggleTP2Btn')?.addEventListener('click', () => {
+      setExtraTargetRowVisible(2, true);
+      document.getElementById('inputTP2')?.focus();
+    });
+    document.getElementById('toggleTP3Btn')?.addEventListener('click', () => {
+      setExtraTargetRowVisible(3, true);
+      document.getElementById('inputTP3')?.focus();
+    });
+    dom.addSignalForm.querySelectorAll('.extra-tp-remove-btn').forEach((btn) => {
+      btn.addEventListener('click', () => setExtraTargetRowVisible(btn.dataset.removeTp, false));
+    });
+
+    dom.resetOverrideBtn?.addEventListener('click', async () => {
+      const editId = document.getElementById('inputEditId')?.value || '';
+      if (!editId) return;
+      const overrides = loadSignalOverrides();
+      delete overrides[editId];
+      writeJSON(STORAGE_KEYS.signalOverrides, overrides);
+      delete state.archivedMap[editId];
+      writeJSON(STORAGE_KEYS.archivedState, state.archivedMap);
+      delete state.buyHitsMap[editId];
+      persistBuyHitsMap();
+      closeAddSignalModal();
+      showToast('Sinyal dikembalikan ke data asli');
+      await refreshData({ notifyArchived: false });
+    });
+
+    dom.addSignalForm.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const editId = document.getElementById('inputEditId')?.value.trim() || '';
+      const rawTicker = document.getElementById('inputTicker').value.trim().toUpperCase();
+      const market = document.getElementById('inputMarket').value;
+      const entry = parseFloat(document.getElementById('inputEntry').value);
+      const buy2Raw = document.getElementById('inputBuy2')?.value.trim() || '';
+      const buy2 = buy2Raw ? parseFloat(buy2Raw) : NaN;
+      const buy2Label = document.getElementById('inputBuy2Label')?.value.trim() || '';
+      const buy3Raw = document.getElementById('inputBuy3')?.value.trim() || '';
+      const buy3 = buy3Raw ? parseFloat(buy3Raw) : NaN;
+      const buy3Label = document.getElementById('inputBuy3Label')?.value.trim() || '';
+      const tp = parseFloat(document.getElementById('inputTP').value);
+      const tp1Label = document.getElementById('inputTP1Label').value.trim();
+      const tp2Raw = document.getElementById('inputTP2').value.trim();
+      const tp2 = tp2Raw ? parseFloat(tp2Raw) : NaN;
+      const tp2Label = document.getElementById('inputTP2Label').value.trim();
+      const tp3Raw = document.getElementById('inputTP3').value.trim();
+      const tp3 = tp3Raw ? parseFloat(tp3Raw) : NaN;
+      const tp3Label = document.getElementById('inputTP3Label').value.trim();
+      const slRaw = document.getElementById('inputSL').value.trim();
+      const sl = slRaw ? parseFloat(slRaw) : NaN;
+      const status = normalizeSignalStatus(document.getElementById('inputStatus').value);
+      const statusLocked = Boolean(document.getElementById('inputStatusLocked').checked);
+      const period = document.getElementById('inputPeriod').value.trim();
+      const analysis = document.getElementById('inputAnalysis').value.trim();
+
+      if (!rawTicker || !Number.isFinite(entry) || entry <= 0 || !Number.isFinite(tp) || tp <= 0) {
+        showToast('Mohon isi Ticker, Entry, dan TP 1 yang valid');
+        return;
+      }
+      if (entry === tp) {
+        showToast('Target Price harus berbeda dengan Entry');
+        return;
+      }
+      const isLong = tp > entry;
+      if (buy2Raw) {
+        if (!Number.isFinite(buy2) || buy2 <= 0) {
+          showToast('Buy 2 harus berupa angka lebih dari 0');
+          return;
+        }
+        if ((isLong && buy2 >= tp) || (!isLong && buy2 <= tp)) {
+          showToast('Buy 2 harus berada di bawah TP 1 untuk posisi Long (di atas untuk Short)');
+          return;
+        }
+      }
+      if (buy3Raw) {
+        if (!Number.isFinite(buy3) || buy3 <= 0) {
+          showToast('Buy 3 harus berupa angka lebih dari 0');
+          return;
+        }
+        if ((isLong && buy3 >= tp) || (!isLong && buy3 <= tp)) {
+          showToast('Buy 3 harus berada di bawah TP 1 untuk posisi Long (di atas untuk Short)');
+          return;
+        }
+      }
+      if (tp2Raw) {
+        if (!Number.isFinite(tp2) || tp2 <= 0) {
+          showToast('Target 2 harus berupa angka lebih dari 0');
+          return;
+        }
+        if ((isLong && tp2 <= entry) || (!isLong && tp2 >= entry)) {
+          showToast('Arah Target 2 harus sama dengan TP 1 terhadap Entry');
+          return;
+        }
+      }
+      if (tp3Raw) {
+        if (!Number.isFinite(tp3) || tp3 <= 0) {
+          showToast('Target 3 harus berupa angka lebih dari 0');
+          return;
+        }
+        if ((isLong && tp3 <= entry) || (!isLong && tp3 >= entry)) {
+          showToast('Arah Target 3 harus sama dengan TP 1 terhadap Entry');
+          return;
+        }
+      }
+      if (slRaw && (!Number.isFinite(sl) || sl <= 0)) {
+        showToast('Stop Loss harus berupa angka lebih dari 0');
+        return;
+      }
+
+      const tempItem = { Ticker: rawTicker, Market: market };
+      const yahooSymbol = resolveYahooSymbol(tempItem, CONFIG.DEFAULT_SUFFIX);
+      if (!yahooSymbol) {
+        showToast('Format ticker tidak valid (contoh: BBCA, AAPL, BTC-USD)');
+        return;
+      }
+
+      const fields = {
+        Ticker: rawTicker.replace(/\.JK$/i, ''),
+        YahooSymbol: yahooSymbol,
+        Market: market,
+        Entry: String(entry),
+        Buy2: Number.isFinite(buy2) ? String(buy2) : '',
+        Buy2Label: Number.isFinite(buy2) ? buy2Label : '',
+        Buy3: Number.isFinite(buy3) ? String(buy3) : '',
+        Buy3Label: Number.isFinite(buy3) ? buy3Label : '',
+        TP: String(tp),
+        TP1Label: tp1Label,
+        TP2: Number.isFinite(tp2) ? String(tp2) : '',
+        TP2Label: Number.isFinite(tp2) ? tp2Label : '',
+        TP3: Number.isFinite(tp3) ? String(tp3) : '',
+        TP3Label: Number.isFinite(tp3) ? tp3Label : '',
+        SL: Number.isFinite(sl) ? String(sl) : '',
+        Period: period,
+        Status: status,
+        StatusLocked: statusLocked,
+        LogoURL: buildStockbitLogoUrl({ Ticker: rawTicker, YahooSymbol: yahooSymbol, Market: market }),
+        Analysis: analysis
+      };
+
+      if (editId) {
+        const existingItem = state.signals.find((s) => s.id === editId);
+        if (existingItem?.isCustom) {
+          const updatedCustom = loadCustomSignals().map((c) =>
+            c.id === editId ? { ...c, ...fields, Period: period || c.Period } : c
+          );
+          writeJSON(STORAGE_KEYS.customSignals, updatedCustom);
+        } else {
+          const overrides = loadSignalOverrides();
+          overrides[editId] = { ...fields, Period: period || existingItem?.Period || '' };
+          writeJSON(STORAGE_KEYS.signalOverrides, overrides);
+        }
+        delete state.archivedMap[editId];
+        writeJSON(STORAGE_KEYS.archivedState, state.archivedMap);
+        delete state.buyHitsMap[editId];
+        persistBuyHitsMap();
+        closeAddSignalModal();
+        showToast(`Sinyal ${fields.Ticker} diperbarui (${status})`);
+        await refreshData({ notifyArchived: false });
+        return;
+      }
+
+      const todayStr = new Date().toISOString().slice(0, 10);
+      const newSignal = {
+        id: `custom_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        isCustom: true,
+        Tab: status === 'Target Archived' ? 'Archived' : status === 'Hit Stoploss' ? 'Stoploss' : 'Active',
+        ...fields,
+        StartDate: todayStr,
+        createdAt: Date.now(),
+        Period: period || `Mulai ${todayStr}`,
+        ActionURL: ''
+      };
+
+      closeAddSignalModal();
+
+      // Kirim ke Google Sheets saja jika SHEET_WEBAPP_URL aktif (hindari duplikat lokal + Sheet)
+      if (isAdminMode && CONFIG.SHEET_WEBAPP_URL) {
+        try {
+          await fetch(CONFIG.SHEET_WEBAPP_URL, {
+            method: 'POST',
+            mode: 'no-cors',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify(newSignal)
+          });
+          showToast(`Target ${yahooSymbol} dikirim ke Google Sheets!`);
+        } catch (err) {
+          // Fallback simpan lokal HANYA jika gagal kirim ke Sheet
+          const custom = [newSignal, ...loadCustomSignals()];
+          writeJSON(STORAGE_KEYS.customSignals, custom);
+          showToast(`Disimpan lokal (gagal kirim ke Sheet): ${yahooSymbol}`);
+        }
+      } else {
+        const custom = [newSignal, ...loadCustomSignals()];
+        writeJSON(STORAGE_KEYS.customSignals, custom);
+        showToast(`Target ${yahooSymbol} disimpan, memeriksa harga...`);
+      }
+
+      await refreshData({ notifyArchived: true });
+    });
+  }
+
+  // Sub-filter status (Active: Semua / Ongoing / Hold)
+  dom.activeSubfilter?.addEventListener('click', (event) => {
+    const chip = event.target.closest('button[data-subfilter]');
+    if (!chip) return;
+    state.activeSubFilter = chip.dataset.subfilter || 'all';
+    dom.activeSubfilter.querySelectorAll('.subfilter-chip').forEach((el) => {
+      el.classList.toggle('active', el.dataset.subfilter === state.activeSubFilter);
+    });
+    renderIdeas();
+  });
+
+  // Tabs Active / Archived / Stoploss
+  dom.tabButtons.forEach((tab) => {
+    tab.addEventListener('click', () => {
+      setActiveTab(tab.dataset.tab);
+    });
+  });
+
+  // Filter Watchlist
+  dom.starFilterBtn.addEventListener('click', (event) => {
+    state.onlyWatchlist = !state.onlyWatchlist;
+    event.currentTarget.classList.toggle('active', state.onlyWatchlist);
+    renderIdeas();
+  });
+
+  // Refresh manual
+  dom.refreshBtn.addEventListener('click', () => {
+    refreshData({ notifyArchived: true, notifySheetError: true });
+    showToast(
+      isSheetConfigured()
+        ? 'Menyinkronkan Sheet & Yahoo Finance...'
+        : 'Memperbarui harga Yahoo Finance...'
+    );
+  });
+
+  // Toggle Tema
+  dom.themeBtn.addEventListener('click', () => {
+    const next = getCurrentTheme() === 'light' ? 'dark' : 'light';
+    document.documentElement.setAttribute('data-theme', next);
+    try {
+      localStorage.setItem(STORAGE_KEYS.theme, next);
+    } catch {
+      // Abaikan
+    }
+    syncThemeColor(next);
+    if (dom.chartModal.classList.contains('open') && state.activeChartSignal) {
+      renderYahooChart();
+    }
+  });
+
+  // Timeframe chart Yahoo Finance
+  dom.tfButtons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.activeRange = btn.dataset.range;
+      state.activeInterval = btn.dataset.interval;
+      renderYahooChart();
+    });
+  });
+
+  // Modal Disclaimer
+  dom.disclaimerBtn.addEventListener('click', openDisclaimerModal);
+  dom.closeDisclaimerBtn.addEventListener('click', closeDisclaimerModal);
+  dom.disclaimerModal.addEventListener('click', (event) => {
+    if (event.target === dom.disclaimerModal) closeDisclaimerModal();
+  });
+
+  // Modal Chart
+  dom.closeChartBtn.addEventListener('click', closeChartModal);
+  dom.chartModal.addEventListener('click', (event) => {
+    if (event.target === dom.chartModal) closeChartModal();
+  });
+
+  // Escape tutup modal
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+      if (dom.chartModal.classList.contains('open')) closeChartModal();
+      if (dom.addSignalModal?.classList.contains('open')) closeAddSignalModal();
+      if (dom.disclaimerModal.classList.contains('open')) closeDisclaimerModal();
+    }
+  });
+
+  // Status online / offline
+  window.addEventListener('offline', () => {
+    dom.statusStrip.classList.remove('demo', 'sheet-warn');
+    dom.statusStrip.classList.add('offline');
+    dom.statusStrip.title = '';
+    dom.statusText.textContent = 'Offline • menampilkan data tersimpan';
+  });
+
+  window.addEventListener('online', () => {
+    showToast('Koneksi kembali, menyinkronkan harga Yahoo Finance...');
+    refreshData({ notifyArchived: true });
+  });
+}
+
+// ========================================================
+// Bootstrap
+// ========================================================
+function init() {
+  initTheme();
+  applyAdminMode();
+  bindEvents();
+  initPWA({
+    showToast,
+    onModalChange: syncBodyScrollLock
+  });
+  refreshData({ notifyArchived: true });
+
+  if (CONFIG.AUTO_REFRESH_SECONDS > 0) {
+    const minResumeGapMs = Math.min(15, CONFIG.AUTO_REFRESH_SECONDS) * 1000;
+    document.addEventListener('visibilitychange', () => {
+      if (
+        document.visibilityState === 'visible' &&
+        navigator.onLine &&
+        Date.now() - state.lastRefreshAt >= minResumeGapMs
+      ) {
+        refreshData({ notifyArchived: true });
+      }
+    });
+
+    setInterval(() => {
+      if (navigator.onLine && document.visibilityState === 'visible') {
+        refreshData({ notifyArchived: true });
+      }
+    }, CONFIG.AUTO_REFRESH_SECONDS * 1000);
+  }
+}
+
+init();

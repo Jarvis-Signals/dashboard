@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="description" content="Ringkasan Indeks IDX — Folk Trader Daily Trading Ideas" />
+  <meta name="theme-color" content="#111827" id="themeColorMeta" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/png" href="./assets/logo.png" />
+  <title>Ringkasan Indeks IDX — Folk Trader</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./css/styles.css" />
+  <style>
+    .idx-toolbar { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--border, rgba(148,163,184,.18)); align-items: center; }
+    .idx-search { flex: 1; min-width: 160px; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--border, rgba(148,163,184,.25)); background: var(--surface-2, rgba(15,23,42,.5)); color: inherit; font: inherit; font-size: 13px; }
+    .idx-table-wrap { overflow-x: auto; padding: 12px 16px; }
+    .idx-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    .idx-table th, .idx-table td { padding: 10px 8px; border-bottom: 1px solid var(--border, rgba(148,163,184,.14)); text-align: right; white-space: nowrap; }
+    .idx-table th:nth-child(1), .idx-table td:nth-child(1),
+    .idx-table th:nth-child(2), .idx-table td:nth-child(2) { text-align: left; }
+    .idx-table th { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; opacity: .75; cursor: pointer; user-select: none; }
+    .idx-table tbody tr:hover { background: rgba(148,163,184,.08); }
+    .idx-pos { color: #10b981; font-weight: 600; }
+    .idx-neg { color: #ef4444; font-weight: 600; }
+    .idx-meta { font-size: 12px; opacity: .75; padding: 0 16px 8px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px; }
+    .idx-btn { padding: 8px 12px; border-radius: 10px; border: 1px solid var(--border, rgba(148,163,184,.25)); background: transparent; color: inherit; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 6px; }
+    .idx-btn:hover { background: rgba(148,163,184,.12); }
+  </style>
+  <script type="module" src="./js/idx-indices.js"></script>
+</head>
+<body>
+  <main class="widget" aria-label="Ringkasan Indeks IDX">
+    <div class="widget-top">
+      <header class="widget-header">
+        <div class="header-logo-wrap">
+          <img src="./assets/logo.png" alt="Logo Folk Trader" class="brand-logo" width="30" height="30" />
+        </div>
+        <h1 class="header-title">Ringkasan Indeks IDX</h1>
+        <div class="header-actions">
+          <a href="./index.html" class="icon-btn icon-btn--calc" title="Kembali ke Trading Ideas">
+            <span class="calc-link-label">Signals</span>
+          </a>
+          <a href="./kalkulator.html" class="icon-btn icon-btn--calc" title="Kalkulator Saham">
+            <span class="calc-link-label">Kalkulator</span>
+          </a>
+          <button id="themeBtn" type="button" class="icon-btn" title="Ganti Tema" aria-label="Ganti Tema">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="4"></circle>
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <div class="idx-toolbar">
+        <input id="idxSearch" class="idx-search" type="search" placeholder="Cari kode indeks (mis. COMPOSITE, LQ45, INFOBANK15)..." />
+        <label class="idx-btn" style="cursor:pointer;">
+          Import JSON/CSV
+          <input id="idxFileInput" type="file" accept=".json,.csv" hidden />
+        </label>
+        <button id="idxExportCsvBtn" type="button" class="idx-btn">Export CSV</button>
+        <button id="idxReloadBtn" type="button" class="idx-btn">Muat Ulang</button>
+      </div>
+      <div class="idx-meta">
+        <span id="idxUpdatedAt">Memuat data...</span>
+        <span id="idxCountInfo">0 indeks</span>
+      </div>
+    </div>
+
+    <section class="idx-table-wrap">
+      <table class="idx-table" id="idxTable">
+        <thead>
+          <tr>
+            <th data-key="no">No</th>
+            <th data-key="kode_indeks">Kode Indeks</th>
+            <th data-key="sebelumnya">Sebelumnya</th>
+            <th data-key="tertinggi">Tertinggi</th>
+            <th data-key="terendah">Terendah</th>
+            <th data-key="terakhir">Terakhir</th>
+            <th data-key="selisih">Selisih</th>
+            <th data-key="persen_selisih">% Selisih</th>
+          </tr>
+        </thead>
+        <tbody id="idxTbody">
+          <tr><td colspan="8" style="text-align:center; padding:24px;">Memuat data indeks IDX...</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <footer class="widget-footer">
+      <div class="footer-brand">
+        <span class="footer-logo-wrap" aria-hidden="true">
+          <img src="./assets/logo.png" alt="" class="brand-logo" width="20" height="20" />
+        </span>
+        <span class="footer-credit">build by <strong>Folk Trader</strong> @2026</span>
+      </div>
+    </footer>
+  </main>
+</body>
+</html>

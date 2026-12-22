@@ -1,1 +1,63 @@
-# beta
+# Daily Trading Ideas — Folk Trader (Yahoo Finance Edition)
+
+Aplikasi web & **PWA (Progressive Web App)** responsif yang mengambil data harga & grafik OHLCV dari **Yahoo Finance (`v8/finance/chart`)**, dirender dengan **Lightweight Charts v5** (candlestick + volume + garis Entry/TP/SL), memisahkan otomatis sinyal **`Target Archived`** ke tab **Archived** dan **`Stoploss Hit`** ke tab **Stoploss**, serta menampilkan **statistik Winrate Hit Archived vs Stoploss**.
+
+## Fitur Utama
+- **Pemisahan Tab Otomatis (`Active` / `Archived` / `Stoploss`)**:
+  - **`Active`**: hanya menampilkan sinyal yang masih berjalan (`Ongoing`).
+  - **`Archived`**: khusus sinyal yang telah menyentuh Take Profit (**`Target Archived`**).
+  - **`Stoploss`**: khusus sinyal yang telah menyentuh Stop Loss (**`Stoploss Hit`**).
+- **Statistik Winrate Hit Archived & Stoploss**:
+  - Panel **Winrate Performance** otomatis menghitung **`Winrate = Hit Archived ÷ (Hit Archived + Stoploss)`**, lengkap dengan bar rasio hijau/merah.
+  - Menampilkan jumlah & persentase **Hit Archived (TP)**, **Stoploss (SL)**, **Ongoing**, rata-rata target **Avg TP / Avg SL**, akumulasi **Net %**, dan **Profit Factor (PF)** berdasarkan level rencana `Entry → TP/SL`.
+  - Kartu statistik **Hit Archived**, **Stoploss**, dan **Ongoing** bisa diklik langsung untuk berpindah tab, serta otomatis mengikuti filter **★ Watchlist**.
+- **Data Harga Live Yahoo Finance**: otomatis mengubah ticker IDX seperti `ADRO` → `ADRO.JK`, serta mendukung saham US `AAPL`, indeks `^JKSE`, komoditas `GC=F`, dan kripto `BTC-USD`.
+- **Chart Candlestick Yahoo Finance Interaktif**: timeframe `1D`, `5D`, `1M`, `3M`, `6M`, `1Y`, bar volume, readout OHLC crosshair, garis horizontal `Entry` / `TP` / `SL`, plus tautan langsung ke Yahoo Finance.
+- **Tombol `+` Buat Target Sinyal (Khusus Dashboard Admin)**: disembunyikan dan dihapus dari DOM untuk user biasa (`ADMIN_MODE: false` di `js/config.js`). Set `ADMIN_MODE: true` pada deploy dashboard admin untuk mengaktifkan tombol `+`, modal input, dan tombol hapus sinyal custom.
+- **Opsional Google Sheets (+ Buy 2 & Buy 3 / Averaging Down)**: isi `SHEET_ID` di `js/config.js` jika ingin menyinkronkan daftar sinyal dari Google Sheet (nilai `Tab` lama seperti `History` atau `History / SL` tetap otomatis dipetakan ke tab **`Stoploss`**). Cukup tambahkan kolom opsional **`Buy2`**, **`Buy3`** (plus opsional `Buy2Label`, `Buy3Label`) tanpa perlu kolom lot: kartu sinyal & Winrate otomatis memakai **Avg Terisi** (hanya tahap Buy yang tersentuh harga), chart menampilkan garis `Buy 1–3` & `Avg`, dan tombol kalkulator langsung membuka tab **Average Down** terisi bobot default **`1:1:1`** + harga live + tombol preset **`1:1:1` / `1:2:2` / `2:3:5`**.
+- **Kalkulator Saham (`kalkulator.html`)**: 6 tab interaktif — **Profit & Loss**, **Average Down** (baris dinamis + simulasi floating P/L), **Money Management** (position sizing berbasis risiko % & buying power), **Target & TP** (pembulatan otomatis ke **fraksi harga BEI** + tabel skenario), **Risk Reward** (bar rasio + minimal winrate), dan **Dividen** (0% / 10%). Terintegrasi tema gelap/terang, tombol pintas di header & setiap kartu sinyal (auto-prefill Entry/TP/SL), penyimpanan preferensi `localStorage`, serta 100% offline-ready tanpa CDN eksternal.
+- **Logo Emiten Otomatis (Stockbit)**: otomatis membaca `https://assets.stockbit.com/logos/companies/<TICKER>.png` sesuai ticker IDX / `IHSG` (misal update ticker ke `BBCA` otomatis memuat `BBCA.png`) tanpa wajib mengisi kolom `LogoURL`, termasuk fallback ke inisial jika gambar tidak tersedia.
+- **Siap PWA & Offline**: Service Worker (`dti-shell-v17`), cache harga offline di `localStorage`, tombol Install, panduan iOS Safari, dan branding **Folk Trader (`build by Folk Trader @2026`)**.
+
+## Struktur Folder
+```text
+├── index.html
+├── kalkulator.html
+├── manifest.webmanifest
+├── sw.js
+├── .nojekyll
+├── .gitignore
+├── assets/logo.png
+├── icons/
+│   ├── apple-touch-icon.png
+│   ├── icon-192.png
+│   ├── icon-512.png
+│   └── icon-maskable-512.png
+├── css/
+│   ├── styles.css
+│   └── calculator.css
+├── js/
+│   ├── config.js
+│   ├── utils.js
+│   ├── api.js
+│   ├── pwa.js
+│   ├── app.js
+│   └── calculator.js
+├── worker/yahoo-proxy.js     # Proxy CORS Cloudflare Worker (gratis)
+└── tools/generate-icons.html
+```
+
+## Cara Mengaktifkan Live Yahoo Finance (2 Menit, Gratis)
+Endpoint `query1.finance.yahoo.com/v8/finance/chart` tidak mengizinkan CORS langsung dari browser, jadi gunakan **Cloudflare Worker** gratis yang sudah disediakan:
+
+1. Login ke [dash.cloudflare.com](https://dash.cloudflare.com) → **Workers & Pages → Create → Create Worker**.
+2. Beri nama worker (misal `dti-yahoo-proxy`) → klik **Deploy** → klik **Edit code**.
+3. Hapus kode bawaan, tempel seluruh isi **`worker/yahoo-proxy.js`**, lalu klik **Save and Deploy**.
+4. Salin URL Worker Anda (`https://dti-yahoo-proxy.USERNAME.workers.dev`).
+5. Buka **`js/config.js`** lalu tempel ke `YAHOO_PROXY_URL`.
+6. *(Opsional)* Naikkan `CACHE_NAME` di `sw.js` saat merilis update berikutnya, lalu push ke GitHub Pages.
+
+> **Catatan:** Selama `YAHOO_PROXY_URL` belum diisi, aplikasi berjalan dalam **Mode Demo** menggunakan data simulasi (`ADRO` → **Archived**, `ARCI` → **Stoploss**, `MBMA` & `AALI` → **Active**, **Winrate 50.0%**) agar seluruh alur langsung bisa dicoba.
+
+---
+build by **Folk Trader** @2026

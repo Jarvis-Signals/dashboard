@@ -1,0 +1,632 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="description" content="Kalkulator Saham Folk Trader — Profit &amp; Loss, Average Down, Money Management, Target &amp; TP (fraksi BEI), Risk Reward, dan Dividen." />
+  <meta name="theme-color" content="#111827" id="themeColorMeta" />
+  <meta name="color-scheme" content="dark light" />
+  <meta name="format-detection" content="telephone=no" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Kalkulator Saham" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/png" href="./assets/logo.png" />
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+  <title>Kalkulator Saham — Folk Trader</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <script>
+    try {
+      if (localStorage.getItem('dti_theme') === 'light') {
+        document.documentElement.setAttribute('data-theme', 'light');
+      }
+    } catch (e) {}
+  </script>
+  <link rel="stylesheet" href="./css/styles.css" />
+  <link rel="stylesheet" href="./css/calculator.css" />
+</head>
+<body>
+  <div class="widget">
+    <div class="widget-top">
+      <header class="widget-header">
+        <a href="./index.html" class="calc-header-back" title="Kembali ke Daily Trading Ideas" aria-label="Kembali ke Daily Trading Ideas">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m15 18-6-6 6-6" />
+          </svg>
+          <span>Sinyal</span>
+        </a>
+        <div class="header-logo-wrap">
+          <img src="./assets/logo.png" alt="Logo Folk Trader" class="brand-logo" width="30" height="30" />
+        </div>
+        <span class="header-title">Daily Trading Ideas</span>
+        <div class="header-actions">
+          <button id="themeBtn" type="button" class="icon-btn" title="Ganti Tema Gelap/Terang" aria-label="Ganti Tema">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="4"></circle>
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+            </svg>
+          </button>
+        </div>
+      </header>
+    </div>
+
+    <main class="calc-main" aria-label="Kalkulator Saham">
+      <section class="calc-hero">
+        <div class="calc-hero-top">
+          <h1 class="calc-hero-title">Kalkulator Saham</h1>
+          <span class="calc-hero-badge">Fraksi BEI &bull; Offline Ready</span>
+        </div>
+        <p class="calc-hero-sub">Alat bantu analisis transaksi dan manajemen risiko trading Saham.</p>
+      </section>
+
+      <div id="prefillBanner" class="calc-prefill-banner" role="status" hidden>
+        <span id="prefillText"></span>
+        <button id="prefillCloseBtn" type="button" class="calc-prefill-close" aria-label="Tutup pemberitahuan">✕</button>
+      </div>
+
+      <!-- Tab Navigation -->
+      <div class="calc-tablist-wrap">
+        <div role="tablist" aria-label="Jenis kalkulator saham" class="calc-tablist">
+          <button type="button" role="tab" id="tab-profit-loss" data-tab="profit-loss" aria-selected="true" aria-controls="panel-profit-loss" class="calc-tab-btn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="16" height="20" x="4" y="2" rx="2"/><line x1="8" x2="16" y1="6" y2="6"/><line x1="16" x2="16" y1="14" y2="18"/><path d="M16 10h.01M12 10h.01M8 10h.01M12 14h.01M8 14h.01M12 18h.01M8 18h.01"/></svg>
+            <span>Profit &amp; Loss</span>
+          </button>
+          <button type="button" role="tab" id="tab-average-down" data-tab="average-down" aria-selected="false" aria-controls="panel-average-down" tabindex="-1" class="calc-tab-btn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 8v8"/><path d="m8 12 4 4 4-4"/></svg>
+            <span>Average Down</span>
+          </button>
+          <button type="button" role="tab" id="tab-money-management" data-tab="money-management" aria-selected="false" aria-controls="panel-money-management" tabindex="-1" class="calc-tab-btn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="M12 8v4M12 16h.01"/></svg>
+            <span>Money Management</span>
+          </button>
+          <button type="button" role="tab" id="tab-target-price" data-tab="target-price" aria-selected="false" aria-controls="panel-target-price" tabindex="-1" class="calc-tab-btn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>
+            <span>Target &amp; TP</span>
+          </button>
+          <button type="button" role="tab" id="tab-risk-reward" data-tab="risk-reward" aria-selected="false" aria-controls="panel-risk-reward" tabindex="-1" class="calc-tab-btn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v18"/><path d="m19 8 3 8a5 5 0 0 1-6 0zV7"/><path d="M3 7h1a17 17 0 0 0 8-2 17 17 0 0 0 8 2h1"/><path d="m5 8 3 8a5 5 0 0 1-6 0zV7"/><path d="M7 21h10"/></svg>
+            <span>Risk Reward</span>
+          </button>
+          <button type="button" role="tab" id="tab-dividend" data-tab="dividend" aria-selected="false" aria-controls="panel-dividend" tabindex="-1" class="calc-tab-btn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="12" x="2" y="6" rx="2"/><circle cx="12" cy="12" r="2"/><path d="M6 12h.01M18 12h.01"/></svg>
+            <span>Dividen</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- 1. PROFIT & LOSS -->
+      <section id="panel-profit-loss" role="tabpanel" aria-labelledby="tab-profit-loss" class="calc-panel">
+        <div class="calc-grid">
+          <div class="calc-card">
+            <div class="calc-card-head">
+              <div class="calc-card-title-wrap">
+                <h2 class="calc-card-title">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="16" height="20" x="4" y="2" rx="2"/><line x1="8" x2="16" y1="6" y2="6"/><line x1="16" x2="16" y1="14" y2="18"/><path d="M16 10h.01M12 10h.01M8 10h.01M12 14h.01M8 14h.01M12 18h.01M8 18h.01"/></svg>
+                  Input Data Transaksi
+                </h2>
+                <p class="calc-card-desc">Masukkan harga beli, harga jual, dan jumlah lot.</p>
+              </div>
+              <button id="pl-reset-btn" type="button" class="calc-mini-btn">Reset</button>
+            </div>
+            <div class="calc-fields">
+              <div class="calc-row-2">
+                <label class="calc-field" for="buy-price">
+                  <span class="calc-label">Harga Beli</span>
+                  <input id="buy-price" type="number" min="0" step="any" inputmode="decimal" class="calc-input" placeholder="Contoh: 1000" />
+                </label>
+                <label class="calc-field" for="sell-price">
+                  <span class="calc-label">Harga Jual</span>
+                  <input id="sell-price" type="number" min="0" step="any" inputmode="decimal" class="calc-input" placeholder="Contoh: 1100" />
+                </label>
+              </div>
+              <label class="calc-field" for="lots">
+                <span class="calc-label">Jumlah Lot (1 Lot = 100 Lembar) <span id="pl-shares-info" class="calc-label-hint">100 lembar</span></span>
+                <input id="lots" type="number" min="0" step="1" inputmode="numeric" class="calc-input" value="1" placeholder="Contoh: 10" />
+              </label>
+              <div class="calc-row-2">
+                <label class="calc-field" for="fee-buy">
+                  <span class="calc-label">Fee Beli (%)</span>
+                  <input id="fee-buy" type="number" min="0" max="50" step="0.01" inputmode="decimal" class="calc-input" value="0.15" />
+                </label>
+                <label class="calc-field" for="fee-sell">
+                  <span class="calc-label">Fee Jual (%)</span>
+                  <input id="fee-sell" type="number" min="0" max="50" step="0.01" inputmode="decimal" class="calc-input" value="0.25" />
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <div class="calc-card calc-card--result">
+            <div id="pl-glow" class="calc-glow" aria-hidden="true"></div>
+            <div class="calc-card-head">
+              <div class="calc-card-title-wrap">
+                <h2 class="calc-card-title">
+                  <svg class="is-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 7h6v6"/><path d="m22 7-8.5 8.5-5-5L2 17"/></svg>
+                  Hasil Perhitungan
+                </h2>
+                <p class="calc-card-desc">Estimasi keuntungan atau kerugian bersih.</p>
+              </div>
+            </div>
+            <div class="calc-stats-2">
+              <div class="calc-stat">
+                <span class="calc-stat-label">Total Modal (Cost)</span>
+                <span id="pl-cost" class="calc-stat-val">Rp 0</span>
+                <span id="pl-fee-buy-val" class="calc-stat-sub">Termasuk Fee Beli: Rp 0</span>
+              </div>
+              <div class="calc-stat">
+                <span class="calc-stat-label">Total Penjualan</span>
+                <span id="pl-proceeds" class="calc-stat-val">Rp 0</span>
+                <span id="pl-fee-sell-val" class="calc-stat-sub">Dipotong Fee Jual: Rp 0</span>
+              </div>
+            </div>
+            <div id="pl-result-box" class="calc-hero-result is-neutral">
+              <span class="calc-hero-kicker">Profit / Loss Bersih</span>
+              <span id="pl-net" class="calc-hero-value">Rp 0</span>
+              <span id="pl-pct" class="calc-hero-meta">0.00%</span>
+            </div>
+            <div class="calc-stat">
+              <span class="calc-stat-label">Titik Impas / BEP (Fraksi BEI)</span>
+              <span id="pl-bep" class="calc-stat-val is-primary">Rp 0</span>
+              <span id="pl-bep-sub" class="calc-stat-sub">Minimal harga jual impas</span>
+            </div>
+            <div class="calc-card-actions">
+              <button type="button" class="calc-action-btn" data-copy-tab="profit-loss">Salin Ringkasan</button>
+              <button id="pl-to-tp-btn" type="button" class="calc-action-btn calc-action-btn--primary">Cek Target &amp; TP →</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. AVERAGE DOWN -->
+      <section id="panel-average-down" role="tabpanel" aria-labelledby="tab-average-down" class="calc-panel" hidden>
+        <div class="calc-grid">
+          <div class="calc-card">
+            <div class="calc-card-head">
+              <div class="calc-card-title-wrap">
+                <h2 class="calc-card-title">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 8v8"/><path d="m8 12 4 4 4-4"/></svg>
+                  Tahap Pembelian
+                </h2>
+                <p class="calc-card-desc">Hitung harga rata-rata baru dari beberapa tahap beli.</p>
+              </div>
+              <button id="avg-reset-btn" type="button" class="calc-mini-btn">Reset</button>
+            </div>
+            <div class="calc-fields">
+              <div class="avg-preset-bar" role="group" aria-label="Preset bobot lot">
+                <span class="avg-preset-label">Bobot Cepat:</span>
+                <div class="avg-preset-btns">
+                  <button type="button" class="calc-chip avg-preset-btn" data-avg-preset="1,1,1">1:1:1</button>
+                  <button type="button" class="calc-chip avg-preset-btn" data-avg-preset="1,2,2">1:2:2</button>
+                  <button type="button" class="calc-chip avg-preset-btn" data-avg-preset="2,3,5">2:3:5</button>
+                </div>
+              </div>
+              <div class="avg-row-labels" aria-hidden="true">
+                <span>#</span>
+                <span>Harga (Rp)</span>
+                <span>Jumlah Lot</span>
+                <span></span>
+              </div>
+              <div id="avg-rows-container" class="avg-rows"></div>
+              <button id="avg-add-row-btn" type="button" class="calc-btn-add">+ Tambah Tahap Pembelian</button>
+              <label class="calc-check-row" for="avg-include-fee">
+                <input id="avg-include-fee" type="checkbox" />
+                <span>Sertakan Fee Beli pada harga rata-rata</span>
+              </label>
+              <label class="calc-field" for="avg-market-price">
+                <span class="calc-label">Simulasi Harga Pasar Saat Ini <span class="calc-label-hint">Opsional</span></span>
+                <input id="avg-market-price" type="number" min="0" step="any" inputmode="decimal" class="calc-input" placeholder="Contoh: 1050" />
+              </label>
+            </div>
+          </div>
+
+          <div class="calc-card calc-card--result">
+            <div class="calc-glow is-primary" aria-hidden="true"></div>
+            <div class="calc-card-head">
+              <div class="calc-card-title-wrap">
+                <h2 class="calc-card-title">
+                  <svg class="is-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="m7 14 4-4 4 3 5-6"/></svg>
+                  Hasil Average
+                </h2>
+                <p class="calc-card-desc">Ringkasan harga rata-rata gabungan dan BEP bersih.</p>
+              </div>
+            </div>
+            <div id="avg-result-box" class="calc-hero-result is-neutral">
+              <span class="calc-hero-kicker">Harga Rata-Rata Baru</span>
+              <span id="avg-new-price" class="calc-hero-value">Rp 0</span>
+              <span id="avg-delta" class="calc-hero-meta">Tambahkan tahap 2 untuk membandingkan</span>
+              <span id="avg-tick-note" class="calc-hero-note">Masukkan minimal 1 posisi beli</span>
+            </div>
+            <div class="calc-stats-2">
+              <div class="calc-stat">
+                <span class="calc-stat-label">Total Lot</span>
+                <span id="avg-total-lot" class="calc-stat-val">0 Lot</span>
+                <span id="avg-total-shares" class="calc-stat-sub">0 lembar</span>
+              </div>
+              <div class="calc-stat">
+                <span class="calc-stat-label">Total Nilai Beli</span>
+                <span id="avg-total-val" class="calc-stat-val">Rp 0</span>
+                <span id="avg-fee-sub" class="calc-stat-sub">Fee beli: Rp 0</span>
+              </div>
+            </div>
+            <div class="calc-stat">
+              <span class="calc-stat-label">Titik Impas / BEP (Termasuk Fee Beli &amp; Jual)</span>
+              <span id="avg-bep" class="calc-stat-val is-primary">Rp 0</span>
+              <span id="avg-bep-sub" class="calc-stat-sub">Termasuk fee beli &amp; jual</span>
+            </div>
+            <div id="avg-floating-box" class="calc-hero-result is-neutral" hidden>
+              <span class="calc-hero-kicker">Simulasi Floating P/L Bersih</span>
+              <span id="avg-floating-val" class="calc-hero-value">Rp 0</span>
+              <span id="avg-floating-pct" class="calc-hero-meta">0.00%</span>
+            </div>
+            <div class="calc-card-actions">
+              <button type="button" class="calc-action-btn" data-copy-tab="average-down">Salin Ringkasan</button>
+              <button id="avg-to-rr-btn" type="button" class="calc-action-btn calc-action-btn--primary">Cek R:R dari Avg →</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. MONEY MANAGEMENT -->
+      <section id="panel-money-management" role="tabpanel" aria-labelledby="tab-money-management" class="calc-panel" hidden>
+        <div class="calc-grid">
+          <div class="calc-card">
+            <div class="calc-card-head">
+              <div class="calc-card-title-wrap">
+                <h2 class="calc-card-title">
+                  <svg class="is-warning" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="M12 8v4M12 16h.01"/></svg>
+                  Position Sizing
+                </h2>
+                <p class="calc-card-desc">Tentukan lot maksimal sesuai batas risiko dan modal.</p>
+              </div>
+            </div>
+            <div class="calc-fields">
+              <label class="calc-field" for="mm-equity">
+                <span class="calc-label">Total Modal Trading (Rp)</span>
+                <input id="mm-equity" type="number" min="0" step="any" inputmode="decimal" class="calc-input" placeholder="Contoh: 10000000" />
+              </label>
+              <div class="calc-field">
+                <label class="calc-label" for="mm-risk">Risiko Maksimal per Trade (%)</label>
+                <input id="mm-risk" type="number" min="0" max="100" step="0.1" inputmode="decimal" class="calc-input" value="2" />
+                <div class="calc-presets">
+                  <button type="button" class="calc-chip" data-mm-risk="0.5">0.5%</button>
+                  <button type="button" class="calc-chip" data-mm-risk="1">1%</button>
+                  <button type="button" class="calc-chip active" data-mm-risk="2">2%</button>
+                  <button type="button" class="calc-chip" data-mm-risk="3">3%</button>
+                </div>
+              </div>
+              <div class="calc-row-2">
+                <label class="calc-field" for="mm-entry">
+                  <span class="calc-label">Harga Entry</span>
+                  <input id="mm-entry" type="number" min="0" step="any" inputmode="decimal" class="calc-input" placeholder="Contoh: 1000" />
+                </label>
+                <label class="calc-field" for="mm-sl">
+                  <span class="calc-label">Harga Stop Loss</span>
+                  <input id="mm-sl" type="number" min="0" step="any" inputmode="decimal" class="calc-input" placeholder="Contoh: 950" />
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <div class="calc-card calc-card--result">
+            <div class="calc-glow is-cyan" aria-hidden="true"></div>
+            <div class="calc-card-head">
+              <div class="calc-card-title-wrap">
+                <h2 class="calc-card-title">
+                  <svg class="is-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+                  Rekomendasi Ukuran Posisi
+                </h2>
+                <p class="calc-card-desc">Sudah memperhitungkan fee beli/jual &amp; buying power.</p>
+              </div>
+            </div>
+            <div id="mm-result-box" class="calc-hero-result is-neutral">
+              <span class="calc-hero-kicker">Maksimal Lot</span>
+              <span id="mm-max-lot" class="calc-hero-value">0 Lot</span>
+              <span id="mm-lot-note" class="calc-hero-note">Masukkan modal, entry &amp; stop loss</span>
+            </div>
+            <div id="mm-warning" class="calc-callout calc-callout--warn" role="alert" hidden></div>
+            <div class="calc-stats-3">
+              <div class="calc-stat">
+                <span class="calc-stat-label">Batas Risiko (Rp)</span>
+                <span id="mm-risk-rp" class="calc-stat-val is-danger">Rp 0</span>
+                <span id="mm-risk-actual" class="calc-stat-sub">Risiko aktual</span>
+              </div>
+              <div class="calc-stat">
+                <span class="calc-stat-label">Nilai Posisi</span>
+                <span id="mm-pos-val" class="calc-stat-val">Rp 0</span>
+                <span id="mm-alloc-pct" class="calc-stat-sub">Alokasi: 0%</span>
+              </div>
+              <div class="calc-stat">
+                <span class="calc-stat-label">Jarak SL</span>
+                <span id="mm-sl-dist" class="calc-stat-val is-danger">0.00%</span>
+                <span id="mm-loss-share" class="calc-stat-sub">Termasuk fee</span>
+              </div>
+            </div>
+            <div class="calc-card-actions">
+              <button type="button" class="calc-action-btn" data-copy-tab="money-management">Salin Ringkasan</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. TARGET & TP -->
+      <section id="panel-target-price" role="tabpanel" aria-labelledby="tab-target-price" class="calc-panel" hidden>
+        <div class="calc-grid">
+          <div class="calc-card">
+            <div class="calc-card-head">
+              <div class="calc-card-title-wrap">
+                <h2 class="calc-card-title">
+                  <svg class="is-success" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>
+                  Input Target Profit
+                </h2>
+                <p class="calc-card-desc">Cari harga jual (TP) valid sesuai fraksi harga BEI.</p>
+              </div>
+            </div>
+            <div class="calc-fields">
+              <div class="calc-row-2">
+                <label class="calc-field" for="tp-buy">
+                  <span class="calc-label">Harga Beli</span>
+                  <input id="tp-buy" type="number" min="0" step="any" inputmode="decimal" class="calc-input" placeholder="Contoh: 1000" />
+                </label>
+                <label class="calc-field" for="tp-lots">
+                  <span class="calc-label">Jumlah Lot <span class="calc-label-hint">Opsional</span></span>
+                  <input id="tp-lots" type="number" min="0" step="1" inputmode="numeric" class="calc-input" placeholder="10" />
+                </label>
+              </div>
+              <div class="calc-field">
+                <label class="calc-label" for="tp-pct">Target Profit Bersih (%)</label>
+                <input id="tp-pct" type="number" step="0.1" inputmode="decimal" class="calc-input" value="10" placeholder="Contoh: 10" />
+                <div class="calc-presets">
+                  <button type="button" class="calc-chip" data-tp-pct="3">+3%</button>
+                  <button type="button" class="calc-chip" data-tp-pct="5">+5%</button>
+                  <button type="button" class="calc-chip active" data-tp-pct="10">+10%</button>
+                  <button type="button" class="calc-chip" data-tp-pct="15">+15%</button>
+                  <button type="button" class="calc-chip" data-tp-pct="20">+20%</button>
+                </div>
+              </div>
+              <div class="calc-row-2">
+                <label class="calc-field" for="tp-fee-buy">
+                  <span class="calc-label">Fee Beli (%)</span>
+                  <input id="tp-fee-buy" type="number" min="0" max="50" step="0.01" inputmode="decimal" class="calc-input" value="0.15" />
+                </label>
+                <label class="calc-field" for="tp-fee-sell">
+                  <span class="calc-label">Fee Jual (%)</span>
+                  <input id="tp-fee-sell" type="number" min="0" max="50" step="0.01" inputmode="decimal" class="calc-input" value="0.25" />
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <div class="calc-card calc-card--result">
+            <div class="calc-glow" aria-hidden="true"></div>
+            <div class="calc-card-head">
+              <div class="calc-card-title-wrap">
+                <h2 class="calc-card-title">
+                  <svg class="is-success" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 7h6v6"/><path d="m22 7-8.5 8.5-5-5L2 17"/></svg>
+                  Hasil Target Harga
+                </h2>
+                <p class="calc-card-desc">Klik baris skenario di bawah untuk memilih target cepat.</p>
+              </div>
+            </div>
+            <div id="tp-result-box" class="calc-hero-result is-neutral">
+              <span class="calc-hero-kicker">Target Harga Jual (TP)</span>
+              <span id="tp-price" class="calc-hero-value">Rp 0</span>
+              <span id="tp-meta" class="calc-hero-meta">Otomatis dibulatkan ke fraksi BEI</span>
+              <span id="tp-note" class="calc-hero-note"></span>
+            </div>
+            <div class="calc-stats-2">
+              <div class="calc-stat">
+                <span class="calc-stat-label">Titik Impas (BEP)</span>
+                <span id="tp-bep" class="calc-stat-val is-primary">Rp 0</span>
+                <span id="tp-bep-sub" class="calc-stat-sub">Titik impas bersih</span>
+              </div>
+              <div class="calc-stat">
+                <span class="calc-stat-label">Estimasi Profit Bersih</span>
+                <span id="tp-est-rp" class="calc-stat-val is-success">—</span>
+                <span id="tp-est-sub" class="calc-stat-sub">Isi lot untuk estimasi Rp</span>
+              </div>
+            </div>
+            <div class="calc-table-wrap">
+              <table class="calc-table" aria-label="Tabel skenario target profit">
+                <thead>
+                  <tr>
+                    <th>Target</th>
+                    <th>Harga TP</th>
+                    <th>Bersih Aktual</th>
+                    <th>Est. Profit</th>
+                  </tr>
+                </thead>
+                <tbody id="tp-scenario-body"></tbody>
+              </table>
+            </div>
+            <div class="calc-card-actions">
+              <button type="button" class="calc-action-btn" data-copy-tab="target-price">Salin Ringkasan</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 5. RISK REWARD -->
+      <section id="panel-risk-reward" role="tabpanel" aria-labelledby="tab-risk-reward" class="calc-panel" hidden>
+        <div class="calc-grid">
+          <div class="calc-card">
+            <div class="calc-card-head">
+              <div class="calc-card-title-wrap">
+                <h2 class="calc-card-title">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v18"/><path d="m19 8 3 8a5 5 0 0 1-6 0zV7"/><path d="M3 7h1a17 17 0 0 0 8-2 17 17 0 0 0 8 2h1"/><path d="m5 8 3 8a5 5 0 0 1-6 0zV7"/><path d="M7 21h10"/></svg>
+                  Input Skenario Trade
+                </h2>
+                <p class="calc-card-desc">Bandingkan potensi profit dan risiko kerugian.</p>
+              </div>
+            </div>
+            <div class="calc-fields">
+              <div class="calc-row-2">
+                <label class="calc-field" for="rr-entry">
+                  <span class="calc-label">Harga Entry</span>
+                  <input id="rr-entry" type="number" min="0" step="any" inputmode="decimal" class="calc-input" placeholder="Contoh: 1000" />
+                </label>
+                <label class="calc-field" for="rr-lots">
+                  <span class="calc-label">Jumlah Lot <span class="calc-label-hint">Opsional</span></span>
+                  <input id="rr-lots" type="number" min="0" step="1" inputmode="numeric" class="calc-input" placeholder="10" />
+                </label>
+              </div>
+              <div class="calc-row-2">
+                <label class="calc-field" for="rr-tp">
+                  <span class="calc-label">Take Profit (TP)</span>
+                  <input id="rr-tp" type="number" min="0" step="any" inputmode="decimal" class="calc-input" placeholder="Contoh: 1150" />
+                </label>
+                <label class="calc-field" for="rr-sl">
+                  <span class="calc-label">Stop Loss (SL)</span>
+                  <input id="rr-sl" type="number" min="0" step="any" inputmode="decimal" class="calc-input" placeholder="Contoh: 950" />
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <div class="calc-card calc-card--result">
+            <div class="calc-glow is-primary" aria-hidden="true"></div>
+            <div class="calc-card-head">
+              <div class="calc-card-title-wrap">
+                <h2 class="calc-card-title">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v18"/><path d="M5 12h14"/></svg>
+                  Rasio Risk / Reward
+                </h2>
+                <p class="calc-card-desc">Semakin tinggi reward dibanding risk, semakin ideal.</p>
+              </div>
+            </div>
+            <div id="rr-result-box" class="calc-hero-result is-neutral">
+              <span class="calc-hero-kicker">Rasio (Risk : Reward)</span>
+              <span id="rr-ratio" class="calc-hero-value">1 : 0.00</span>
+              <span id="rr-rating" class="calc-hero-meta">Masukkan Entry, TP &amp; SL</span>
+              <span id="rr-min-wr" class="calc-hero-note"></span>
+            </div>
+            <div id="rr-warning" class="calc-callout calc-callout--danger" role="alert" hidden></div>
+            <div class="rr-bar-wrap">
+              <div class="rr-bar-track" aria-hidden="true">
+                <div id="rr-bar-risk" class="rr-bar-risk" style="width: 50%"></div>
+                <div id="rr-bar-reward" class="rr-bar-reward" style="width: 50%"></div>
+              </div>
+              <div class="rr-bar-legend">
+                <span id="rr-legend-risk">Risk —</span>
+                <span id="rr-legend-reward">Reward —</span>
+              </div>
+            </div>
+            <div class="calc-stats-2">
+              <div class="calc-stat">
+                <span class="calc-stat-label">Potensi Profit</span>
+                <span id="rr-reward" class="calc-stat-val is-success">+0.00%</span>
+                <span id="rr-reward-rp" class="calc-stat-sub">+Rp 0/lbr</span>
+              </div>
+              <div class="calc-stat">
+                <span class="calc-stat-label">Potensi Risiko</span>
+                <span id="rr-risk" class="calc-stat-val is-danger">-0.00%</span>
+                <span id="rr-risk-rp" class="calc-stat-sub">-Rp 0/lbr</span>
+              </div>
+            </div>
+            <div class="calc-card-actions">
+              <button type="button" class="calc-action-btn" data-copy-tab="risk-reward">Salin Ringkasan</button>
+              <button id="rr-to-mm-btn" type="button" class="calc-action-btn calc-action-btn--primary">Hitung Lot di MM →</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 6. DIVIDEN -->
+      <section id="panel-dividend" role="tabpanel" aria-labelledby="tab-dividend" class="calc-panel" hidden>
+        <div class="calc-grid">
+          <div class="calc-card">
+            <div class="calc-card-head">
+              <div class="calc-card-title-wrap">
+                <h2 class="calc-card-title">
+                  <svg class="is-success" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="12" x="2" y="6" rx="2"/><circle cx="12" cy="12" r="2"/><path d="M6 12h.01M18 12h.01"/></svg>
+                  Input Data Dividen
+                </h2>
+                <p class="calc-card-desc">Estimasi dividen bersih dan dividend yield saham Anda.</p>
+              </div>
+            </div>
+            <div class="calc-fields">
+              <div class="calc-row-2">
+                <label class="calc-field" for="div-price">
+                  <span class="calc-label">Harga Beli / Lembar</span>
+                  <input id="div-price" type="number" min="0" step="any" inputmode="decimal" class="calc-input" placeholder="Contoh: 1000" />
+                </label>
+                <label class="calc-field" for="div-lots">
+                  <span class="calc-label">Jumlah Lot</span>
+                  <input id="div-lots" type="number" min="0" step="1" inputmode="numeric" class="calc-input" placeholder="Contoh: 10" />
+                </label>
+              </div>
+              <label class="calc-field" for="div-dps">
+                <span class="calc-label">Dividen per Lembar / DPS (Rp)</span>
+                <input id="div-dps" type="number" min="0" step="any" inputmode="decimal" class="calc-input" placeholder="Contoh: 50" />
+              </label>
+              <div class="calc-field">
+                <label class="calc-label" for="div-tax">Pajak Dividen (%)</label>
+                <input id="div-tax" type="number" min="0" max="100" step="0.1" inputmode="decimal" class="calc-input" value="10" />
+                <div class="calc-presets">
+                  <button type="button" class="calc-chip" data-div-tax="0">0% (Investasi Ulang)</button>
+                  <button type="button" class="calc-chip active" data-div-tax="10">10% (PPh Final)</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="calc-card calc-card--result">
+            <div class="calc-glow" aria-hidden="true"></div>
+            <div class="calc-card-head">
+              <div class="calc-card-title-wrap">
+                <h2 class="calc-card-title">
+                  <svg class="is-success" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+                  Hasil Estimasi Dividen
+                </h2>
+                <p class="calc-card-desc">Perhitungan dividen sebelum dan sesudah pajak.</p>
+              </div>
+            </div>
+            <div id="div-result-box" class="calc-hero-result is-neutral">
+              <span class="calc-hero-kicker">Dividen Bersih Diterima</span>
+              <span id="div-net" class="calc-hero-value">Rp 0</span>
+              <span id="div-net-meta" class="calc-hero-note">Gross Rp 0 − Pajak Rp 0</span>
+            </div>
+            <div class="calc-stats-3">
+              <div class="calc-stat">
+                <span class="calc-stat-label">Gross Yield</span>
+                <span id="div-yield-gross" class="calc-stat-val">0.00%</span>
+                <span class="calc-stat-sub">Sebelum pajak</span>
+              </div>
+              <div class="calc-stat">
+                <span class="calc-stat-label">Net Yield</span>
+                <span id="div-yield-net" class="calc-stat-val is-success">0.00%</span>
+                <span class="calc-stat-sub">Sesudah pajak</span>
+              </div>
+              <div class="calc-stat">
+                <span class="calc-stat-label">Modal Beli</span>
+                <span id="div-modal" class="calc-stat-val">Rp 0</span>
+                <span id="div-shares" class="calc-stat-sub">0 lembar</span>
+              </div>
+            </div>
+            <div class="calc-callout calc-callout--info">
+              <span>Di Indonesia, dividen WP OP dalam negeri yang diinvestasikan kembali minimal 3 tahun sesuai ketentuan perpajakan dapat dikenai tarif 0%; selain itu umumnya PPh Final 10%.</span>
+            </div>
+            <div class="calc-card-actions">
+              <button type="button" class="calc-action-btn" data-copy-tab="dividend">Salin Ringkasan</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="widget-footer">
+      <div class="footer-brand">
+        <span class="footer-logo-wrap" aria-hidden="true">
+          <img src="./assets/logo.png" alt="" class="brand-logo" width="20" height="20" />
+        </span>
+        <span class="footer-credit">build by <strong>Folk Trader</strong> @2026</span>
+      </div>
+    </footer>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="./js/calculator.js" defer></script>
+</body>
+</html>

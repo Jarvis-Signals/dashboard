@@ -1,0 +1,51 @@
+{
+  "id": "./",
+  "name": "Daily Trading Ideas",
+  "short_name": "Trading Ideas",
+  "description": "Sinyal trading harian oleh Folk Trader — data harga & chart Yahoo Finance dengan tab Archived (Target Archived), tab Stoploss (Stoploss Hit), dan Winrate.",
+  "lang": "id",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0b0f19",
+  "theme_color": "#111827",
+  "categories": [
+    "finance",
+    "business"
+  ],
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Kalkulator Saham",
+      "short_name": "Kalkulator",
+      "description": "Buka kalkulator P/L, Average Down, MM, TP, R/R, dan Dividen",
+      "url": "./kalkulator.html",
+      "icons": [
+        {
+          "src": "./icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    }
+  ]
+}

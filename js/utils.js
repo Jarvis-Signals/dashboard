@@ -1,0 +1,1733 @@
+/**
+ * Fungsi bantu murni: sanitasi, format harga, resolusi simbol Yahoo Finance,
+ * parser JSON v8/finance/chart, evaluasi otomatis Target Archived, dan parser CSV.
+ */
+
+export function escapeHtml(str) {
+  return String(str ?? '').replace(/[&<>"']/g, (m) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;'
+  })[m]);
+}
+
+export function safeUrl(url) {
+  if (!url) return '';
+  try {
+    const parsed = new URL(String(url).trim());
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.href : '';
+  } catch {
+    return '';
+  }
+}
+
+export function parsePrice(val) {
+  if (val === null || val === undefined || val === '') return NaN;
+  if (typeof val === 'number') return Number.isFinite(val) ? val : NaN;
+
+  let cleaned = String(val).trim();
+  if (!cleaned) return NaN;
+
+  // Hilangkan awalan mata uang (mis. "Rp.", "IDR", "USD", "$"), akhiran ",-" khas rupiah, dan karakter non-angka
+  cleaned = cleaned
+    .replace(/^(?:rp\.?|idr\.?|usd\.?|\$)\s*/i, '')
+    .replace(/,-\s*$/, '')
+    .replace(/[^\d.,-]/g, '')
+    .trim();
+  if (!cleaned || cleaned === '-') return NaN;
+
+  // Ribuan Indonesia + desimal koma: 2.300,50 atau 1.250.000,75
+  if (/^-?\d{1,3}(\.\d{3})+,\d+$/.test(cleaned)) {
+    return parseFloat(cleaned.replace(/\./g, '').replace(',', '.'));
+  }
+  // Ribuan US + desimal titik: 2,300.50 atau 1,250,000.75
+  if (/^-?\d{1,3}(,\d{3})+\.\d+$/.test(cleaned)) {
+    return parseFloat(cleaned.replace(/,/g, ''));
+  }
+  // Ribuan murni tanpa desimal: 2.300, 2,300, 1.000.000
+  if (/^-?\d{1,3}([.,]\d{3})+$/.test(cleaned)) {
+    return parseFloat(cleaned.replace(/[.,]/g, ''));
+  }
+  // Desimal koma tanpa pemisah ribuan: 12,5 atau 0,85 atau 2300,00
+  if (/^-?\d+,\d+$/.test(cleaned)) {
+    return parseFloat(cleaned.replace(',', '.'));
+  }
+
+  const normalized = cleaned.replace(/,/g, '');
+  if (!/^-?(\d+(\.\d+)?|\.\d+)$/.test(normalized)) return NaN;
+  return parseFloat(normalized);
+}
+
+export function normalizePriceKey(val) {
+  const num = parsePrice(val);
+  if (Number.isFinite(num)) return String(num);
+  return String(val ?? '').trim().toLowerCase();
+}
+
+export function formatPrice(num, fallback = '-', currency = '') {
+  if (!Number.isFinite(num)) return fallback ? String(fallback) : '-';
+  const cur = String(currency || '').toUpperCase();
+  const isWholeCurrency = cur === 'IDR' || cur === 'JPY' || cur === 'KRW';
+  if (isWholeCurrency || (Number.isInteger(num) && Math.abs(num) >= 100)) {
+    return Math.round(num).toLocaleString('en-US');
+  }
+  const decimals = Math.abs(num) < 1 ? 4 : 2;
+  return num.toLocaleString('en-US', {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals
+  });
+}
+
+export function formatVolume(vol) {
+  if (!Number.isFinite(vol) || vol < 0) return '-';
+  if (vol >= 1e9) return `${(vol / 1e9).toFixed(2)}B`;
+  if (vol >= 1e6) return `${(vol / 1e6).toFixed(2)}M`;
+  if (vol >= 1e3) return `${(vol / 1e3).toFixed(1)}K`;
+  return String(Math.round(vol));
+}
+
+export function formatSignedPct(val) {
+  if (!Number.isFinite(val)) return '';
+  return `${val >= 0 ? '+' : ''}${val.toFixed(2)}%`;
+}
+
+export function calcPct(entry, target) {
+  if (!Number.isFinite(entry) || !Number.isFinite(target) || entry <= 0) return '';
+  const pct = ((target - entry) / entry) * 100;
+  return `${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%`;
+}
+
+export function calcRR(entry, tp, sl) {
+  if (!Number.isFinite(entry) || !Number.isFinite(tp) || !Number.isFinite(sl)) return '';
+  const reward = Math.abs(tp - entry);
+  const risk = Math.abs(entry - sl);
+  if (reward <= 0 || risk <= 0) return '';
+  // Pastikan arah TP dan SL berlawanan terhadap Entry
+  const isLong = tp > entry && sl < entry;
+  const isShort = tp < entry && sl > entry;
+  if (!isLong && !isShort) return '';
+  return `R:R 1:${(reward / risk).toFixed(1)}`;
+}
+
+/**
+ * Resolusi ticker ke simbol Yahoo Finance.
+ * - 'IDX:ADRO' -> 'ADRO.JK'
+ * - 'US:AAPL' / 'GLOBAL:BTC-USD' -> 'AAPL' / 'BTC-USD'
+ * - 'BBCA.JK', '^JKSE', 'GC=F', 'BTC-USD' -> apa adanya
+ * - 'ADRO' (bare) -> 'ADRO.JK' (mengikuti defaultSuffix)
+ */
+export function resolveYahooSymbol(item, defaultSuffix = '.JK') {
+  const explicit = String(item?.YahooSymbol || item?.TVSymbol || '').trim().toUpperCase();
+  const market = String(item?.Market || '').trim().toUpperCase();
+  const base = explicit || String(item?.Ticker || '').trim().toUpperCase();
+  if (!base) return '';
+
+  let result = base;
+
+  if (base.includes(':')) {
+    const [prefix, code] = base.split(':');
+    if (prefix === 'IDX') {
+      result = code.includes('.') ? code : `${code}${defaultSuffix}`;
+    } else {
+      result = code;
+    }
+  } else if (market === 'RAW' || market === 'GLOBAL' || market === 'US') {
+    result = base;
+  } else if (
+    !explicit &&
+    defaultSuffix &&
+    !/[.^=\-]/.test(base)
+  ) {
+    result = `${base}${defaultSuffix}`;
+  }
+
+  return /^[A-Z0-9^._=-]{1,20}$/.test(result) ? result : '';
+}
+
+export function buildYahooFinanceUrl(yahooSymbol) {
+  if (!yahooSymbol) return 'https://finance.yahoo.com/';
+  return `https://finance.yahoo.com/quote/${encodeURIComponent(yahooSymbol)}/`;
+}
+
+export const STOCKBIT_LOGO_BASE_URL = 'https://assets.stockbit.com/logos/companies/';
+
+/**
+ * Ekstrak kode ticker bersih untuk logo Stockbit (contoh: 'BBCA', 'ADRO', 'IHSG').
+ * Mengembalikan '' untuk instrumen global/non-IDX agar tidak memicu request 404.
+ */
+export function resolveStockbitLogoCode(item) {
+  const rawYahoo = String(item?.YahooSymbol || item?.TVSymbol || '').trim().toUpperCase();
+  const rawTicker = String(item?.Ticker || '').trim().toUpperCase();
+  const market = String(item?.Market || '').trim().toUpperCase();
+
+  // Dukungan indeks komposit IDX (^JKSE / IHSG)
+  if (
+    rawYahoo === '^JKSE' ||
+    rawYahoo === 'IHSG' ||
+    rawYahoo === 'IDX:IHSG' ||
+    rawYahoo === 'IDX:COMPOSITE' ||
+    rawTicker === '^JKSE' ||
+    rawTicker === 'IHSG' ||
+    rawTicker === 'IDX:IHSG' ||
+    rawTicker === 'IDX:COMPOSITE' ||
+    rawTicker === 'COMPOSITE'
+  ) {
+    return 'IHSG';
+  }
+
+  if (market === 'RAW' || market === 'GLOBAL' || market === 'US') {
+    return '';
+  }
+
+  // Jika YahooSymbol eksplisit menunjuk instrumen non-IDX, jangan paksa logo Stockbit
+  if (rawYahoo) {
+    if (rawYahoo.includes(':')) {
+      const [prefix] = rawYahoo.split(':');
+      if (prefix !== 'IDX') return '';
+    } else if (rawYahoo.includes('.')) {
+      if (!rawYahoo.endsWith('.JK')) return '';
+    } else if (/[=\-^]/.test(rawYahoo)) {
+      return '';
+    } else if (market !== 'IDX') {
+      return '';
+    }
+  }
+
+  const candidate = rawTicker || rawYahoo;
+  if (!candidate) return '';
+
+  let clean = candidate;
+  if (clean.includes(':')) {
+    const [prefix, code] = clean.split(':');
+    if (prefix !== 'IDX') return '';
+    clean = code;
+  }
+
+  clean = clean.replace(/\.JK$/i, '').trim();
+  return /^[A-Z0-9]{1,10}$/.test(clean) ? clean : '';
+}
+
+export function buildStockbitLogoUrl(item) {
+  const code = resolveStockbitLogoCode(item);
+  if (!code) return '';
+  return `${STOCKBIT_LOGO_BASE_URL}${encodeURIComponent(code)}.png`;
+}
+
+/**
+ * Resolusi URL logo ticker:
+ * - Otomatis membentuk https://assets.stockbit.com/logos/companies/<TICKER>.png untuk ticker IDX/IHSG
+ *   ketika LogoURL kosong, memakai host legacy profits.co.id, atau memakai URL Stockbit lama yang
+ *   tidak lagi sesuai dengan Ticker terbaru (mis. Ticker diubah ke BBCA tanpa mengubah kolom LogoURL).
+ * - Jika pengguna mengisi LogoURL kustom dari domain lain, pertahankan sebagai primary dan sediakan
+ *   URL Stockbit sebagai fallbackSrc.
+ */
+export function resolveTickerLogo(item) {
+  const stockbitUrl = buildStockbitLogoUrl(item);
+  const explicit = safeUrl(item?.LogoURL);
+
+  if (!explicit) {
+    return { src: stockbitUrl, fallbackSrc: '' };
+  }
+
+  let host = '';
+  let pathname = '';
+  try {
+    const parsed = new URL(explicit);
+    host = parsed.hostname.toLowerCase();
+    pathname = parsed.pathname.toLowerCase();
+  } catch {
+    return { src: stockbitUrl, fallbackSrc: '' };
+  }
+
+  const isLegacyProfits = host === 'assets.profits.co.id' || host.endsWith('.profits.co.id');
+  const isStockbitLogo = host === 'assets.stockbit.com' && pathname.startsWith('/logos/companies/');
+
+  if (isLegacyProfits || isStockbitLogo) {
+    if (stockbitUrl) {
+      return { src: stockbitUrl, fallbackSrc: '' };
+    }
+    return isStockbitLogo ? { src: explicit, fallbackSrc: '' } : { src: '', fallbackSrc: '' };
+  }
+
+  return { src: explicit, fallbackSrc: stockbitUrl };
+}
+
+export function normalizeSignalStatus(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (
+    s.includes('target archived') ||
+    s.includes('archived') ||
+    s.includes('achieved') ||
+    s.includes('hit tp') ||
+    s.includes('tp hit')
+  ) {
+    return 'Target Archived';
+  }
+  if (
+    s.includes('hit stoploss') ||
+    s.includes('stoploss hit') ||
+    s.includes('stop loss') ||
+    s.includes('stoploss') ||
+    s.includes('cutloss') ||
+    s.includes('cut loss') ||
+    s.includes('sl hit') ||
+    s.includes('hit sl') ||
+    s === 'sl'
+  ) {
+    return 'Hit Stoploss';
+  }
+  if (s === 'hold' || s.includes('hold') || s.includes('ditahan') || s.includes('tahan')) {
+    return 'Hold';
+  }
+  return 'Ongoing';
+}
+
+export function getStatusBadgeClass(status) {
+  const norm = normalizeSignalStatus(status);
+  if (norm === 'Target Archived') return 'badge-success';
+  if (norm === 'Hit Stoploss') return 'badge-danger';
+  if (norm === 'Hold') return 'badge-warning';
+  return 'badge-primary';
+}
+
+function cleanTargetLabel(raw, fallback) {
+  const label = String(raw || '').trim().slice(0, 24);
+  return label || fallback;
+}
+
+export function getSignalTargets(item) {
+  const tp1Num = parsePrice(item?.TP);
+  const tp2Num = parsePrice(item?.TP2);
+  const tp3Num = parsePrice(item?.TP3);
+
+  const validExtraCount =
+    (Number.isFinite(tp2Num) && tp2Num > 0 ? 1 : 0) +
+    (Number.isFinite(tp3Num) && tp3Num > 0 ? 1 : 0);
+  const hasMulti = validExtraCount > 0;
+
+  const targets = [];
+  if (Number.isFinite(tp1Num) && tp1Num > 0) {
+    const def = hasMulti ? 'TP 1' : 'Take Profit';
+    const shortDef = hasMulti ? 'TP1' : 'TP';
+    targets.push({
+      key: 'TP1',
+      field: 'TP',
+      label: cleanTargetLabel(item?.TP1Label || item?.TPLabel, def),
+      shortLabel: cleanTargetLabel(item?.TP1Label || item?.TPLabel, shortDef),
+      price: tp1Num,
+      raw: item.TP
+    });
+  }
+  if (Number.isFinite(tp2Num) && tp2Num > 0) {
+    targets.push({
+      key: 'TP2',
+      field: 'TP2',
+      label: cleanTargetLabel(item?.TP2Label, 'TP 2'),
+      shortLabel: cleanTargetLabel(item?.TP2Label, 'TP2'),
+      price: tp2Num,
+      raw: item.TP2
+    });
+  }
+  if (Number.isFinite(tp3Num) && tp3Num > 0) {
+    targets.push({
+      key: 'TP3',
+      field: 'TP3',
+      label: cleanTargetLabel(item?.TP3Label, 'TP 3'),
+      shortLabel: cleanTargetLabel(item?.TP3Label, 'TP3'),
+      price: tp3Num,
+      raw: item.TP3
+    });
+  }
+  return targets;
+}
+
+export function getHighestTarget(targets, isLong = true) {
+  if (!Array.isArray(targets) || targets.length === 0) return null;
+  return targets.reduce((best, cur) => {
+    if (!best) return cur;
+    return isLong ? (cur.price > best.price ? cur : best) : (cur.price < best.price ? cur : best);
+  }, null);
+}
+
+export function getSignalBuys(item) {
+  const buy1Num = parsePrice(item?.Entry);
+  const buy2Num = parsePrice(item?.Buy2);
+  const buy3Num = parsePrice(item?.Buy3);
+
+  const hasMulti =
+    (Number.isFinite(buy2Num) && buy2Num > 0) ||
+    (Number.isFinite(buy3Num) && buy3Num > 0);
+
+  const buys = [];
+  if (Number.isFinite(buy1Num) && buy1Num > 0) {
+    const def = hasMulti ? 'Buy 1' : 'Entry';
+    buys.push({
+      key: 'BUY1',
+      field: 'Entry',
+      label: cleanTargetLabel(item?.Buy1Label || item?.EntryLabel, def),
+      shortLabel: cleanTargetLabel(item?.Buy1Label || item?.EntryLabel, def),
+      price: buy1Num,
+      raw: item.Entry
+    });
+  }
+  if (Number.isFinite(buy2Num) && buy2Num > 0) {
+    buys.push({
+      key: 'BUY2',
+      field: 'Buy2',
+      label: cleanTargetLabel(item?.Buy2Label, 'Buy 2'),
+      shortLabel: cleanTargetLabel(item?.Buy2Label, 'Buy 2'),
+      price: buy2Num,
+      raw: item.Buy2
+    });
+  }
+  if (Number.isFinite(buy3Num) && buy3Num > 0) {
+    buys.push({
+      key: 'BUY3',
+      field: 'Buy3',
+      label: cleanTargetLabel(item?.Buy3Label, 'Buy 3'),
+      shortLabel: cleanTargetLabel(item?.Buy3Label, 'Buy 3'),
+      price: buy3Num,
+      raw: item.Buy3
+    });
+  }
+  return buys;
+}
+
+export function calcAveragePrice(buys = []) {
+  let sum = 0;
+  let count = 0;
+  for (const b of buys) {
+    const p = typeof b === 'number' ? b : parsePrice(b?.price);
+    if (Number.isFinite(p) && p > 0) {
+      sum += p;
+      count += 1;
+    }
+  }
+  return count > 0 ? sum / count : NaN;
+}
+
+export function getSignalKey(item) {
+  if (item?.id) return String(item.id);
+  const sym = String(item?.YahooSymbol || item?.Ticker || '').toUpperCase();
+  const entry = String(item?.Entry || '');
+  const tp = String(item?.TP || '');
+  const start = String(item?.StartDate || '');
+  return `${sym}|${entry}|${tp}|${start}`;
+}
+
+const MONTH_MAP = {
+  jan: 1, january: 1, januari: 1,
+  feb: 2, february: 2, februari: 2,
+  mar: 3, march: 3, maret: 3,
+  apr: 4, april: 4,
+  may: 5, mei: 5,
+  jun: 6, june: 6, juni: 6,
+  jul: 7, july: 7, juli: 7,
+  aug: 8, august: 8, agu: 8, agt: 8, agustus: 8,
+  sep: 9, sept: 9, september: 9,
+  oct: 10, october: 10, okt: 10, oktober: 10,
+  nov: 11, november: 11,
+  dec: 12, december: 12, des: 12, desember: 12
+};
+
+function makeWibTimestampSec(year, month, day, hour = 0, minute = 0, second = 0) {
+  if (
+    !Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day) ||
+    month < 1 || month > 12 || day < 1 || day > 31 ||
+    hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 59
+  ) {
+    return null;
+  }
+  const check = new Date(Date.UTC(year, month - 1, day));
+  if (
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() !== month - 1 ||
+    check.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return Math.floor(Date.UTC(year, month - 1, day, hour - 7, minute, second) / 1000);
+}
+
+export function parseStartTimestampSec(item) {
+  if (Number.isFinite(item?.createdAt) && item.createdAt > 0) {
+    return Math.floor(item.createdAt / 1000);
+  }
+  const sd = String(item?.StartDate || '').trim();
+  if (!sd) return null;
+
+  // ISO dengan zona waktu eksplisit (mis. 2026-12-17T09:30:00Z atau +07:00)
+  if (/^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:?\d{2})$/i.test(sd)) {
+    const parsed = Date.parse(sd);
+    return Number.isFinite(parsed) ? Math.floor(parsed / 1000) : null;
+  }
+
+  // YYYY-MM-DD / YYYY/MM/DD / YYYY.MM.DD (+ jam opsional WIB)
+  const ymdMatch = sd.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[T\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?(?:\s*WIB)?$/i);
+  if (ymdMatch) {
+    return makeWibTimestampSec(
+      Number(ymdMatch[1]),
+      Number(ymdMatch[2]),
+      Number(ymdMatch[3]),
+      Number(ymdMatch[4] || 0),
+      Number(ymdMatch[5] || 0),
+      Number(ymdMatch[6] || 0)
+    );
+  }
+
+  // DD/MM/YYYY atau DD-MM-YYYY (auto-deteksi MM/DD/YYYY jika angka kedua > 12)
+  const dmyMatch = sd.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})(?:[T\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?(?:\s*WIB)?$/i);
+  if (dmyMatch) {
+    const a = Number(dmyMatch[1]);
+    const b = Number(dmyMatch[2]);
+    const year = Number(dmyMatch[3]);
+    const isMDY = b > 12 && a <= 12;
+    return makeWibTimestampSec(
+      year,
+      isMDY ? a : b,
+      isMDY ? b : a,
+      Number(dmyMatch[4] || 0),
+      Number(dmyMatch[5] || 0),
+      Number(dmyMatch[6] || 0)
+    );
+  }
+
+  // Format teks ID/EN: "17 Des 2026" atau "17 Dec 2026 09:00"
+  const textDmyMatch = sd.match(/^(\d{1,2})\s+([A-Za-z]+),?\s+(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?(?:\s*WIB)?$/i);
+  if (textDmyMatch) {
+    const mon = MONTH_MAP[textDmyMatch[2].toLowerCase()];
+    if (mon) {
+      return makeWibTimestampSec(
+        Number(textDmyMatch[3]),
+        mon,
+        Number(textDmyMatch[1]),
+        Number(textDmyMatch[4] || 0),
+        Number(textDmyMatch[5] || 0),
+        Number(textDmyMatch[6] || 0)
+      );
+    }
+  }
+
+  // Format teks EN: "Dec 17, 2026"
+  const textMdyMatch = sd.match(/^([A-Za-z]+)\s+(\d{1,2}),?\s+(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?(?:\s*WIB)?$/i);
+  if (textMdyMatch) {
+    const mon = MONTH_MAP[textMdyMatch[1].toLowerCase()];
+    if (mon) {
+      return makeWibTimestampSec(
+        Number(textMdyMatch[3]),
+        mon,
+        Number(textMdyMatch[2]),
+        Number(textMdyMatch[4] || 0),
+        Number(textMdyMatch[5] || 0),
+        Number(textMdyMatch[6] || 0)
+      );
+    }
+  }
+
+  const parsed = Date.parse(sd);
+  return Number.isFinite(parsed) ? Math.floor(parsed / 1000) : null;
+}
+
+export function normalizeStartDateKey(raw) {
+  const text = String(raw ?? '').trim();
+  if (!text) return '';
+  const sec = parseStartTimestampSec({ StartDate: text });
+  return sec !== null ? String(sec) : text.toLowerCase();
+}
+
+export function isArchivedRecordCompatible(archivedRecord, item) {
+  if (!archivedRecord || typeof archivedRecord !== 'object') return false;
+  const recStatus = String(archivedRecord.status || '');
+  const entryNum = parsePrice(item?.Entry);
+  const tpNum = parsePrice(item?.TP);
+  const tp2Num = parsePrice(item?.TP2);
+  const tp3Num = parsePrice(item?.TP3);
+  const slNum = parsePrice(item?.SL);
+  const startKey = normalizeStartDateKey(item?.StartDate);
+  const hasOwn = (k) => Object.prototype.hasOwnProperty.call(archivedRecord, k);
+
+  if (hasOwn('entryLevel') && archivedRecord.entryLevel !== undefined) {
+    const curEntry = Number.isFinite(entryNum) ? entryNum : null;
+    if ((archivedRecord.entryLevel ?? null) !== curEntry) return false;
+  }
+  if (hasOwn('tpLevel') && archivedRecord.tpLevel !== undefined) {
+    const curTp = Number.isFinite(tpNum) ? tpNum : null;
+    if ((archivedRecord.tpLevel ?? null) !== curTp) return false;
+  }
+  if (hasOwn('tp2Level') && archivedRecord.tp2Level !== undefined) {
+    const curTp2 = Number.isFinite(tp2Num) ? tp2Num : null;
+    if ((archivedRecord.tp2Level ?? null) !== curTp2) return false;
+  }
+  if (hasOwn('tp3Level') && archivedRecord.tp3Level !== undefined) {
+    const curTp3 = Number.isFinite(tp3Num) ? tp3Num : null;
+    if ((archivedRecord.tp3Level ?? null) !== curTp3) return false;
+  }
+  if (hasOwn('slLevel') && archivedRecord.slLevel !== undefined) {
+    const curSl = Number.isFinite(slNum) ? slNum : null;
+    if ((archivedRecord.slLevel ?? null) !== curSl) return false;
+  }
+  const buy2Num = parsePrice(item?.Buy2);
+  const buy3Num = parsePrice(item?.Buy3);
+  if (hasOwn('buy2Level') && archivedRecord.buy2Level !== undefined) {
+    const curBuy2 = Number.isFinite(buy2Num) ? buy2Num : null;
+    if ((archivedRecord.buy2Level ?? null) !== curBuy2) return false;
+  }
+  if (hasOwn('buy3Level') && archivedRecord.buy3Level !== undefined) {
+    const curBuy3 = Number.isFinite(buy3Num) ? buy3Num : null;
+    if ((archivedRecord.buy3Level ?? null) !== curBuy3) return false;
+  }
+  if (typeof archivedRecord.startDate === 'string' && archivedRecord.startDate !== startKey) {
+    return false;
+  }
+
+  // Kompatibilitas catatan lama (legacy) yang hanya menyimpan targetLevel
+  if (recStatus === 'Target Archived') {
+    if (
+      Number.isFinite(archivedRecord.targetLevel) &&
+      Number.isFinite(tpNum) &&
+      archivedRecord.targetLevel !== tpNum
+    ) {
+      return false;
+    }
+    return true;
+  }
+  if (recStatus === 'Hit Stoploss' || recStatus === 'Stoploss Hit' || recStatus === 'Stop Loss') {
+    if (
+      Number.isFinite(archivedRecord.targetLevel) &&
+      Number.isFinite(slNum) &&
+      archivedRecord.targetLevel !== slNum
+    ) {
+      return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+export function isBuyHitsRecordCompatible(buyHitsRecord, item) {
+  if (!buyHitsRecord || typeof buyHitsRecord !== 'object') return false;
+  const entryNum = parsePrice(item?.Entry);
+  const buy2Num = parsePrice(item?.Buy2);
+  const buy3Num = parsePrice(item?.Buy3);
+  const startKey = normalizeStartDateKey(item?.StartDate);
+  const hasOwn = (k) => Object.prototype.hasOwnProperty.call(buyHitsRecord, k);
+
+  if (hasOwn('entryLevel')) {
+    const curEntry = Number.isFinite(entryNum) ? entryNum : null;
+    if ((buyHitsRecord.entryLevel ?? null) !== curEntry) return false;
+  }
+  if (hasOwn('buy2Level')) {
+    const curBuy2 = Number.isFinite(buy2Num) ? buy2Num : null;
+    if ((buyHitsRecord.buy2Level ?? null) !== curBuy2) return false;
+  }
+  if (hasOwn('buy3Level')) {
+    const curBuy3 = Number.isFinite(buy3Num) ? buy3Num : null;
+    if ((buyHitsRecord.buy3Level ?? null) !== curBuy3) return false;
+  }
+  if (typeof buyHitsRecord.startDate === 'string' && buyHitsRecord.startDate !== startKey) {
+    return false;
+  }
+  return true;
+}
+
+export function isIntradayInterval(interval) {
+  return /^(1m|2m|5m|15m|30m|60m|90m|1h)$/i.test(String(interval || ''));
+}
+
+function formatDateInOffset(unixSec, gmtoffsetSec = 0) {
+  const shifted = new Date((unixSec + gmtoffsetSec) * 1000);
+  const y = shifted.getUTCFullYear();
+  const m = String(shifted.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(shifted.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+/**
+ * Mem-parse payload JSON mentah dari Yahoo Finance v8/finance/chart.
+ * Mengembalikan { meta, candles, volume, rawCandles, quote } dengan urutan waktu ascending & unik.
+ */
+export function parseYahooChartResponse(json, interval = '1d', requestedRange = '') {
+  const apiError = json?.chart?.error;
+  if (apiError) {
+    throw new Error(apiError.description || apiError.code || 'Yahoo Finance error');
+  }
+
+  const result = json?.chart?.result?.[0];
+  if (!result || !result.meta) {
+    throw new Error('Data Yahoo Finance tidak ditemukan untuk simbol ini');
+  }
+
+  const meta = result.meta;
+  const timestamps = Array.isArray(result.timestamp) ? result.timestamp : [];
+  const quoteArr = result.indicators?.quote?.[0] || {};
+  const opens = Array.isArray(quoteArr.open) ? quoteArr.open : [];
+  const highs = Array.isArray(quoteArr.high) ? quoteArr.high : [];
+  const lows = Array.isArray(quoteArr.low) ? quoteArr.low : [];
+  const closes = Array.isArray(quoteArr.close) ? quoteArr.close : [];
+  const volumes = Array.isArray(quoteArr.volume) ? quoteArr.volume : [];
+
+  const intraday = isIntradayInterval(interval);
+  const offsetSec = Number.isFinite(meta.gmtoffset) ? meta.gmtoffset : 0;
+
+  // Map agar duplikasi timestamp (misal candle live terakhir) selalu mengambil nilai terbaru
+  const candleMap = new Map();
+  const rawCandles = [];
+
+  for (let i = 0; i < timestamps.length; i++) {
+    const ts = timestamps[i];
+    const o = opens[i];
+    const h = highs[i];
+    const l = lows[i];
+    const c = closes[i];
+    const v = Number.isFinite(volumes[i]) ? volumes[i] : 0;
+
+    if (
+      !Number.isFinite(ts) ||
+      !Number.isFinite(o) ||
+      !Number.isFinite(h) ||
+      !Number.isFinite(l) ||
+      !Number.isFinite(c)
+    ) {
+      continue;
+    }
+
+    const key = intraday ? Math.floor(ts) : formatDateInOffset(ts, offsetSec);
+    candleMap.set(key, {
+      ts: Math.floor(ts),
+      time: key,
+      open: o,
+      high: h,
+      low: l,
+      close: c,
+      volume: v
+    });
+  }
+
+  const sortedEntries = [...candleMap.values()].sort((a, b) => {
+    if (intraday) return a.time - b.time;
+    return a.time < b.time ? -1 : a.time > b.time ? 1 : 0;
+  });
+
+  const candles = sortedEntries.map((item) => ({
+    time: item.time,
+    open: item.open,
+    high: item.high,
+    low: item.low,
+    close: item.close
+  }));
+
+  const volume = sortedEntries.map((item) => ({
+    time: item.time,
+    value: item.volume,
+    color: item.close >= item.open ? 'rgba(16, 185, 129, 0.45)' : 'rgba(239, 68, 68, 0.45)'
+  }));
+
+  for (const item of sortedEntries) {
+    rawCandles.push({
+      ts: item.ts,
+      open: item.open,
+      high: item.high,
+      low: item.low,
+      close: item.close
+    });
+  }
+
+  const lastCandle = sortedEntries[sortedEntries.length - 1] || null;
+  const price = Number.isFinite(meta.regularMarketPrice)
+    ? meta.regularMarketPrice
+    : lastCandle?.close ?? NaN;
+
+  const normalizedRange = String(requestedRange || '').trim().toLowerCase();
+  const marketTimeSec = Number.isFinite(meta.regularMarketTime) ? meta.regularMarketTime : NaN;
+  const marketDate = Number.isFinite(marketTimeSec)
+    ? formatDateInOffset(marketTimeSec, offsetSec)
+    : lastCandle
+      ? formatDateInOffset(lastCandle.ts, offsetSec)
+      : '';
+  const pickPositive = (v) => (Number.isFinite(v) && v > 0 ? v : NaN);
+
+  // Sumber resmi last price & % harian Yahoo Finance:
+  // hanya range === '1d' (atau meta.previousClose / meta.regularMarketPreviousClose eksplisit)
+  // yang dianggap terverifikasi. Fallback candle tidak boleh menimpa/disimpan sebagai quote harian resmi.
+  let previousClose = NaN;
+  let dailyPrevCloseSource = 'none';
+
+  if (Number.isFinite(pickPositive(meta.previousClose))) {
+    previousClose = meta.previousClose;
+    dailyPrevCloseSource = normalizedRange === '1d' ? '1d_chart' : 'meta';
+  } else if (Number.isFinite(pickPositive(meta.regularMarketPreviousClose))) {
+    previousClose = meta.regularMarketPreviousClose;
+    dailyPrevCloseSource = normalizedRange === '1d' ? '1d_chart' : 'meta';
+  } else if (normalizedRange === '1d' && Number.isFinite(pickPositive(meta.chartPreviousClose))) {
+    previousClose = meta.chartPreviousClose;
+    dailyPrevCloseSource = '1d_chart';
+  } else if (!intraday && sortedEntries.length > 0) {
+    if (marketDate && lastCandle.time < marketDate) {
+      previousClose = lastCandle.close;
+      dailyPrevCloseSource = 'candles';
+    } else if (sortedEntries.length >= 2) {
+      previousClose = sortedEntries[sortedEntries.length - 2].close;
+      dailyPrevCloseSource = 'candles';
+    }
+  } else if (intraday && sortedEntries.length > 0 && marketDate) {
+    for (let i = sortedEntries.length - 1; i >= 0; i--) {
+      if (formatDateInOffset(sortedEntries[i].ts, offsetSec) < marketDate) {
+        previousClose = sortedEntries[i].close;
+        dailyPrevCloseSource = 'candles';
+        break;
+      }
+    }
+  }
+
+  const dailyPrevCloseVerified =
+    dailyPrevCloseSource === '1d_chart' || dailyPrevCloseSource === 'meta';
+  const hasDailyPrevClose = dailyPrevCloseVerified;
+
+  const dayHigh = Number.isFinite(meta.regularMarketDayHigh)
+    ? meta.regularMarketDayHigh
+    : lastCandle?.high ?? price;
+
+  const dayLow = Number.isFinite(meta.regularMarketDayLow)
+    ? meta.regularMarketDayLow
+    : lastCandle?.low ?? price;
+
+  const dayVolume = Number.isFinite(meta.regularMarketVolume)
+    ? meta.regularMarketVolume
+    : lastCandle?.volume ?? NaN;
+
+  const change = Number.isFinite(price) && Number.isFinite(previousClose) ? price - previousClose : NaN;
+  const changePct =
+    Number.isFinite(change) && Number.isFinite(previousClose) && previousClose > 0
+      ? (change / previousClose) * 100
+      : NaN;
+
+  const quote = {
+    symbol: meta.symbol || '',
+    shortName: meta.shortName || meta.longName || '',
+    currency: meta.currency || '',
+    price,
+    previousClose,
+    change,
+    changePct,
+    dayHigh,
+    dayLow,
+    volume: dayVolume,
+    marketTime: Number.isFinite(meta.regularMarketTime) ? meta.regularMarketTime * 1000 : Date.now(),
+    gmtoffset: offsetSec,
+    hasDailyPrevClose,
+    dailyPrevCloseSource,
+    dailyPrevCloseVerified,
+    isDemo: false,
+    rawCandles
+  };
+
+  return { meta, candles, volume, rawCandles, quote };
+}
+
+/**
+ * Mengevaluasi apakah harga Yahoo Finance telah menyentuh Target Price (TP) atau Stop Loss (SL).
+ * - TP tersentuh -> status otomatis 'Target Archived' & pindah ke tab 'Archived' sesuai config
+ * - SL tersentuh -> status otomatis 'Stoploss Hit' & pindah ke tab 'Stoploss' sesuai config
+ * Jika terdapat riwayat candle sejak StartDate/createdAt, pengecekan dilakukan secara kronologis
+ * agar level pertama yang tersentuh (TP atau SL) tercatat akurat sesuai harga yang ditambahkan.
+ */
+export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, buyHitsRecord = null) {
+  const autoArchiveTP = config.AUTO_ARCHIVE_ON_TP !== false;
+  const archiveOnFirstTP = config.ARCHIVE_ON_FIRST_TP === true;
+  const autoMoveTP = config.AUTO_MOVE_TO_ARCHIVED_TAB !== false;
+  const autoMarkSL = config.AUTO_MARK_SL !== false;
+  const autoMoveSLToStoploss =
+    config.AUTO_MOVE_SL_TO_STOPLOSS_TAB !== undefined
+      ? config.AUTO_MOVE_SL_TO_STOPLOSS_TAB !== false
+      : config.AUTO_MOVE_SL_TO_HISTORY_TAB !== false;
+  const checkDayHighNoStart = config.CHECK_DAY_HIGH_WHEN_NO_START !== false;
+
+  const rawTab = String(item?.Tab || '').trim().toLowerCase();
+  const baseTab =
+    rawTab === 'archived' || rawTab === 'target archived'
+      ? 'Archived'
+      : rawTab === 'stoploss' ||
+          rawTab === 'stop loss' ||
+          rawTab === 'sl' ||
+          rawTab === 'cutloss' ||
+          rawTab === 'cut loss' ||
+          rawTab === 'history' ||
+          rawTab === 'history / sl' ||
+          rawTab === 'history/sl'
+        ? 'Stoploss'
+        : 'Active';
+  const targetArchivedTab = autoMoveTP ? 'Archived' : baseTab;
+  const targetSLTab = autoMoveSLToStoploss ? 'Stoploss' : baseTab;
+
+  const entryNum = parsePrice(item?.Entry);
+  const slNum = parsePrice(item?.SL);
+  const currentPrice = Number.isFinite(quote?.price) ? quote.price : NaN;
+  const targets = getSignalTargets(item);
+  const tp1Num = targets[0]?.price ?? parsePrice(item?.TP);
+
+  const isLong = Number.isFinite(entryNum) && Number.isFinite(tp1Num) ? tp1Num >= entryNum : true;
+  const finalTarget = archiveOnFirstTP ? targets[0] || null : getHighestTarget(targets, isLong);
+  const finalTpNum = finalTarget?.price ?? tp1Num;
+
+  // Buy levels (Entry = Buy 1, plus optional Buy 2 & Buy 3)
+  const buys = getSignalBuys(item);
+  const buy1 = buys.find((b) => b.key === 'BUY1') || null;
+  const extraBuys = buys.filter((b) => b.key !== 'BUY1');
+  const hasMultiBuy = extraBuys.length > 0;
+  const planAvg = hasMultiBuy ? calcAveragePrice(buys) : (Number.isFinite(entryNum) ? entryNum : NaN);
+
+  const hitBuysMap = new Map();
+  const markBuyHit = (b, hitPrice, hitAt) => {
+    if (!b || b.key === 'BUY1' || hitBuysMap.has(b.key)) return;
+    hitBuysMap.set(b.key, {
+      key: b.key,
+      label: b.label,
+      shortLabel: b.shortLabel,
+      price: b.price,
+      hitPrice: Number.isFinite(hitPrice) ? hitPrice : b.price,
+      hitAt: hitAt || null
+    });
+  };
+
+  // Seed persisted hitBuys from buyHitsRecord (ongoing persistence)
+  if (buyHitsRecord && isBuyHitsRecordCompatible(buyHitsRecord, item) && buyHitsRecord.hits && typeof buyHitsRecord.hits === 'object') {
+    for (const b of extraBuys) {
+      const saved = buyHitsRecord.hits[b.key];
+      if (saved) markBuyHit(b, saved.hitPrice, saved.hitAt);
+    }
+  }
+  // Seed persisted hitBuys from archivedRecord (closed persistence)
+  const compatibleArchived = archivedRecord && isArchivedRecordCompatible(archivedRecord, item);
+  if (compatibleArchived && Array.isArray(archivedRecord.hitBuys)) {
+    for (const saved of archivedRecord.hitBuys) {
+      const b = extraBuys.find((x) => x.key === saved?.key);
+      if (b) markBuyHit(b, saved.hitPrice, saved.hitAt);
+    }
+  }
+
+  const checkCandleBuys = (candle, onlyBeforePrice = null) => {
+    if (!hasMultiBuy || !Number.isFinite(entryNum)) return;
+    for (const b of extraBuys) {
+      if (hitBuysMap.has(b.key)) continue;
+      const isBelowEntry = b.price < entryNum;
+      const hit = isBelowEntry
+        ? Number.isFinite(candle.low) && candle.low <= b.price
+        : Number.isFinite(candle.high) && candle.high >= b.price;
+      if (!hit) continue;
+      if (onlyBeforePrice !== null && Number.isFinite(candle.open)) {
+        const distBuy = Math.abs(candle.open - b.price);
+        const distExit = Math.abs(candle.open - onlyBeforePrice);
+        if (distBuy > distExit) continue;
+      }
+      markBuyHit(b, isBelowEntry ? candle.low : candle.high, candle.ts * 1000);
+    }
+  };
+
+  const hitTargetsMap = new Map();
+  const markTargetHit = (t, hitPrice, hitAt) => {
+    if (!t || hitTargetsMap.has(t.key)) return;
+    hitTargetsMap.set(t.key, {
+      key: t.key,
+      label: t.label,
+      shortLabel: t.shortLabel,
+      price: t.price,
+      hitPrice,
+      hitAt
+    });
+  };
+
+  const startSec = parseStartTimestampSec(item);
+  if (startSec && Array.isArray(quote?.rawCandles) && quote.rawCandles.length > 0) {
+    for (const c of quote.rawCandles) {
+      if (!Number.isFinite(c?.ts) || c.ts < startSec) continue;
+      for (const t of targets) {
+        const hit = isLong
+          ? Number.isFinite(c.high) && c.high >= t.price
+          : Number.isFinite(c.low) && c.low <= t.price;
+        if (hit) markTargetHit(t, isLong ? c.high : c.low, c.ts * 1000);
+      }
+    }
+  } else if (Number.isFinite(currentPrice)) {
+    let ch = currentPrice;
+    let cl = currentPrice;
+    if (checkDayHighNoStart) {
+      if (Number.isFinite(quote?.dayHigh) && quote.dayHigh > ch) ch = quote.dayHigh;
+      if (Number.isFinite(quote?.dayLow) && quote.dayLow < cl) cl = quote.dayLow;
+    }
+    const ts = quote?.marketTime || Date.now();
+    for (const t of targets) {
+      const hit = isLong ? ch >= t.price : cl <= t.price;
+      if (hit) markTargetHit(t, isLong ? Math.max(currentPrice, ch) : Math.min(currentPrice, cl), ts);
+    }
+  }
+
+  const getHitTargetsList = (markAll = false) => {
+    if (markAll) {
+      return targets.map((t) =>
+        hitTargetsMap.get(t.key) || {
+          key: t.key,
+          label: t.label,
+          shortLabel: t.shortLabel,
+          price: t.price,
+          hitPrice: t.price,
+          hitAt: null
+        }
+      );
+    }
+    return targets.filter((t) => hitTargetsMap.has(t.key)).map((t) => hitTargetsMap.get(t.key));
+  };
+
+  const nextTarget = targets.find((t) => !hitTargetsMap.has(t.key)) || finalTarget || null;
+  const refTpForDist = nextTarget?.price ?? finalTpNum;
+  const distanceToTpPct =
+    Number.isFinite(currentPrice) && Number.isFinite(refTpForDist) && currentPrice > 0
+      ? ((refTpForDist - currentPrice) / currentPrice) * 100 * (isLong ? 1 : -1)
+      : NaN;
+
+  const distanceToSlPct =
+    Number.isFinite(currentPrice) && Number.isFinite(slNum) && currentPrice > 0
+      ? ((currentPrice - slNum) / currentPrice) * 100 * (isLong ? 1 : -1)
+      : NaN;
+
+  const buildExtras = (forceFullProgress = false, overrideEffectiveAvg = NaN) => {
+    const hitBuys = extraBuys.filter((b) => hitBuysMap.has(b.key)).map((b) => hitBuysMap.get(b.key));
+    const filledBuys = buy1 ? [buy1, ...hitBuys] : [...hitBuys];
+    const computedAvg = filledBuys.length > 0 ? calcAveragePrice(filledBuys) : (Number.isFinite(entryNum) ? entryNum : NaN);
+    const effectiveAvg = Number.isFinite(overrideEffectiveAvg) && overrideEffectiveAvg > 0
+      ? overrideEffectiveAvg
+      : computedAvg;
+
+    const targetMarkers = [];
+    if (Number.isFinite(effectiveAvg) && Number.isFinite(finalTpNum) && finalTpNum !== effectiveAvg) {
+      const span = finalTpNum - effectiveAvg;
+      for (const t of targets) {
+        if (finalTarget && t.key === finalTarget.key) continue;
+        const pct = ((t.price - effectiveAvg) / span) * 100;
+        if (pct > 2 && pct < 98) {
+          targetMarkers.push({ key: t.key, label: t.shortLabel, pct });
+        }
+      }
+    }
+
+    let progressPct = null;
+    if (forceFullProgress) {
+      progressPct = 100;
+    } else if (Number.isFinite(currentPrice) && Number.isFinite(effectiveAvg) && Number.isFinite(finalTpNum) && finalTpNum !== effectiveAvg) {
+      const raw = isLong
+        ? ((currentPrice - effectiveAvg) / (finalTpNum - effectiveAvg)) * 100
+        : ((effectiveAvg - currentPrice) / (effectiveAvg - finalTpNum)) * 100;
+      progressPct = Math.max(0, Math.min(100, raw));
+    }
+
+    const pnlPct =
+      Number.isFinite(currentPrice) && Number.isFinite(effectiveAvg) && effectiveAvg > 0
+        ? ((currentPrice - effectiveAvg) / effectiveAvg) * 100 * (isLong ? 1 : -1)
+        : NaN;
+
+    return {
+      targets,
+      finalTarget,
+      nextTarget,
+      targetMarkers,
+      buys,
+      hasMultiBuy,
+      hitBuys,
+      filledBuys,
+      effectiveAvg,
+      planAvg,
+      isLong,
+      progressPct,
+      pnlPct,
+      distanceToTpPct,
+      distanceToSlPct
+    };
+  };
+
+  if (item?.StatusLocked === true) {
+    const lockedStatus = normalizeSignalStatus(item?.Status);
+    const lockedTab =
+      lockedStatus === 'Target Archived'
+        ? targetArchivedTab
+        : lockedStatus === 'Hit Stoploss'
+          ? targetSLTab
+          : 'Active';
+    return {
+      status: lockedStatus,
+      tab: lockedTab,
+      isArchived: lockedStatus === 'Target Archived',
+      isStoploss: lockedStatus === 'Hit Stoploss',
+      justArchived: false,
+      justHitSL: false,
+      hitPrice:
+        lockedStatus === 'Target Archived' || lockedStatus === 'Hit Stoploss'
+          ? Number.isFinite(currentPrice) ? currentPrice : null
+          : null,
+      hitAt: null,
+      hitReason: 'Manual',
+      hitTargetLabel: lockedStatus === 'Target Archived' ? (finalTarget?.label || 'TP') : null,
+      targetLevel: lockedStatus === 'Target Archived' ? finalTpNum : lockedStatus === 'Hit Stoploss' ? slNum : NaN,
+      hitTargets: getHitTargetsList(lockedStatus === 'Target Archived'),
+      ...buildExtras(lockedStatus === 'Target Archived' || lockedStatus === 'Hit Stoploss')
+    };
+  }
+
+  if (compatibleArchived) {
+    const recStatus = normalizeSignalStatus(archivedRecord.status);
+    const savedAvg = Number.isFinite(archivedRecord.effectiveAvg) && archivedRecord.effectiveAvg > 0
+      ? archivedRecord.effectiveAvg
+      : NaN;
+
+    if (recStatus === 'Target Archived') {
+      return {
+        status: 'Target Archived',
+        tab: targetArchivedTab,
+        isArchived: true,
+        isStoploss: false,
+        justArchived: false,
+        justHitSL: false,
+        hitPrice: archivedRecord.hitPrice,
+        hitAt: archivedRecord.hitAt,
+        hitReason: archivedRecord.hitReason || 'TP',
+        hitTargetLabel: archivedRecord.hitTargetLabel || finalTarget?.label || 'TP',
+        targetLevel: Number.isFinite(archivedRecord.targetLevel) ? archivedRecord.targetLevel : finalTpNum,
+        hitTargets: getHitTargetsList(true),
+        ...buildExtras(true, savedAvg)
+      };
+    }
+
+    if (autoMarkSL && recStatus === 'Hit Stoploss') {
+      return {
+        status: 'Hit Stoploss',
+        tab: targetSLTab,
+        isArchived: false,
+        isStoploss: true,
+        justArchived: false,
+        justHitSL: false,
+        hitPrice: archivedRecord.hitPrice,
+        hitAt: archivedRecord.hitAt,
+        hitReason: archivedRecord.hitReason || 'SL',
+        hitTargetLabel: null,
+        targetLevel: slNum,
+        hitTargets: getHitTargetsList(false),
+        ...buildExtras(true, savedAvg)
+      };
+    }
+  }
+
+  const manualLower = String(item?.Status || '').toLowerCase();
+  const buildManualResult = (fallbackPrice = NaN) => {
+    if (manualLower.includes('archived') || manualLower.includes('achieved')) {
+      return {
+        status: 'Target Archived',
+        tab: targetArchivedTab,
+        isArchived: true,
+        isStoploss: false,
+        justArchived: false,
+        justHitSL: false,
+        hitPrice: Number.isFinite(fallbackPrice) ? fallbackPrice : null,
+        hitAt: null,
+        hitReason: 'Manual',
+        hitTargetLabel: finalTarget?.label || 'TP',
+        targetLevel: finalTpNum,
+        hitTargets: getHitTargetsList(true),
+        ...buildExtras(true)
+      };
+    }
+    if (
+      manualLower.includes('stoploss') ||
+      manualLower.includes('stop loss') ||
+      manualLower.includes('cutloss') ||
+      manualLower.includes('cut loss') ||
+      manualLower === 'sl' ||
+      manualLower.includes('sl hit') ||
+      manualLower.includes('hit sl')
+    ) {
+      return {
+        status: 'Hit Stoploss',
+        tab: targetSLTab,
+        isArchived: false,
+        isStoploss: true,
+        justArchived: false,
+        justHitSL: false,
+        hitPrice: Number.isFinite(fallbackPrice) ? fallbackPrice : null,
+        hitAt: null,
+        hitReason: 'Manual',
+        hitTargetLabel: null,
+        targetLevel: slNum,
+        hitTargets: getHitTargetsList(false),
+        ...buildExtras(true)
+      };
+    }
+    return null;
+  };
+
+  if (!Number.isFinite(currentPrice)) {
+    const manual = buildManualResult(NaN);
+    if (manual) return manual;
+
+    return {
+      status: normalizeSignalStatus(item?.Status),
+      tab: baseTab,
+      isArchived: baseTab === 'Archived',
+      isStoploss: baseTab === 'Stoploss',
+      justArchived: false,
+      justHitSL: false,
+      hitPrice: null,
+      hitAt: null,
+      hitReason: null,
+      hitTargetLabel: null,
+      targetLevel: NaN,
+      hitTargets: getHitTargetsList(false),
+      ...buildExtras(false)
+    };
+  }
+
+  const hitTPResult = (hitPrice, hitAt) => ({
+    status: 'Target Archived',
+    tab: targetArchivedTab,
+    isArchived: true,
+    isStoploss: false,
+    justArchived: true,
+    justHitSL: false,
+    hitPrice,
+    hitAt,
+    hitReason: 'TP',
+    hitTargetLabel: finalTarget?.label || 'TP',
+    targetLevel: finalTpNum,
+    hitTargets: getHitTargetsList(true),
+    ...buildExtras(true)
+  });
+
+  const hitSLResult = (hitPrice, hitAt) => ({
+    status: 'Hit Stoploss',
+    tab: targetSLTab,
+    isArchived: false,
+    isStoploss: true,
+    justArchived: false,
+    justHitSL: true,
+    hitPrice,
+    hitAt,
+    hitReason: 'SL',
+    hitTargetLabel: null,
+    targetLevel: slNum,
+    hitTargets: getHitTargetsList(false),
+    ...buildExtras(true)
+  });
+
+  if (startSec && Array.isArray(quote?.rawCandles) && quote.rawCandles.length > 0) {
+    for (const c of quote.rawCandles) {
+      if (!Number.isFinite(c?.ts) || c.ts < startSec) continue;
+
+      const barTP =
+        autoArchiveTP &&
+        Number.isFinite(finalTpNum) &&
+        (isLong ? Number.isFinite(c.high) && c.high >= finalTpNum : Number.isFinite(c.low) && c.low <= finalTpNum);
+      const barSL =
+        autoMarkSL &&
+        Number.isFinite(slNum) &&
+        (isLong ? Number.isFinite(c.low) && c.low <= slNum : Number.isFinite(c.high) && c.high >= slNum);
+
+      if (barTP && barSL) {
+        const slCloser =
+          Number.isFinite(c.open)
+            ? Math.abs(c.open - slNum) <= Math.abs(c.open - finalTpNum)
+            : true;
+        if (slCloser) {
+          checkCandleBuys(c);
+          return hitSLResult(isLong ? c.low : c.high, c.ts * 1000);
+        }
+        checkCandleBuys(c, finalTpNum);
+        return hitTPResult(isLong ? c.high : c.low, c.ts * 1000);
+      }
+
+      if (barSL) {
+        checkCandleBuys(c);
+        return hitSLResult(isLong ? c.low : c.high, c.ts * 1000);
+      }
+      if (barTP) {
+        checkCandleBuys(c, finalTpNum);
+        return hitTPResult(isLong ? c.high : c.low, c.ts * 1000);
+      }
+
+      checkCandleBuys(c);
+    }
+  }
+
+  let candidateHigh = currentPrice;
+  let candidateLow = currentPrice;
+  if (!startSec && checkDayHighNoStart) {
+    if (Number.isFinite(quote?.dayHigh) && quote.dayHigh > candidateHigh) candidateHigh = quote.dayHigh;
+    if (Number.isFinite(quote?.dayLow) && quote.dayLow < candidateLow) candidateLow = quote.dayLow;
+  }
+
+  const tpHit =
+    autoArchiveTP && Number.isFinite(finalTpNum) && (isLong ? candidateHigh >= finalTpNum : candidateLow <= finalTpNum);
+  const slHit =
+    autoMarkSL && Number.isFinite(slNum) && (isLong ? candidateLow <= slNum : candidateHigh >= slNum);
+
+  const liveTimestamp = quote?.marketTime || Date.now();
+  const tpHitPrice = isLong ? Math.max(currentPrice, candidateHigh) : Math.min(currentPrice, candidateLow);
+  const slHitPrice = isLong ? Math.min(currentPrice, candidateLow) : Math.max(currentPrice, candidateHigh);
+
+  const checkLiveBuys = (useDayRange = true) => {
+    if (!hasMultiBuy || !Number.isFinite(entryNum)) return;
+    const ch = useDayRange ? candidateHigh : currentPrice;
+    const cl = useDayRange ? candidateLow : currentPrice;
+    for (const b of extraBuys) {
+      if (hitBuysMap.has(b.key)) continue;
+      const isBelowEntry = b.price < entryNum;
+      const hit = isBelowEntry ? cl <= b.price : ch >= b.price;
+      if (hit) markBuyHit(b, isBelowEntry ? cl : ch, liveTimestamp);
+    }
+  };
+
+  if (tpHit && slHit) {
+    const liveHitSL = isLong ? currentPrice <= slNum : currentPrice >= slNum;
+    const liveHitTP = isLong ? currentPrice >= finalTpNum : currentPrice <= finalTpNum;
+    if (liveHitSL) {
+      checkLiveBuys(true);
+      return hitSLResult(slHitPrice, liveTimestamp);
+    }
+    if (liveHitTP) {
+      checkLiveBuys(false);
+      return hitTPResult(tpHitPrice, liveTimestamp);
+    }
+    checkLiveBuys(true);
+    return hitSLResult(slHitPrice, liveTimestamp);
+  }
+
+  if (tpHit) {
+    // Hindari menandai Buy2/3 dari dayLow yang tidak diketahui urutannya bila sudah langsung hit TP
+    checkLiveBuys(false);
+    return hitTPResult(tpHitPrice, liveTimestamp);
+  }
+  if (slHit) {
+    checkLiveBuys(true);
+    return hitSLResult(slHitPrice, liveTimestamp);
+  }
+
+  checkLiveBuys(!startSec && checkDayHighNoStart ? true : false);
+
+  const manual = buildManualResult(currentPrice);
+  if (manual) return manual;
+
+  return {
+    status: normalizeSignalStatus(item?.Status),
+    tab: baseTab,
+    isArchived: baseTab === 'Archived',
+    isStoploss: baseTab === 'Stoploss',
+    justArchived: false,
+    justHitSL: false,
+    hitPrice: null,
+    hitAt: null,
+    hitReason: null,
+    hitTargetLabel: null,
+    targetLevel: NaN,
+    hitTargets: getHitTargetsList(false),
+    ...buildExtras(false)
+  };
+}
+
+export function calculateWinrateStats(evaluatedEntries = []) {
+  let winCount = 0;
+  let lossCount = 0;
+  let ongoingCount = 0;
+  let holdCount = 0;
+
+  const winReturns = [];
+  const lossReturns = [];
+  const closedReturns = [];
+
+  for (const entry of evaluatedEntries) {
+    const item = entry?.item;
+    const evalInfo = entry?.evalInfo;
+    if (!item || !evalInfo) continue;
+
+    const rawEntry = parsePrice(item.Entry);
+    const entryNum =
+      Number.isFinite(evalInfo.effectiveAvg) && evalInfo.effectiveAvg > 0
+        ? evalInfo.effectiveAvg
+        : rawEntry;
+    const tpNum = parsePrice(item.TP);
+    const slNum = parsePrice(item.SL);
+    const isLong =
+      typeof evalInfo.isLong === 'boolean'
+        ? evalInfo.isLong
+        : Number.isFinite(rawEntry) && Number.isFinite(tpNum)
+          ? tpNum >= rawEntry
+          : true;
+    const dir = isLong ? 1 : -1;
+
+    if (evalInfo.status === 'Target Archived') {
+      winCount++;
+      const refPrice = Number.isFinite(evalInfo.targetLevel)
+        ? evalInfo.targetLevel
+        : Number.isFinite(tpNum)
+          ? tpNum
+          : Number.isFinite(evalInfo.hitPrice)
+            ? evalInfo.hitPrice
+            : NaN;
+      if (Number.isFinite(entryNum) && entryNum > 0 && Number.isFinite(refPrice)) {
+        const ret = ((refPrice - entryNum) / entryNum) * 100 * dir;
+        winReturns.push(ret);
+        closedReturns.push(ret);
+      }
+    } else if (evalInfo.status === 'Hit Stoploss' || evalInfo.status === 'Stoploss Hit') {
+      lossCount++;
+      const refPrice = Number.isFinite(slNum) ? slNum : Number.isFinite(evalInfo.hitPrice) ? evalInfo.hitPrice : NaN;
+      if (Number.isFinite(entryNum) && entryNum > 0 && Number.isFinite(refPrice)) {
+        const ret = ((refPrice - entryNum) / entryNum) * 100 * dir;
+        lossReturns.push(ret);
+        closedReturns.push(ret);
+      }
+    } else if (evalInfo.status === 'Hold') {
+      holdCount++;
+    } else {
+      ongoingCount++;
+    }
+  }
+
+  const activeCount = ongoingCount + holdCount;
+  const totalSignals = winCount + lossCount + activeCount;
+  const totalClosed = winCount + lossCount;
+  const winRatePct = totalClosed > 0 ? (winCount / totalClosed) * 100 : null;
+  const lossRatePct = totalClosed > 0 ? (lossCount / totalClosed) * 100 : null;
+
+  const avg = (arr) => (arr.length > 0 ? arr.reduce((a, b) => a + b, 0) / arr.length : null);
+  const avgWinPct = avg(winReturns);
+  const avgLossPct = avg(lossReturns);
+  const netReturnPct = closedReturns.length > 0 ? closedReturns.reduce((a, b) => a + b, 0) : null;
+  const expectancyPct = closedReturns.length > 0 ? avg(closedReturns) : null;
+
+  let profitFactor = null;
+  if (closedReturns.length > 0) {
+    let grossProfit = 0;
+    let grossLoss = 0;
+    for (const r of closedReturns) {
+      if (r > 0) grossProfit += r;
+      else if (r < 0) grossLoss += Math.abs(r);
+    }
+    if (grossLoss > 0) {
+      profitFactor = grossProfit / grossLoss;
+    } else if (grossProfit > 0) {
+      profitFactor = Infinity;
+    }
+  }
+
+  return {
+    winCount,
+    lossCount,
+    ongoingCount,
+    holdCount,
+    activeCount,
+    totalSignals,
+    totalClosed,
+    winRatePct,
+    lossRatePct,
+    avgWinPct,
+    avgLossPct,
+    netReturnPct,
+    expectancyPct,
+    profitFactor
+  };
+}
+
+/**
+ * Generator OHLCV simulasi deterministik untuk Mode Demo (sebelum Cloudflare Worker dipasang).
+ */
+export function buildDemoChartData(symbol, entryNum, tpNum, slNum, demoQuote, range = '1mo', interval = '1d') {
+  const intraday = isIntradayInterval(interval);
+  const countMap = { '1d': 42, '5d': 55, '1mo': 24, '3mo': 65, '6mo': 125, '1y': 245 };
+  const count = countMap[range] || 24;
+
+  // Seed deterministik dari nama simbol
+  let seed = 0;
+  for (let i = 0; i < symbol.length; i++) seed = (seed * 31 + symbol.charCodeAt(i)) >>> 0;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+
+  const targetClose = Number.isFinite(demoQuote?.price)
+    ? demoQuote.price
+    : Number.isFinite(entryNum)
+      ? entryNum * 1.01
+      : 1000;
+
+  const baseAnchor = Number.isFinite(entryNum) ? entryNum : targetClose * 0.96;
+  const stepVol = intraday ? 0.008 : 0.022;
+
+  const series = [];
+  let prev = baseAnchor * (0.94 + rand() * 0.06);
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const stepSec =
+    interval === '5m' ? 300 : interval === '15m' ? 900 : 86400;
+
+  const points = [];
+  for (let i = count - 1; i >= 0; i--) {
+    const tSec = nowSec - i * stepSec;
+    points.push(tSec);
+  }
+
+  // Pastikan tanggal harian unik
+  const usedDates = new Set();
+  for (let i = 0; i < points.length; i++) {
+    const progress = (i + 1) / points.length;
+    const noise = (rand() - 0.48) * 2 * stepVol;
+    const drift = (targetClose - prev) * (progress * 0.32 + 0.06);
+    const open = prev;
+    let close = i === points.length - 1 ? targetClose : Math.max(1, prev + drift + prev * noise);
+    const wickUp = Math.max(open, close) * (rand() * stepVol * 0.65);
+    const wickDown = Math.min(open, close) * (rand() * stepVol * 0.65);
+    const high = Math.max(open, close) + wickUp;
+    const low = Math.max(1, Math.min(open, close) - wickDown);
+
+    // Pembulatan IDR agar rapi
+    const roundVal = (v) =>
+      demoQuote?.currency === 'IDR' || targetClose >= 100 ? Math.round(v) : Number(v.toFixed(2));
+
+    let timeVal;
+    if (intraday) {
+      timeVal = points[i];
+    } else {
+      const dateStr = formatDateInOffset(points[i], 7 * 3600);
+      if (usedDates.has(dateStr)) continue;
+      usedDates.add(dateStr);
+      timeVal = dateStr;
+    }
+
+    const rOpen = roundVal(open);
+    const rClose = roundVal(close);
+    const rHigh = Math.max(rOpen, rClose, roundVal(high));
+    const rLow = Math.min(rOpen, rClose, roundVal(low));
+    const vol = Math.round((demoQuote?.volume || 10000000) / Math.max(1, count * 0.5) * (0.4 + rand() * 1.4));
+
+    series.push({
+      time: timeVal,
+      open: rOpen,
+      high: rHigh,
+      low: rLow,
+      close: rClose,
+      volume: vol
+    });
+    prev = rClose;
+  }
+
+  const candles = series.map(({ time, open, high, low, close }) => ({ time, open, high, low, close }));
+  const volume = series.map((s) => ({
+    time: s.time,
+    value: s.volume,
+    color: s.close >= s.open ? 'rgba(16, 185, 129, 0.45)' : 'rgba(239, 68, 68, 0.45)'
+  }));
+
+  const prevClose = Number.isFinite(demoQuote?.previousClose)
+    ? demoQuote.previousClose
+    : candles.length >= 2
+      ? candles[candles.length - 2].close
+      : targetClose;
+
+  const change = targetClose - prevClose;
+  const changePct = prevClose > 0 ? (change / prevClose) * 100 : 0;
+
+  return {
+    candles,
+    volume,
+    quote: {
+      symbol,
+      currency: demoQuote?.currency || 'IDR',
+      price: targetClose,
+      previousClose: prevClose,
+      change,
+      changePct,
+      dayHigh: demoQuote?.dayHigh ?? Math.max(targetClose, candles[candles.length - 1]?.high || targetClose),
+      dayLow: demoQuote?.dayLow ?? Math.min(targetClose, candles[candles.length - 1]?.low || targetClose),
+      volume: demoQuote?.volume ?? 0,
+      marketTime: Date.now(),
+      hasDailyPrevClose: true,
+      dailyPrevCloseSource: 'demo',
+      dailyPrevCloseVerified: true,
+      isDemo: true,
+      rawCandles: []
+    }
+  };
+}
+
+export function parseCSV(text) {
+  const source = String(text ?? '').replace(/^\uFEFF/, '');
+  const rows = [];
+  let row = [];
+  let field = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < source.length; i++) {
+    const char = source[i];
+    const next = source[i + 1];
+
+    if (inQuotes) {
+      if (char === '"' && next === '"') {
+        field += '"';
+        i++;
+      } else if (char === '"') {
+        inQuotes = false;
+      } else {
+        field += char;
+      }
+    } else if (char === '"') {
+      inQuotes = true;
+    } else if (char === ',') {
+      row.push(field.trim());
+      field = '';
+    } else if (char === '\r' && next === '\n') {
+      row.push(field.trim());
+      if (row.some((cell) => cell !== '')) rows.push(row);
+      row = [];
+      field = '';
+      i++;
+    } else if (char === '\n' || char === '\r') {
+      row.push(field.trim());
+      if (row.some((cell) => cell !== '')) rows.push(row);
+      row = [];
+      field = '';
+    } else {
+      field += char;
+    }
+  }
+
+  row.push(field.trim());
+  if (row.some((cell) => cell !== '')) rows.push(row);
+  return rows;
+}
+
+export function normalizeSheetHeader(header) {
+  return String(header ?? '')
+    .replace(/^\uFEFF/, '')
+    .replace(/\u00a0/g, ' ')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const SHEET_HEADER_ALIASES = {
+  id: ['id', 'signal_id', 'signal id', 'signalid', 'kode sinyal'],
+  tab: ['tab', 'category', 'kategori'],
+  ticker: ['ticker', 'emiten', 'kode', 'kode saham', 'stock'],
+  yahooSymbol: ['yahoosymbol', 'yahoo_symbol', 'yahoo symbol', 'symbol', 'simbol', 'tvsymbol'],
+  market: ['market', 'bursa', 'exchange'],
+  entry: ['entry', 'buy', 'buy1', 'buy 1', 'buy_1', 'entry1', 'entry 1', 'entry price', 'entry_price', 'harga beli', 'buy area'],
+  buy1Label: ['buy1label', 'buy1_label', 'buy1 label', 'buy 1 label', 'label buy1', 'label buy 1', 'entrylabel', 'entry_label', 'entry label'],
+  buy2: ['buy2', 'buy 2', 'buy_2', 'entry2', 'entry 2', 'entry_2', 'avg2', 'avg 2', 'harga beli 2', 'beli 2'],
+  buy2Label: ['buy2label', 'buy2_label', 'buy2 label', 'buy 2 label', 'label buy2', 'label buy 2', 'entry2label', 'entry 2 label'],
+  buy3: ['buy3', 'buy 3', 'buy_3', 'entry3', 'entry 3', 'entry_3', 'avg3', 'avg 3', 'harga beli 3', 'beli 3'],
+  buy3Label: ['buy3label', 'buy3_label', 'buy3 label', 'buy 3 label', 'label buy3', 'label buy 3', 'entry3label', 'entry 3 label'],
+  tp: ['tp', 'take profit', 'takeprofit', 'take_profit', 'target', 'target price', 'target_price', 'tp1', 'tp 1', 'target 1'],
+  tpLabel: ['tplabel', 'tp_label', 'tp1label', 'tp1_label', 'tp1 label', 'label tp1', 'label tp 1', 'target 1 label', 'target1label'],
+  tp2: ['tp2', 'tp 2', 'tp_2', 'target 2', 'target2', 'target_2', 'target price 2', 'take profit 2', 'take_profit_2'],
+  tp2Label: ['tp2label', 'tp2_label', 'tp2 label', 'tp 2 label', 'label tp2', 'label tp 2', 'target 2 label', 'target2label'],
+  tp3: ['tp3', 'tp 3', 'tp_3', 'target 3', 'target3', 'target_3', 'target price 3', 'take profit 3', 'take_profit_3'],
+  tp3Label: ['tp3label', 'tp3_label', 'tp3 label', 'tp 3 label', 'label tp3', 'label tp 3', 'target 3 label', 'target3label'],
+  sl: ['sl', 'stop loss', 'stoploss', 'stop_loss', 'cut loss', 'cutloss'],
+  startDate: ['startdate', 'start_date', 'start date', 'tanggal', 'tgl', 'date_start', 'created_at', 'created at'],
+  period: ['period', 'periode', 'date', 'masa berlaku'],
+  status: ['status', 'state'],
+  statusLocked: ['statuslocked', 'status_locked', 'lock_status', 'manual_status'],
+  logoUrl: ['logourl', 'logo', 'logo_url', 'logo url'],
+  analysis: ['analysis', 'analisis', 'note', 'catatan', 'keterangan'],
+  actionUrl: ['actionurl', 'action_url', 'action url', 'buyurl', 'buy_url', 'link', 'url']
+};
+
+export function hasSignalHeader(headerRow) {
+  if (!Array.isArray(headerRow) || headerRow.length === 0) return false;
+  const headers = headerRow.map(normalizeSheetHeader);
+  const has = (list) => list.some((name) => headers.includes(name));
+  const hasIdentifier = has(SHEET_HEADER_ALIASES.ticker) || has(SHEET_HEADER_ALIASES.yahooSymbol);
+  const hasPlanCol =
+    has(SHEET_HEADER_ALIASES.entry) ||
+    has(SHEET_HEADER_ALIASES.tp) ||
+    has(SHEET_HEADER_ALIASES.sl) ||
+    has(SHEET_HEADER_ALIASES.status);
+  return hasIdentifier && hasPlanCol;
+}
+
+export function normalizeRows(rows) {
+  if (!Array.isArray(rows) || rows.length < 2 || !hasSignalHeader(rows[0])) return [];
+  const headers = rows[0].map(normalizeSheetHeader);
+
+  const getVal = (arr, names) => {
+    for (const name of names) {
+      const idx = headers.indexOf(name);
+      if (idx !== -1 && arr[idx] !== undefined) return String(arr[idx]).trim();
+    }
+    return '';
+  };
+
+  const usedIds = new Map();
+  const normalized = [];
+
+  for (const cols of rows.slice(1)) {
+    const rawTicker = getVal(cols, SHEET_HEADER_ALIASES.ticker);
+    const rawYahoo = getVal(cols, SHEET_HEADER_ALIASES.yahooSymbol);
+    const ticker = rawTicker
+      ? rawTicker.toUpperCase()
+      : rawYahoo.replace(/\.JK$/i, '').replace(/^IDX:/i, '').toUpperCase();
+
+    if (!ticker && !rawYahoo) continue;
+
+    const entry = getVal(cols, SHEET_HEADER_ALIASES.entry);
+    const tp = getVal(cols, SHEET_HEADER_ALIASES.tp);
+    const sl = getVal(cols, SHEET_HEADER_ALIASES.sl);
+    const startDate = getVal(cols, SHEET_HEADER_ALIASES.startDate);
+    const explicitId = getVal(cols, SHEET_HEADER_ALIASES.id);
+
+    const symKey = (rawYahoo || ticker).toUpperCase().replace(/\s+/g, '');
+    const baseId = explicitId
+      ? `sheet_id_${explicitId}`
+      : `sheet_${symKey}|${normalizePriceKey(entry)}|${normalizePriceKey(tp)}|${normalizePriceKey(sl)}|${normalizeStartDateKey(startDate)}`;
+
+    const seenCount = (usedIds.get(baseId) || 0) + 1;
+    usedIds.set(baseId, seenCount);
+    const id = seenCount === 1 ? baseId : `${baseId}#${seenCount}`;
+
+    const market = getVal(cols, SHEET_HEADER_ALIASES.market);
+    const rawLogo = getVal(cols, SHEET_HEADER_ALIASES.logoUrl);
+    const resolvedLogo = resolveTickerLogo({
+      Ticker: ticker,
+      YahooSymbol: rawYahoo,
+      Market: market,
+      LogoURL: rawLogo
+    }).src;
+
+    normalized.push({
+      id,
+      isFromSheet: true,
+      Tab: getVal(cols, SHEET_HEADER_ALIASES.tab) || 'Active',
+      Ticker: ticker,
+      YahooSymbol: rawYahoo,
+      Market: market,
+      Entry: entry,
+      Buy1Label: getVal(cols, SHEET_HEADER_ALIASES.buy1Label),
+      Buy2: getVal(cols, SHEET_HEADER_ALIASES.buy2),
+      Buy2Label: getVal(cols, SHEET_HEADER_ALIASES.buy2Label),
+      Buy3: getVal(cols, SHEET_HEADER_ALIASES.buy3),
+      Buy3Label: getVal(cols, SHEET_HEADER_ALIASES.buy3Label),
+      TP: tp,
+      TP1Label: getVal(cols, SHEET_HEADER_ALIASES.tpLabel),
+      TP2: getVal(cols, SHEET_HEADER_ALIASES.tp2),
+      TP2Label: getVal(cols, SHEET_HEADER_ALIASES.tp2Label),
+      TP3: getVal(cols, SHEET_HEADER_ALIASES.tp3),
+      TP3Label: getVal(cols, SHEET_HEADER_ALIASES.tp3Label),
+      SL: sl,
+      StartDate: startDate,
+      Period: getVal(cols, SHEET_HEADER_ALIASES.period),
+      Status: normalizeSignalStatus(getVal(cols, SHEET_HEADER_ALIASES.status)),
+      StatusLocked: ['true', '1', 'yes', 'ya', 'lock'].includes(getVal(cols, SHEET_HEADER_ALIASES.statusLocked).toLowerCase()),
+      LogoURL: resolvedLogo,
+      Analysis: getVal(cols, SHEET_HEADER_ALIASES.analysis),
+      ActionURL: getVal(cols, SHEET_HEADER_ALIASES.actionUrl)
+    });
+  }
+
+  return normalized;
+}

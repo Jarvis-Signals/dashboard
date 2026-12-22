@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Generator Ikon PWA — Folk Trader</title>
+  <style>
+    body {
+      font-family: system-ui, sans-serif;
+      background: #0b0f19;
+      color: #f1f5f9;
+      padding: 24px;
+      max-width: 860px;
+      margin: 0 auto;
+    }
+    h1 { font-size: 1.25rem; margin-bottom: 6px; }
+    p { color: #94a3b8; font-size: 0.9rem; margin-bottom: 16px; }
+    .controls {
+      background: #161f33;
+      border: 1px solid #263248;
+      border-radius: 12px;
+      padding: 14px 16px;
+      margin-bottom: 20px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 14px;
+    }
+    .controls label {
+      font-size: 0.85rem;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      cursor: pointer;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 16px;
+    }
+    .card {
+      background: #161f33;
+      border: 1px solid #263248;
+      border-radius: 12px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+    canvas {
+      width: 112px;
+      height: 112px;
+      background: #ffffff;
+      border: 1px solid #263248;
+      border-radius: 6px;
+    }
+    .label { font-size: 0.8rem; font-weight: 600; text-align: center; }
+    .meta { font-size: 0.72rem; color: #94a3b8; text-align: center; }
+    button {
+      width: 100%;
+      border: none;
+      border-radius: 6px;
+      background: #0d5c33;
+      color: #fff;
+      font-weight: 600;
+      padding: 8px 12px;
+      cursor: pointer;
+    }
+    button:hover { background: #10703e; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+  </style>
+</head>
+<body>
+  <h1>Generator Ikon PWA — Folk Trader</h1>
+  <p>Pilih gambar logo baru jika sewaktu-waktu ingin mengganti isi folder <strong><code>icons/</code></strong> dan <strong><code>assets/logo.png</code></strong>.</p>
+
+  <div class="controls">
+    <input id="fileInput" type="file" accept="image/*" />
+    <label>
+      <input id="autoTrim" type="checkbox" checked />
+      Rapikan &amp; pusatkan margin putih otomatis
+    </label>
+  </div>
+
+  <div id="grid" class="grid"></div>
+
+  <script>
+    const ICONS = [
+      { file: 'apple-touch-icon.png', size: 180, mode: 'standard', note: 'iOS Safari (180×180)' },
+      { file: 'icon-192.png', size: 192, mode: 'standard', note: 'Android / Chrome (192×192)' },
+      { file: 'icon-512.png', size: 512, mode: 'standard', note: 'Splash / Install (512×512)' },
+      { file: 'icon-maskable-512.png', size: 512, mode: 'maskable', note: 'Adaptive safe zone 80%' },
+      { file: 'logo.png', size: 512, mode: 'logo', note: 'Header / Footer / Favicon' }
+    ];
+
+    const fileInput = document.getElementById('fileInput');
+    const autoTrim = document.getElementById('autoTrim');
+    const grid = document.getElementById('grid');
+
+    let sourceImage = null;
+    let sourceBounds = null;
+    const entries = [];
+
+    function detectContentBounds(img) {
+      const temp = document.createElement('canvas');
+      temp.width = img.naturalWidth;
+      temp.height = img.naturalHeight;
+      const ctx = temp.getContext('2d', { willReadFrequently: true });
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, temp.width, temp.height);
+      ctx.drawImage(img, 0, 0);
+
+      const { data, width, height } = ctx.getImageData(0, 0, temp.width, temp.height);
+      let minX = width, minY = height, maxX = 0, maxY = 0;
+
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+          const i = (y * width + x) * 4;
+          const r = data[i], g = data[i + 1], b = data[i + 2];
+          if (r < 245 || g < 245 || b < 245) {
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+          }
+        }
+      }
+
+      if (minX > maxX || minY > maxY) {
+        return { x: 0, y: 0, w: width, h: height };
+      }
+
+      return { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 };
+    }
+
+    function renderAll() {
+      entries.forEach(({ canvas, btn, spec }) => {
+        canvas.width = spec.size;
+        canvas.height = spec.size;
+        const ctx = canvas.getContext('2d');
+
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, spec.size, spec.size);
+
+        if (!sourceImage) {
+          btn.disabled = true;
+          return;
+        }
+
+        const bounds = autoTrim.checked
+          ? sourceBounds
+          : { x: 0, y: 0, w: sourceImage.naturalWidth, h: sourceImage.naturalHeight };
+
+        let scale;
+        if (spec.mode === 'maskable') {
+          const safeRadius = spec.size * 0.36;
+          scale = (safeRadius * 2) / Math.hypot(bounds.w, bounds.h);
+        } else if (spec.mode === 'logo') {
+          scale = (spec.size * 0.84) / Math.max(bounds.w, bounds.h);
+        } else {
+          scale = (spec.size * 0.76) / Math.max(bounds.w, bounds.h);
+        }
+
+        const dw = bounds.w * scale;
+        const dh = bounds.h * scale;
+        const dx = (spec.size - dw) / 2;
+        const dy = (spec.size - dh) / 2;
+
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(sourceImage, bounds.x, bounds.y, bounds.w, bounds.h, dx, dy, dw, dh);
+        btn.disabled = false;
+      });
+    }
+
+    ICONS.forEach((spec) => {
+      const card = document.createElement('div');
+      card.className = 'card';
+
+      const canvas = document.createElement('canvas');
+      const label = document.createElement('div');
+      label.className = 'label';
+      label.textContent = spec.file;
+
+      const meta = document.createElement('div');
+      meta.className = 'meta';
+      meta.textContent = spec.note;
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = 'Unduh PNG';
+      btn.disabled = true;
+      btn.addEventListener('click', () => {
+        canvas.toBlob((blob) => {
+          if (!blob) return;
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = spec.file;
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        }, 'image/png');
+      });
+
+      card.append(canvas, label, meta, btn);
+      grid.appendChild(card);
+      entries.push({ canvas, btn, spec });
+    });
+
+    fileInput.addEventListener('change', () => {
+      const file = fileInput.files?.[0];
+      if (!file) return;
+
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        sourceImage = img;
+        sourceBounds = detectContentBounds(img);
+        renderAll();
+        URL.revokeObjectURL(url);
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        alert('Gagal membaca file gambar. Pastikan file berupa PNG/JPG yang valid.');
+      };
+      img.src = url;
+    });
+
+    autoTrim.addEventListener('change', renderAll);
+    renderAll();
+  </script>
+</body>
+</html>

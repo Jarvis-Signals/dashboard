@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="description" content="Daily Trading Ideas oleh Folk Trader — data harga & chart Yahoo Finance dengan pemisahan tab Archived (Target Archived), tab Stoploss (Hit Stoploss), dan statistik Winrate." />
+  <meta name="theme-color" content="#111827" id="themeColorMeta" />
+  <meta name="color-scheme" content="dark light" />
+  <meta name="format-detection" content="telephone=no" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Trading Ideas" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/png" href="./assets/logo.png" />
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+  <title>Daily Trading Ideas — Folk Trader</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./css/styles.css" />
+  <script type="module" src="./js/app.js"></script>
+</head>
+<body>
+  <main class="widget" aria-label="Daily Trading Ideas Widget">
+    <div class="widget-top">
+      <header class="widget-header">
+        <div class="header-logo-wrap">
+          <img src="./assets/logo.png" alt="Logo Folk Trader" class="brand-logo" width="30" height="30" />
+        </div>
+        <h1 class="header-title">Daily Trading Ideas</h1>
+        <div class="header-actions">
+          <button id="addSignalBtn" type="button" class="icon-btn icon-btn--accent admin-only" title="Buat Target Sinyal Baru" aria-label="Buat Target Sinyal Baru" hidden>
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+              <path d="M12 5v14M5 12h14" />
+            </svg>
+          </button>
+          <button id="installBtn" type="button" class="icon-btn icon-btn--install" title="Pasang sebagai Aplikasi" aria-label="Pasang sebagai Aplikasi" hidden>
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3v12m0 0l-4-4m4 4l4-4" />
+              <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+            </svg>
+          </button>
+                    <a id="idxLinkBtn" href="./idx-indeks.html" class="icon-btn icon-btn--calc" title="Ringkasan Indeks IDX" aria-label="Buka Ringkasan Indeks IDX">
+            <span class="calc-link-label">IDX</span>
+          </a>
+          <a id="calcLinkBtn" href="./kalkulator.html" class="icon-btn icon-btn--calc" title="Kalkulator Saham" aria-label="Buka Kalkulator Saham">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect width="16" height="20" x="4" y="2" rx="2" />
+              <line x1="8" x2="16" y1="6" y2="6" />
+              <line x1="16" x2="16" y1="14" y2="18" />
+              <path d="M16 10h.01M12 10h.01M8 10h.01M12 14h.01M8 14h.01M12 18h.01M8 18h.01" />
+            </svg>
+            <span class="calc-link-label">Kalkulator</span>
+          </a>
+          <button id="refreshBtn" type="button" class="icon-btn" title="Refresh harga Yahoo Finance" aria-label="Refresh">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+              <path d="M2 12a9 9 0 0 0 9 9c2.39 0 4.68-.94 6.4-2.6l-1.5-1.5A6.7 6.7 0 0 1 11 19c-6.24 0-9.36-7.54-4.95-11.95S18 5.77 18 12h-3l4 4h.1l3.9-4h-3a9 9 0 0 0-18 0" />
+            </svg>
+          </button>
+          <button id="disclaimerBtn" type="button" class="icon-btn warning" title="Disclaimer" aria-label="Disclaimer">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+              <path d="M13 14h-2V9h2m0 9h-2v-2h2M1 21h22L12 2z" />
+            </svg>
+          </button>
+          <button id="themeBtn" type="button" class="icon-btn" title="Ganti Tema Gelap/Terang" aria-label="Ganti Tema">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="4"></circle>
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <div id="statusStrip" class="status-strip">
+        <span class="status-message"><span class="dot"></span><span id="statusText">Memuat data Yahoo Finance...</span></span>
+        <span id="lastUpdated" class="status-time">-</span>
+      </div>
+
+      <div id="updateBanner" class="update-banner" role="status" aria-live="polite" hidden>
+        <span>Versi baru aplikasi tersedia.</span>
+        <div class="update-banner-actions">
+          <button id="reloadAppBtn" type="button" class="update-btn">Muat Ulang</button>
+          <button id="dismissUpdateBtn" type="button" class="update-dismiss" aria-label="Tutup pemberitahuan">✕</button>
+        </div>
+      </div>
+
+      <nav class="tabs-bar" aria-label="Kategori trading ideas">
+        <div class="tabs-group">
+          <button type="button" class="tab-btn active" data-tab="Active">
+            Active <span id="countActive" class="tab-count">0</span>
+          </button>
+          <button type="button" class="tab-btn tab-btn--tp" data-tab="Archived">
+            Archived <span id="countArchived" class="tab-count">0</span>
+          </button>
+          <button type="button" class="tab-btn tab-btn--sl" data-tab="Stoploss">
+            Stoploss <span id="countStoploss" class="tab-count">0</span>
+          </button>
+        </div>
+        <button id="starFilterBtn" type="button" class="star-filter-btn" title="Tampilkan Watchlist saja">
+          ★ Watchlist
+        </button>
+      </nav>
+
+      <div id="activeSubfilter" class="subfilter-bar" role="group" aria-label="Filter status sinyal aktif">
+        <button type="button" class="subfilter-chip active" data-subfilter="all">Semua <span id="subCountAll">0</span></button>
+        <button type="button" class="subfilter-chip" data-subfilter="Ongoing">Ongoing <span id="subCountOngoing">0</span></button>
+        <button type="button" class="subfilter-chip" data-subfilter="Hold">Hold <span id="subCountHold">0</span></button>
+      </div>
+    </div>
+
+    <section id="winratePanel" class="winrate-panel" aria-label="Statistik Winrate Hit Archived dan Stoploss" aria-live="polite"></section>
+
+    <section id="cardsContainer" class="cards-scroll" aria-live="polite">
+      <div class="state-box">Mengambil harga terbaru Yahoo Finance...</div>
+    </section>
+
+    <footer class="widget-footer">
+      <div class="footer-brand">
+        <span class="footer-logo-wrap" aria-hidden="true">
+          <img src="./assets/logo.png" alt="" class="brand-logo" width="20" height="20" />
+        </span>
+        <span class="footer-credit">build by <strong>Folk Trader</strong> @2026</span>
+      </div>
+    </footer>
+  </main>
+
+  <!-- Modal Tambah Sinyal / Target Price Baru -->
+  <div id="addSignalModal" class="modal-backdrop admin-only" role="dialog" aria-modal="true" aria-labelledby="addSignalTitle" hidden>
+    <div class="modal modal--wide">
+      <div class="modal-head-row">
+        <h3 id="addSignalTitle" class="modal-title-primary">Buat Target Sinyal</h3>
+        <button id="closeAddSignalBtn" type="button" class="icon-btn" aria-label="Tutup form">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <path d="M18 6L6 18M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+      <p class="modal-sub">
+        Sinyal tersimpan di perangkat ini. Saat harga Yahoo Finance menyentuh <strong>Take Profit</strong>, status otomatis berubah menjadi <strong>Target Archived</strong> dan pindah ke tab <strong>Archived</strong>. Saat menyentuh <strong>Stop Loss</strong>, status berubah menjadi <strong>Hit Stoploss</strong> dan pindah ke tab <strong>Stoploss</strong>.
+      </p>
+      <form id="addSignalForm" class="signal-form">
+        <input type="hidden" id="inputEditId" name="editId" value="" />
+
+        <div class="form-row-2">
+          <label class="form-field">
+            <span>Ticker</span>
+            <input type="text" id="inputTicker" name="ticker" placeholder="BBCA" maxlength="20" required autocomplete="off" />
+          </label>
+          <label class="form-field">
+            <span>Pasar / Simbol</span>
+            <select id="inputMarket" name="market">
+              <option value="IDX" selected>IDX (.JK otomatis)</option>
+              <option value="RAW">Global (US / Crypto / Forex)</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="form-row-3">
+          <label class="form-field">
+            <span>Entry</span>
+            <input type="number" id="inputEntry" name="entry" placeholder="2300" step="any" min="0.0001" required />
+          </label>
+          <label class="form-field">
+            <span>TP 1 (Utama)</span>
+            <input type="number" id="inputTP" name="tp" placeholder="2390" step="any" min="0.0001" required />
+          </label>
+          <label class="form-field">
+            <span>Stop Loss (SL)</span>
+            <input type="number" id="inputSL" name="sl" placeholder="2270" step="any" min="0.0001" />
+          </label>
+        </div>
+
+        <!-- Buy Tambahan / Averaging Down (Opsional) -->
+        <div class="extra-tp-section extra-buy-section">
+          <div class="extra-tp-head">
+            <span>Buy 2 &amp; 3 / Averaging Down (Opsional)</span>
+            <div class="extra-tp-triggers">
+              <button type="button" id="toggleBuy2Btn" class="extra-tp-add-btn">+ Buy 2</button>
+              <button type="button" id="toggleBuy3Btn" class="extra-tp-add-btn">+ Buy 3</button>
+            </div>
+          </div>
+
+          <div id="buy2Row" class="extra-tp-row" hidden>
+            <input type="text" id="inputBuy2Label" name="buy2Label" placeholder="Label (mis. Buy 2 Support)" maxlength="24" aria-label="Label Buy 2" />
+            <input type="number" id="inputBuy2" name="buy2" placeholder="Harga Buy 2" step="any" min="0.0001" aria-label="Harga Buy 2" />
+            <button type="button" class="icon-btn extra-buy-remove-btn" data-remove-buy="2" title="Hapus Buy 2" aria-label="Hapus Buy 2">✕</button>
+          </div>
+
+          <div id="buy3Row" class="extra-tp-row" hidden>
+            <input type="text" id="inputBuy3Label" name="buy3Label" placeholder="Label (mis. Buy 3 Bottom)" maxlength="24" aria-label="Label Buy 3" />
+            <input type="number" id="inputBuy3" name="buy3" placeholder="Harga Buy 3" step="any" min="0.0001" aria-label="Harga Buy 3" />
+            <button type="button" class="icon-btn extra-buy-remove-btn" data-remove-buy="3" title="Hapus Buy 3" aria-label="Hapus Buy 3">✕</button>
+          </div>
+        </div>
+
+        <label class="form-field">
+          <span>Label TP 1 (opsional)</span>
+          <input type="text" id="inputTP1Label" name="tp1Label" placeholder="TP 1 (default)" maxlength="24" />
+        </label>
+
+        <!-- Target Tambahan Fleksibel -->
+        <div class="extra-tp-section">
+          <div class="extra-tp-head">
+            <span>Target 2 &amp; 3 (Opsional &amp; Fleksibel)</span>
+            <div class="extra-tp-triggers">
+              <button type="button" id="toggleTP2Btn" class="extra-tp-add-btn">+ Target 2</button>
+              <button type="button" id="toggleTP3Btn" class="extra-tp-add-btn">+ Target 3</button>
+            </div>
+          </div>
+
+          <div id="tp2Row" class="extra-tp-row" hidden>
+            <input type="text" id="inputTP2Label" name="tp2Label" placeholder="Label (mis. TP 2 Resist)" maxlength="24" aria-label="Label Target 2" />
+            <input type="number" id="inputTP2" name="tp2" placeholder="Harga TP 2" step="any" min="0.0001" aria-label="Harga Target 2" />
+            <button type="button" class="icon-btn extra-tp-remove-btn" data-remove-tp="2" title="Hapus Target 2" aria-label="Hapus Target 2">✕</button>
+          </div>
+
+          <div id="tp3Row" class="extra-tp-row" hidden>
+            <input type="text" id="inputTP3Label" name="tp3Label" placeholder="Label (mis. TP 3 Swing)" maxlength="24" aria-label="Label Target 3" />
+            <input type="number" id="inputTP3" name="tp3" placeholder="Harga TP 3" step="any" min="0.0001" aria-label="Harga Target 3" />
+            <button type="button" class="icon-btn extra-tp-remove-btn" data-remove-tp="3" title="Hapus Target 3" aria-label="Hapus Target 3">✕</button>
+          </div>
+        </div>
+
+        <div class="form-row-2">
+          <label class="form-field">
+            <span>Status Sinyal</span>
+            <select id="inputStatus" name="status">
+              <option value="Ongoing">Ongoing</option>
+              <option value="Hold">Hold</option>
+              <option value="Hit Stoploss">Hit Stoploss</option>
+              <option value="Target Archived">Target Archived</option>
+            </select>
+          </label>
+          <label class="form-field">
+            <span>Periode (opsional)</span>
+            <input type="text" id="inputPeriod" name="period" placeholder="20 Des 2026 - 20 Jan 2027" maxlength="60" />
+          </label>
+        </div>
+
+        <label class="status-lock-check">
+          <input type="checkbox" id="inputStatusLocked" name="statusLocked" />
+          <span>Kunci status manual (jangan ubah otomatis oleh harga TP/SL)</span>
+        </label>
+
+        <label class="form-field">
+          <span>Catatan Analisis (opsional)</span>
+          <textarea id="inputAnalysis" name="analysis" rows="2" placeholder="Alasan entry, support/resistance, volume..."></textarea>
+        </label>
+
+        <div class="form-actions">
+          <button type="button" id="resetOverrideBtn" class="btn-retry" hidden>Reset ke Asli</button>
+          <button type="button" id="cancelAddSignalBtn" class="btn-retry">Batal</button>
+          <button type="submit" id="submitSignalBtn" class="btn-buy">Simpan &amp; Pantau Harga</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal Disclaimer -->
+  <div id="disclaimerModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="disclaimerTitle">
+    <div class="modal">
+      <h3 id="disclaimerTitle">Disclaimer</h3>
+      <p>
+        Informasi di widget ini hanya bertujuan untuk referensi dan edukasi, bukan merupakan ajakan atau perintah membeli/menjual efek tertentu. Harga dan grafik Yahoo Finance bersifat indikatif/delayed. Keputusan investasi sepenuhnya menjadi tanggung jawab masing-masing investor.
+      </p>
+      <button id="closeDisclaimerBtn" type="button" class="btn-buy btn-full">Mengerti</button>
+    </div>
+  </div>
+
+  <!-- Modal Panduan Install iOS / iPadOS -->
+  <div id="iosInstallModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="iosInstallTitle">
+    <div class="modal">
+      <h3 id="iosInstallTitle" class="modal-title-primary">Pasang di iPhone / iPad</h3>
+      <p>Safari iOS memasang aplikasi langsung dari menu Bagikan:</p>
+      <ol class="ios-steps">
+        <li>Ketuk tombol <strong>Bagikan (Share)</strong> di bilah browser Safari.</li>
+        <li>Gulir menu lalu pilih <strong>Tambah ke Layar Utama (Add to Home Screen)</strong>.</li>
+        <li>Ketuk <strong>Tambah (Add)</strong> di pojok kanan atas untuk membuka sebagai aplikasi mandiri.</li>
+      </ol>
+      <button id="closeIosInstallBtn" type="button" class="btn-buy btn-full">Mengerti</button>
+    </div>
+  </div>
+
+  <!-- Modal Popup Chart Yahoo Finance (OHLCV Candlestick + Volume) -->
+  <div id="chartModal" class="modal-backdrop modal-backdrop--sheet" role="dialog" aria-modal="true" aria-labelledby="chartModalTitle">
+    <div class="chart-modal">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="chart-modal-header">
+        <div class="chart-title-wrap">
+          <h3 id="chartModalTitle" class="chart-modal-title">ADRO</h3>
+          <span id="chartSymbolBadge" class="chart-symbol-badge" hidden></span>
+          <span id="chartLivePrice" class="chart-live-pill">-</span>
+        </div>
+        <button id="closeChartBtn" type="button" class="icon-btn" title="Tutup grafik" aria-label="Tutup grafik">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <path d="M18 6L6 18M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <div id="chartLevels" class="chart-levels"></div>
+
+      <div class="chart-toolbar">
+        <div class="tf-group" role="tablist" aria-label="Rentang waktu grafik Yahoo Finance">
+          <button type="button" class="tf-btn" data-range="1d" data-interval="5m">1D</button>
+          <button type="button" class="tf-btn" data-range="5d" data-interval="15m">5D</button>
+          <button type="button" class="tf-btn active" data-range="1mo" data-interval="1d">1M</button>
+          <button type="button" class="tf-btn" data-range="3mo" data-interval="1d">3M</button>
+          <button type="button" class="tf-btn" data-range="6mo" data-interval="1d">6M</button>
+          <button type="button" class="tf-btn" data-range="1y" data-interval="1d">1Y</button>
+        </div>
+        <div id="chartOhlcReadout" class="chart-ohlc-readout">Geser grafik untuk melihat OHLC</div>
+      </div>
+
+      <div id="chartMount" class="chart-mount">
+        <div class="chart-placeholder">Memuat grafik Yahoo Finance...</div>
+      </div>
+
+      <div class="chart-modal-footer">
+        <span id="chartSourceNote">Sumber Yahoo Finance ( delayed )</span>
+        <a id="chartExtLink" class="chart-ext-link" href="https://finance.yahoo.com/" target="_blank" rel="noopener noreferrer">
+          Yahoo Finance ↗
+        </a>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

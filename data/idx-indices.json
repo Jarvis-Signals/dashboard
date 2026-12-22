@@ -1,0 +1,106 @@
+{
+  "updatedAt": "Senin, 21 Desember 2026 | 10:36:28 WIB",
+  "source": "idx_ringkasan_indeks_snapshot",
+  "items": [
+    {
+      "no": 1,
+      "kode_indeks": "COMPOSITE",
+      "sebelumnya": 5061.281,
+      "tertinggi": 5191.499,
+      "terendah": 5061.077,
+      "terakhir": 5191.499,
+      "selisih": 130.22,
+      "persen_selisih": 2.57
+    },
+    {
+      "no": 2,
+      "kode_indeks": "DBX",
+      "sebelumnya": 2101.302,
+      "tertinggi": 2157.474,
+      "terendah": 2099.988,
+      "terakhir": 2110.039,
+      "selisih": 8.74,
+      "persen_selisih": 0.42
+    },
+    {
+      "no": 3,
+      "kode_indeks": "ABX",
+      "sebelumnya": 1880.601,
+      "tertinggi": 1954.05,
+      "terendah": 1849.908,
+      "terakhir": 1952.903,
+      "selisih": 72.3,
+      "persen_selisih": 3.85
+    },
+    {
+      "no": 4,
+      "kode_indeks": "MBX",
+      "sebelumnya": 1262.414,
+      "tertinggi": 1295.399,
+      "terendah": 1262.255,
+      "terakhir": 1295.399,
+      "selisih": 32.99,
+      "persen_selisih": 2.61
+    },
+    {
+      "no": 5,
+      "kode_indeks": "INFOBANK15",
+      "sebelumnya": 734.97,
+      "tertinggi": 766.225,
+      "terendah": 734.97,
+      "terakhir": 766.225,
+      "selisih": 31.26,
+      "persen_selisih": 4.25
+    },
+    {
+      "no": 6,
+      "kode_indeks": "KOMPAS100",
+      "sebelumnya": 649.616,
+      "tertinggi": 667.809,
+      "terendah": 649.601,
+      "terakhir": 667.809,
+      "selisih": 18.19,
+      "persen_selisih": 2.8
+    },
+    {
+      "no": 7,
+      "kode_indeks": "LQ45",
+      "sebelumnya": 528.649,
+      "tertinggi": 546.917,
+      "terendah": 528.635,
+      "terakhir": 546.917,
+      "selisih": 18.27,
+      "persen_selisih": 3.46
+    },
+    {
+      "no": 8,
+      "kode_indeks": "IDXHIDIV20",
+      "sebelumnya": 409.016,
+      "tertinggi": 421.303,
+      "terendah": 408.985,
+      "terakhir": 421.303,
+      "selisih": 12.29,
+      "persen_selisih": 3.0
+    },
+    {
+      "no": 9,
+      "kode_indeks": "BISNIS-27",
+      "sebelumnya": 373.134,
+      "tertinggi": 385.997,
+      "terendah": 373.121,
+      "terakhir": 385.997,
+      "selisih": 12.86,
+      "persen_selisih": 3.45
+    },
+    {
+      "no": 10,
+      "kode_indeks": "Investor33",
+      "sebelumnya": 305.683,
+      "tertinggi": 316.016,
+      "terendah": 305.673,
+      "terakhir": 316.016,
+      "selisih": 10.33,
+      "persen_selisih": 3.38
+    }
+  ]
+}
