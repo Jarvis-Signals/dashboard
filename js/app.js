@@ -2214,6 +2214,7 @@ function bindEvents() {
 
       if (editId) {
         const existingItem = state.signals.find((s) => s.id === editId);
+        const finalPeriod = periodCleared ? '' : (period || existingItem?.Period || '');
         if (existingItem?.isCustom) {
           const updatedCustom = loadCustomSignals().map((c) =>
             c.id === editId ? { ...c, ...fields, Period: periodCleared ? '' : (period || c.Period) } : c
@@ -2221,7 +2222,7 @@ function bindEvents() {
           writeJSON(STORAGE_KEYS.customSignals, updatedCustom);
         } else {
           const overrides = loadSignalOverrides();
-          overrides[editId] = { ...fields, Period: periodCleared ? '' : (period || existingItem?.Period || '') };
+          overrides[editId] = { ...fields, Period: finalPeriod };
           writeJSON(STORAGE_KEYS.signalOverrides, overrides);
         }
         delete state.archivedMap[editId];
@@ -2229,7 +2230,34 @@ function bindEvents() {
         delete state.buyHitsMap[editId];
         persistBuyHitsMap();
         closeAddSignalModal();
-        showToast(`Sinyal ${fields.Ticker} diperbarui (${status})`);
+
+        if (isAdminMode && CONFIG.SHEET_WEBAPP_URL) {
+          try {
+            await fetch(CONFIG.SHEET_WEBAPP_URL, {
+              method: 'POST',
+              mode: 'no-cors',
+              headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+              body: JSON.stringify({
+                action: 'update',
+                id: editId,
+                Tab: status === 'Target Archived' ? 'Archived' : status === 'Hit Stoploss' ? 'Stoploss' : (existingItem?.Tab || 'Active'),
+                ...fields,
+                Period: finalPeriod,
+                StartDate: existingItem?.StartDate || '',
+                matchTicker: existingItem?.Ticker || '',
+                matchYahooSymbol: existingItem?.YahooSymbol || '',
+                matchEntry: existingItem?.Entry || '',
+                matchTP: existingItem?.TP || '',
+                matchStartDate: existingItem?.StartDate || ''
+              })
+            });
+            showToast(`Sinyal ${fields.Ticker} diperbarui & disinkronkan ke Google Sheets (${status})`);
+          } catch (err) {
+            showToast(`Sinyal ${fields.Ticker} diperbarui lokal (gagal sinkron ke Sheet)`);
+          }
+        } else {
+          showToast(`Sinyal ${fields.Ticker} diperbarui (${status})`);
+        }
         await refreshData({ notifyArchived: false });
         return;
       }
