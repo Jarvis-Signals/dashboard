@@ -1,10 +1,9 @@
-const CACHE_NAME = 'dti-shell-v23';
+const CACHE_NAME = 'dti-shell-v21';
 
 const CORE_ASSETS = [
   './',
   './index.html',
   './kalkulator.html',
-  './idx-indeks.html',
   './manifest.webmanifest',
   './css/styles.css',
   './css/calculator.css',
@@ -13,8 +12,7 @@ const CORE_ASSETS = [
   './js/api.js',
   './js/pwa.js',
   './js/app.js',
-  './js/calculator.js',
-  './js/idx-indices.js'
+  './js/calculator.js'
 ];
 
 const OPTIONAL_ASSETS = [

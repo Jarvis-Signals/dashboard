@@ -1,18 +1,18 @@
 /**
- * Cloudflare Worker — CORS Proxy Khusus Yahoo Finance (Chart + Top Gainer IDX)
+ * Cloudflare Worker — CORS Proxy Khusus Yahoo Finance (v8/finance/chart)
  *
  * Cara Deploy Gratis (tanpa kartu kredit, kuota gratis 100.000 request/hari):
  * 1. Buka https://dash.cloudflare.com -> Workers & Pages -> Create -> Create Worker
- * 2. Pilih worker dti-yahoo-proxy -> Edit code
+ * 2. Beri nama (misal: dti-yahoo-proxy) -> Deploy -> Edit code
  * 3. Hapus kode default, tempel seluruh isi file ini -> Save and Deploy
+ * 4. Salin URL worker Anda (misal: https://dti-yahoo-proxy.username.workers.dev)
+ * 5. Tempel URL tersebut ke YAHOO_PROXY_URL di file js/config.js
  *
- * Endpoint yang didukung:
- * - GET /?symbol=^JKSE&range=1d&interval=5m   (Chart & Quote Yahoo Finance)
- * - GET /api/chart?symbol=^JKSE&range=1d&interval=5m
- * - GET /api/idx-gainers                      (Top Gainer IDX filter .JK)
+ * Keamanan: Proxy ini HANYA mengizinkan GET ke endpoint /v8/finance/chart/ milik
+ * query1.finance.yahoo.com dan query2.finance.yahoo.com (bukan open proxy).
  */
 
-const ALLOWED_ORIGIN = '*';
+const ALLOWED_ORIGIN = '*'; // Bisa diganti ke 'https://username.github.io' agar lebih ketat
 const ALLOWED_RANGES = new Set(['1d', '5d', '1mo', '3mo', '6mo', '1y', '2y', '5y', 'ytd', 'max']);
 const ALLOWED_INTERVALS = new Set(['1m', '2m', '5m', '15m', '30m', '60m', '90m', '1h', '1d', '5d', '1wk', '1mo', '3mo']);
 const SYMBOL_REGEX = /^[A-Z0-9^._=-]{1,20}$/;
@@ -32,7 +32,7 @@ function jsonResponse(body, status = 200, cacheSeconds = 0) {
     status,
     headers: corsHeaders({
       'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': cacheSeconds > 0 ? `public, max-age=${cacheSeconds}, s-maxage=${cacheSeconds}` : 'no-store'
+      'Cache-Control': cacheSeconds > 0 ? `public, max-age=${cacheSeconds}` : 'no-store'
     })
   });
 }
@@ -72,53 +72,14 @@ export default {
     }
 
     const reqUrl = new URL(request.url);
-    const pathname = reqUrl.pathname;
-
-    // 1. Top Gainer IDX (filter simbol .JK)
-    if (pathname === '/api/idx-gainers' || reqUrl.searchParams.get('mode') === 'gainers') {
-      const targetPath = '/v1/finance/screener/predefined/saved?formatted=false&lang=en-US&region=ID&scrIds=day_gainers&count=50';
-      try {
-        const yahooRes = await fetchFromYahoo(targetPath);
-        if (!yahooRes || !yahooRes.ok) {
-          return jsonResponse({ error: 'Upstream Yahoo Finance screener unavailable' }, 502);
-        }
-        const data = await yahooRes.json();
-        const quotes = data?.finance?.result?.[0]?.quotes || [];
-        const gainers = quotes
-          .filter((q) => typeof q.symbol === 'string' && q.symbol.endsWith('.JK'))
-          .sort((a, b) => (b.regularMarketChangePercent || 0) - (a.regularMarketChangePercent || 0))
-          .slice(0, 20)
-          .map((q) => ({
-            symbol: q.symbol,
-            name: q.shortName || q.longName || q.symbol,
-            price: q.regularMarketPrice ?? null,
-            change: q.regularMarketChange ?? null,
-            changePercent: q.regularMarketChangePercent ?? null,
-            volume: q.regularMarketVolume ?? null
-          }));
-
-        return jsonResponse({
-          updatedAt: new Date().toISOString(),
-          source: 'yahoo_finance_screener',
-          gainers
-        }, 200, 60);
-      } catch (err) {
-        return jsonResponse({ error: 'Screener fetch failed', detail: String(err?.message || err) }, 502);
-      }
-    }
-
-    // 2. Chart / Quote untuk simbol tertentu (mis. ^JKSE atau ADRO.JK)
     const symbolRaw = (reqUrl.searchParams.get('symbol') || '').trim().toUpperCase();
 
     if (!symbolRaw) {
       return jsonResponse(
         {
           ok: true,
-          service: 'Folk Trader Yahoo Finance Proxy',
-          usage: {
-            chart: '/?symbol=^JKSE&range=1d&interval=5m',
-            idxGainers: '/api/idx-gainers'
-          }
+          service: 'Folk Trader Yahoo Finance Chart Proxy',
+          usage: '/?symbol=ADRO.JK&range=1mo&interval=1d'
         },
         200,
         60
