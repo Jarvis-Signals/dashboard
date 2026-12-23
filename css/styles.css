@@ -1159,7 +1159,68 @@ textarea:focus-visible {
   align-items: center;
   flex-wrap: wrap;
   gap: 6px 8px;
+  flex: 1 1 auto;
   min-width: 0;
+}
+
+.chart-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.chart-copy-btn {
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-card-inner);
+  color: var(--text-main);
+  font-family: inherit;
+  font-size: 0.74rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s, opacity 0.15s;
+}
+
+.chart-copy-btn:active:not(:disabled) {
+  background: var(--primary-soft);
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+.chart-copy-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.chart-copy-btn .chart-copy-check {
+  display: none;
+}
+
+.chart-copy-btn.is-copied {
+  background: var(--success-soft);
+  border-color: var(--success);
+  color: var(--success);
+}
+
+.chart-copy-btn.is-copied .chart-copy-icon {
+  display: none;
+}
+
+.chart-copy-btn.is-copied .chart-copy-check {
+  display: block;
+}
+
+.chart-copy-btn.is-copying {
+  opacity: 0.7;
+  cursor: wait;
 }
 
 .chart-symbol-badge {
@@ -1409,6 +1470,12 @@ textarea:focus-visible {
   }
 
   .btn-retry:hover {
+    border-color: var(--primary);
+    color: var(--primary);
+  }
+
+  .chart-copy-btn:hover:not(:disabled):not(.is-copied) {
+    background: var(--primary-soft);
     border-color: var(--primary);
     color: var(--primary);
   }
@@ -2782,5 +2849,16 @@ button.winrate-stat {
 
   .card-footer-actions--triple .footer-btn-copy {
     padding: 8px 9px;
+  }
+}
+
+@media (max-width: 440px) {
+  .chart-copy-btn {
+    width: 32px;
+    padding: 0;
+  }
+
+  .chart-copy-btn .chart-copy-label {
+    display: none;
   }
 }

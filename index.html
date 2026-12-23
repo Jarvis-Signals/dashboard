@@ -299,11 +299,24 @@
           <span id="chartSymbolBadge" class="chart-symbol-badge" hidden></span>
           <span id="chartLivePrice" class="chart-live-pill">-</span>
         </div>
-        <button id="closeChartBtn" type="button" class="icon-btn" title="Tutup grafik" aria-label="Tutup grafik">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-            <path d="M18 6L6 18M6 6l12 12" />
-          </svg>
-        </button>
+        <div class="chart-header-actions">
+          <button id="copyChartBtn" type="button" class="chart-copy-btn" title="Salin foto grafik" aria-label="Salin foto grafik" disabled>
+            <svg class="chart-copy-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="3" width="18" height="18" rx="3" />
+              <circle cx="9" cy="9" r="1.75" />
+              <path d="M21 15l-4.5-4.5L5 21" />
+            </svg>
+            <svg class="chart-copy-check" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M20 6L9 17l-5-5" />
+            </svg>
+            <span class="chart-copy-label">Copy Foto</span>
+          </button>
+          <button id="closeChartBtn" type="button" class="icon-btn" title="Tutup grafik" aria-label="Tutup grafik">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <path d="M18 6L6 18M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
       </div>
 
       <div id="chartLevels" class="chart-levels"></div>
