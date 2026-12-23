@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dti-shell-v34';
+const CACHE_NAME = 'dti-shell-v35';
 
 const CORE_ASSETS = [
   './',
@@ -24,12 +24,37 @@ const OPTIONAL_ASSETS = [
   './icons/apple-touch-icon.png'
 ];
 
+function fetchFresh(requestOrUrl) {
+  const targetUrl = typeof requestOrUrl === 'string' ? requestOrUrl : requestOrUrl.url;
+  return fetch(
+    new Request(targetUrl, {
+      cache: 'no-cache',
+      credentials: 'same-origin'
+    })
+  );
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then(async (cache) => {
-      await cache.addAll(CORE_ASSETS);
-      await Promise.allSettled(OPTIONAL_ASSETS.map((asset) => cache.add(asset)));
-    })
+      await Promise.all(
+        CORE_ASSETS.map(async (asset) => {
+          const response = await fetchFresh(asset);
+          if (!response || !response.ok) {
+            throw new Error(`Gagal cache aset inti: ${asset}`);
+          }
+          await cache.put(asset, response);
+        })
+      );
+      await Promise.allSettled(
+        OPTIONAL_ASSETS.map(async (asset) => {
+          const response = await fetchFresh(asset);
+          if (response && response.ok) {
+            await cache.put(asset, response);
+          }
+        })
+      );
+    }).then(() => self.skipWaiting())
   );
 });
 
@@ -58,7 +83,7 @@ async function networkFirst(request, fallbackKey) {
   const cache = await caches.open(CACHE_NAME);
 
   try {
-    const response = await fetch(request);
+    const response = await fetchFresh(request);
     if (response && response.ok && response.type === 'basic') {
       // Cache selalu di bawah URL request asli agar navigasi antar halaman
       // (index.html vs kalkulator.html) tidak saling menimpa.

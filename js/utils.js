@@ -490,8 +490,22 @@ function buildDateDetails(year, month, day, hour = 0, minute = 0, second = 0, ha
   };
 }
 
+const RANGE_SEPARATOR_RE = /\s+(?:[-–—]|s\.?d\.?|sd|sampai(?:\s+dengan)?|hingga|to|until)\s+/i;
+
+function normalizeTwoDigitYear(rawYear) {
+  const num = Number(rawYear);
+  if (!Number.isInteger(num)) return NaN;
+  if (String(rawYear).length === 2) {
+    return num < 70 ? 2000 + num : 1900 + num;
+  }
+  return num;
+}
+
 function parseStartDateDetails(rawStartDate) {
-  const sd = String(rawStartDate || '').trim();
+  const sd = String(rawStartDate || '')
+    .trim()
+    .replace(/^(?:mulai|sejak|start|dari|from)\s+/i, '')
+    .trim();
   if (!sd) return null;
 
   // ISO dengan zona waktu eksplisit (mis. 2026-12-23T09:30:00+07:00 atau 2026-12-22T17:00:00.000Z)
@@ -524,31 +538,41 @@ function parseStartDateDetails(rawStartDate) {
     );
   }
 
-  // DD/MM/YYYY atau DD-MM-YYYY (auto-deteksi MM/DD/YYYY jika angka kedua > 12)
-  const dmyMatch = sd.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})(?:[T\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?(?:\s*WIB)?$/i);
+  // DD/MM/YYYY atau DD/MM/YY (+ varian '-', '.'; auto-deteksi MM/DD jika angka kedua > 12, atau YY/MM/DD jika angka pertama > 31)
+  const dmyMatch = sd.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2}|\d{4})(?:[T\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?(?:\s*WIB)?$/i);
   if (dmyMatch) {
     const a = Number(dmyMatch[1]);
     const b = Number(dmyMatch[2]);
-    const year = Number(dmyMatch[3]);
+    const rawY = dmyMatch[3];
+    const hour = Number(dmyMatch[4] || 0);
+    const minute = Number(dmyMatch[5] || 0);
+    const second = Number(dmyMatch[6] || 0);
+    const hasTime = Boolean(dmyMatch[4]);
+
+    if (rawY.length === 2 && a > 31) {
+      return buildDateDetails(normalizeTwoDigitYear(a), b, Number(rawY), hour, minute, second, hasTime);
+    }
+
+    const year = normalizeTwoDigitYear(rawY);
     const isMDY = b > 12 && a <= 12;
     return buildDateDetails(
       year,
       isMDY ? a : b,
       isMDY ? b : a,
-      Number(dmyMatch[4] || 0),
-      Number(dmyMatch[5] || 0),
-      Number(dmyMatch[6] || 0),
-      Boolean(dmyMatch[4])
+      hour,
+      minute,
+      second,
+      hasTime
     );
   }
 
-  // Format teks ID/EN: "23 Des 2026" atau "23 Dec 2026 09:00"
-  const textDmyMatch = sd.match(/^(\d{1,2})\s+([A-Za-z]+),?\s+(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?(?:\s*WIB)?$/i);
+  // Format teks ID/EN: "23 Des 2026", "23-Des-2026", "23/Des/26", "23.Agu.2026 09:00"
+  const textDmyMatch = sd.match(/^(\d{1,2})[-/.\s]+([A-Za-z]+)(?:,[-/.\s]*|[-/.\s]+)(\d{2}|\d{4})(?:[T\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?(?:\s*WIB)?$/i);
   if (textDmyMatch) {
     const mon = MONTH_MAP[textDmyMatch[2].toLowerCase()];
     if (mon) {
       return buildDateDetails(
-        Number(textDmyMatch[3]),
+        normalizeTwoDigitYear(textDmyMatch[3]),
         mon,
         Number(textDmyMatch[1]),
         Number(textDmyMatch[4] || 0),
@@ -559,13 +583,13 @@ function parseStartDateDetails(rawStartDate) {
     }
   }
 
-  // Format teks EN: "Dec 23, 2026"
-  const textMdyMatch = sd.match(/^([A-Za-z]+)\s+(\d{1,2}),?\s+(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?(?:\s*WIB)?$/i);
+  // Format teks EN/ID: "Dec 23, 2026", "Des-23-2026", "Dec 23, 26"
+  const textMdyMatch = sd.match(/^([A-Za-z]+)[-/.\s]+(\d{1,2})(?:,[-/.\s]*|[-/.\s]+)(\d{2}|\d{4})(?:[T\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?(?:\s*WIB)?$/i);
   if (textMdyMatch) {
     const mon = MONTH_MAP[textMdyMatch[1].toLowerCase()];
     if (mon) {
       return buildDateDetails(
-        Number(textMdyMatch[3]),
+        normalizeTwoDigitYear(textMdyMatch[3]),
         mon,
         Number(textMdyMatch[2]),
         Number(textMdyMatch[4] || 0),
@@ -576,18 +600,47 @@ function parseStartDateDetails(rawStartDate) {
     }
   }
 
+  // Hindari fallback Date.parse() untuk string rentang atau tanpa tahun 4 digit
+  if (RANGE_SEPARATOR_RE.test(sd) || !/\b\d{4}\b/.test(sd)) return null;
+
   const parsed = Date.parse(sd);
   if (!Number.isFinite(parsed)) return null;
+  const hasExplicitTime = /\d{1,2}:\d{2}/.test(sd);
   const shifted = new Date(parsed + 7 * 3600 * 1000);
   return buildDateDetails(
     shifted.getUTCFullYear(),
     shifted.getUTCMonth() + 1,
     shifted.getUTCDate(),
-    shifted.getUTCHours(),
-    shifted.getUTCMinutes(),
-    shifted.getUTCSeconds(),
-    true
+    hasExplicitTime ? shifted.getUTCHours() : 0,
+    hasExplicitTime ? shifted.getUTCMinutes() : 0,
+    hasExplicitTime ? shifted.getUTCSeconds() : 0,
+    hasExplicitTime
   );
+}
+
+function extractPeriodStartDateDetails(rawPeriod) {
+  const cleaned = String(rawPeriod || '')
+    .trim()
+    .replace(/^(?:mulai|sejak|start|dari|from)\s+/i, '')
+    .trim();
+  if (!cleaned) return null;
+
+  // Prioritaskan split rentang (mis. "23-Des-2026 - 23-Jan-2027" atau "Dec 17, 2026 - Jan 16, 2027")
+  const parts = cleaned.split(RANGE_SEPARATOR_RE);
+  if (parts.length >= 2 && parts[0]) {
+    const fromPart = parseStartDateDetails(parts[0].trim());
+    if (fromPart) return fromPart;
+  }
+
+  // Tangani rentang rapat tanpa spasi di sekitar tanda hubung (mis. "23/12/2026-23/01/2027")
+  const compactMatch = cleaned.match(/^(\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.](?:\d{2}|\d{4}))\s*[-–—]\s*(?:\d{4}[-/.]|\d{1,2}[-/.])/);
+  if (compactMatch && compactMatch[1]) {
+    const fromCompact = parseStartDateDetails(compactMatch[1].trim());
+    if (fromCompact) return fromCompact;
+  }
+
+  // Format tanggal tunggal di kolom Period (mis. "23/12/2026" atau "23-Des-2026")
+  return parseStartDateDetails(cleaned);
 }
 
 // Tetap kompatibel untuk normalizeStartDateKey / ID sheet_* / data localStorage lama
@@ -599,25 +652,32 @@ export function parseStartTimestampSec(item) {
 }
 
 // Waktu awal evaluasi candle & harga live:
-// untuk saham IDX dengan StartDate berupa tanggal saja -> jam buka bursa 09:00 WIB
+// - Gunakan StartDate; jika kosong/tidak valid, fallback ke tanggal awal Period.
+// - Untuk saham IDX, tanggal tanpa jam maupun jam eksplisit sebelum 09:00 WIB di-clamp ke jam buka bursa (09:00 WIB).
 export function getSignalEvalStartInfo(item, quote = null, config = {}) {
   const isIdx = isIdxStockSymbol(item, quote);
   const openHour = Number.isInteger(config?.IDX_MARKET_OPEN_HOUR_WIB) ? config.IDX_MARKET_OPEN_HOUR_WIB : 9;
   const openMinute = Number.isInteger(config?.IDX_MARKET_OPEN_MINUTE_WIB) ? config.IDX_MARKET_OPEN_MINUTE_WIB : 0;
-  const details = parseStartDateDetails(item?.StartDate);
+  const startDetails = parseStartDateDetails(item?.StartDate);
+  const periodDetails = !startDetails ? extractPeriodStartDateDetails(item?.Period) : null;
+  const details = startDetails || periodDetails;
+  const source = startDetails ? 'startDate' : periodDetails ? 'period' : 'none';
 
   if (details && Number.isFinite(details.timestampSec)) {
-    if (isIdx && !details.hasExplicitTime) {
+    if (isIdx) {
       const openSec = makeWibTimestampSec(details.year, details.month, details.day, openHour, openMinute, 0);
-      return {
-        startSec: openSec ?? details.timestampSec,
-        dateYmd: details.dateYmd,
-        isIdx: true,
-        hasExplicitTime: false,
-        openHour,
-        openMinute,
-        isDailyEligible: true
-      };
+      if (openSec !== null && (!details.hasExplicitTime || details.timestampSec < openSec)) {
+        return {
+          startSec: openSec,
+          dateYmd: details.dateYmd,
+          isIdx: true,
+          hasExplicitTime: false,
+          openHour,
+          openMinute,
+          isDailyEligible: true,
+          source
+        };
+      }
     }
     if (!isIdx && !details.hasExplicitTime && Number.isFinite(item?.createdAt) && item.createdAt > 0) {
       return {
@@ -627,7 +687,8 @@ export function getSignalEvalStartInfo(item, quote = null, config = {}) {
         hasExplicitTime: true,
         openHour,
         openMinute,
-        isDailyEligible: false
+        isDailyEligible: false,
+        source
       };
     }
     return {
@@ -637,7 +698,8 @@ export function getSignalEvalStartInfo(item, quote = null, config = {}) {
       hasExplicitTime: details.hasExplicitTime,
       openHour,
       openMinute,
-      isDailyEligible: !details.hasExplicitTime
+      isDailyEligible: !details.hasExplicitTime,
+      source
     };
   }
 
@@ -655,7 +717,8 @@ export function getSignalEvalStartInfo(item, quote = null, config = {}) {
           hasExplicitTime: false,
           openHour,
           openMinute,
-          isDailyEligible: true
+          isDailyEligible: true,
+          source: 'createdAt'
         };
       }
     }
@@ -666,7 +729,8 @@ export function getSignalEvalStartInfo(item, quote = null, config = {}) {
       hasExplicitTime: true,
       openHour,
       openMinute,
-      isDailyEligible: false
+      isDailyEligible: false,
+      source: 'createdAt'
     };
   }
 
@@ -677,25 +741,16 @@ export function getSignalEvalStartInfo(item, quote = null, config = {}) {
     hasExplicitTime: false,
     openHour,
     openMinute,
-    isDailyEligible: false
+    isDailyEligible: false,
+    source: 'none'
   };
 }
 
 export function isBuyHitAtValidForStart(hitAtMs, evalStartInfo) {
   if (!evalStartInfo || !evalStartInfo.startSec) return true;
-  if (!Number.isFinite(hitAtMs) || hitAtMs <= 0) return true;
+  if (!Number.isFinite(hitAtMs) || hitAtMs <= 0) return false;
   const hitSec = Math.floor(hitAtMs / 1000);
-  if (hitSec >= evalStartInfo.startSec) return true;
-  // Toleransi jika hit berasal dari candle 1d bertimestamp tepat 00:00 WIB pada tanggal StartDate
-  if (evalStartInfo.isDailyEligible && evalStartInfo.dateYmd) {
-    const hitDateYmd = getWibDateYmd(hitAtMs);
-    if (hitDateYmd === evalStartInfo.dateYmd) {
-      const [y, m, d] = hitDateYmd.split('-').map(Number);
-      const midnightWibSec = makeWibTimestampSec(y, m, d, 0, 0, 0);
-      if (midnightWibSec !== null && hitSec === midnightWibSec) return true;
-    }
-  }
-  return false;
+  return hitSec >= evalStartInfo.startSec;
 }
 
 export function normalizeStartDateKey(raw) {
@@ -1166,8 +1221,23 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
     }
   }
 
+  const getCandleBuyHitAtMs = (candle) => {
+    const rawMs = candle.ts * 1000;
+    if (
+      rawCandlesIsDaily &&
+      evalStartInfo.isDailyEligible &&
+      evalStartInfo.dateYmd &&
+      evalStartInfo.startSec &&
+      formatDateInOffset(candle.ts, offsetSec) === evalStartInfo.dateYmd
+    ) {
+      return Math.max(rawMs, evalStartInfo.startSec * 1000);
+    }
+    return rawMs;
+  };
+
   const checkCandleBuys = (candle, onlyBeforePrice = null) => {
     if (!Number.isFinite(entryNum)) return;
+    const hitAtMs = getCandleBuyHitAtMs(candle);
     if (buy1 && !hitBuysMap.has('BUY1')) {
       const hitBuy1 = isLong
         ? Number.isFinite(candle.low) && candle.low <= buy1.price
@@ -1178,7 +1248,7 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
           !Number.isFinite(candle.open) ||
           Math.abs(candle.open - buy1.price) <= Math.abs(candle.open - onlyBeforePrice);
         if (allowBuy1) {
-          markBuyHit(buy1, isLong ? candle.low : candle.high, candle.ts * 1000);
+          markBuyHit(buy1, isLong ? candle.low : candle.high, hitAtMs);
         }
       }
     }
@@ -1195,7 +1265,7 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
         const distExit = Math.abs(candle.open - onlyBeforePrice);
         if (distBuy > distExit) continue;
       }
-      markBuyHit(b, isBelowEntry ? candle.low : candle.high, candle.ts * 1000);
+      markBuyHit(b, isBelowEntry ? candle.low : candle.high, hitAtMs);
     }
   };
 
