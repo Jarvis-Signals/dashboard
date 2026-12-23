@@ -1,0 +1,769 @@
+import { CONFIG } from './config.js';
+import {
+  normalizeSignalStatus,
+  parsePrice,
+  resolveTickerLogo
+} from './utils.js';
+
+const DEFAULT_SDK_VERSION = '10.14.1';
+const DEFAULT_SIGNALS_COL = 'signals';
+const DEFAULT_RECAP_COL = 'recap';
+const BATCH_CHUNK_LIMIT = 400; // batas Firestore 500 ops/batch
+
+let fbAppPromise = null;
+let firestoreSdkPromise = null;
+let authSdkPromise = null;
+let activeSnapshotUnsub = null;
+let activeAuthUnsub = null;
+let cachedAuthUser = null;
+
+export const SIGNAL_CSV_COLUMNS = [
+  'id', 'Tab', 'Ticker', 'YahooSymbol', 'Market',
+  'Entry', 'Buy1Label', 'Buy2', 'Buy2Label', 'Buy3', 'Buy3Label',
+  'TP', 'TP1Label', 'TP2', 'TP2Label', 'TP3', 'TP3Label',
+  'SL', 'StartDate', 'Period', 'Status', 'StatusLocked',
+  'LogoURL', 'Analysis', 'ActionURL', 'createdAt', 'updatedAt'
+];
+
+export const RECAP_CSV_COLUMNS = [
+  'id', 'Status', 'Ticker', 'YahooSymbol', 'Market',
+  'Entry', 'Buy2', 'Buy3', 'EffectiveAvg',
+  'TP', 'TP2', 'TP3', 'SL',
+  'TargetLevel', 'HitTargetLabel', 'HitPrice', 'ReturnPct', 'HitReason',
+  'StartDate', 'Period', 'HitAt', 'HitAtWIB', 'Analysis', 'updatedAt'
+];
+
+function getSdkVersion() {
+  return String(CONFIG.FIREBASE_SDK_VERSION || DEFAULT_SDK_VERSION).trim() || DEFAULT_SDK_VERSION;
+}
+
+export function getSignalsCollectionName() {
+  return String(CONFIG.FIREBASE_SIGNALS_COLLECTION || DEFAULT_SIGNALS_COL).trim() || DEFAULT_SIGNALS_COL;
+}
+
+export function getRecapCollectionName() {
+  return String(CONFIG.FIREBASE_RECAP_COLLECTION || DEFAULT_RECAP_COL).trim() || DEFAULT_RECAP_COL;
+}
+
+export function isFirebaseConfigComplete() {
+  const cfg = CONFIG.FIREBASE_CONFIG;
+  if (!cfg || typeof cfg !== 'object') return false;
+  const required = ['apiKey', 'authDomain', 'projectId', 'appId'];
+  return required.every((key) => {
+    const val = String(cfg[key] || '').trim();
+    return Boolean(val) && !/GANTI_|PASTE_|ISI_/i.test(val);
+  });
+}
+
+export function isFirebaseBackendActive() {
+  return String(CONFIG.DATA_BACKEND || 'sheet').trim().toLowerCase() === 'firebase' && isFirebaseConfigComplete();
+}
+
+export function sanitizeFirestoreDocId(rawId) {
+  let s = String(rawId || '')
+    .trim()
+    .replace(/\//g, '_')
+    .replace(/\s+/g, '_')
+    .replace(/^\.+$/, 'doc');
+  if (/^__.*__$/.test(s)) {
+    s = `id_${s}`;
+  }
+  if (!s) return `sig_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  return s.slice(0, 700);
+}
+
+function getFirebaseErrorMessage(err, fallback = 'Operasi Firebase gagal') {
+  const code = String(err?.code || '').trim();
+  const map = {
+    'auth/invalid-credential': 'Email atau password salah.',
+    'auth/wrong-password': 'Password salah.',
+    'auth/user-not-found': 'Akun email Admin tidak ditemukan di Firebase Auth.',
+    'auth/invalid-email': 'Format email tidak valid.',
+    'auth/too-many-requests': 'Terlalu banyak percobaan login. Tunggu sebentar lalu coba lagi.',
+    'auth/unauthorized-domain': 'Domain ini belum didaftarkan di Authentication → Settings → Authorized domains.',
+    'auth/network-request-failed': 'Koneksi jaringan ke Firebase gagal. Periksa internet Anda.',
+    'permission-denied': 'Akses ditolak (permission-denied). Pastikan User UID Admin cocok di firestore.rules dan sudah klik Publish.',
+    'unavailable': 'Server Firestore sedang tidak tersedia. Coba beberapa saat lagi.'
+  };
+  if (code && map[code]) return map[code];
+  return err?.message || fallback;
+}
+
+async function ensureFirebaseApp() {
+  if (!isFirebaseConfigComplete()) {
+    throw new Error('FIREBASE_CONFIG di js/config.js belum lengkap');
+  }
+  if (!fbAppPromise) {
+    fbAppPromise = (async () => {
+      const ver = getSdkVersion();
+      const appMod = await import(`https://www.gstatic.com/firebasejs/${ver}/firebase-app.js`);
+      const apps = typeof appMod.getApps === 'function' ? appMod.getApps() : [];
+      return apps.length > 0 ? appMod.getApp() : appMod.initializeApp(CONFIG.FIREBASE_CONFIG);
+    })().catch((err) => {
+      fbAppPromise = null;
+      throw err;
+    });
+  }
+  return fbAppPromise;
+}
+
+async function loadFirestoreSdk() {
+  if (!firestoreSdkPromise) {
+    firestoreSdkPromise = (async () => {
+      const ver = getSdkVersion();
+      const [app, fs] = await Promise.all([
+        ensureFirebaseApp(),
+        import(`https://www.gstatic.com/firebasejs/${ver}/firebase-firestore.js`)
+      ]);
+      const db = fs.getFirestore(app);
+      return { db, fs };
+    })().catch((err) => {
+      firestoreSdkPromise = null;
+      throw err;
+    });
+  }
+  return firestoreSdkPromise;
+}
+
+async function loadAuthSdk() {
+  if (!authSdkPromise) {
+    authSdkPromise = (async () => {
+      const ver = getSdkVersion();
+      const [app, authMod] = await Promise.all([
+        ensureFirebaseApp(),
+        import(`https://www.gstatic.com/firebasejs/${ver}/firebase-auth.js`)
+      ]);
+      const auth = authMod.getAuth(app);
+      return { auth, authMod };
+    })().catch((err) => {
+      authSdkPromise = null;
+      throw err;
+    });
+  }
+  return authSdkPromise;
+}
+
+function toStringOrEmpty(v) {
+  return v === null || v === undefined ? '' : String(v);
+}
+
+function toNumOrNull(v) {
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+function formatHitAtWib(ms) {
+  const n = Number(ms);
+  if (!Number.isFinite(n) || n <= 0) return '';
+  try {
+    return (
+      new Intl.DateTimeFormat('sv-SE', {
+        timeZone: 'Asia/Jakarta',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false
+      }).format(new Date(n)) + ' WIB'
+    );
+  } catch {
+    return new Date(n).toISOString();
+  }
+}
+
+function normalizeClosedTab(status, tabRaw) {
+  const st = normalizeSignalStatus(status);
+  if (st === 'Target Archived') return 'Archived';
+  if (st === 'Hit Stoploss') return 'Stoploss';
+  const tb = String(tabRaw || '').trim().toLowerCase();
+  if (tb === 'archived') return 'Archived';
+  if (tb === 'stoploss' || tb === 'history' || tb === 'history / sl') return 'Stoploss';
+  return String(tabRaw || 'Active').trim() || 'Active';
+}
+
+function computeReturnPct(entry, tp, effectiveAvg, targetLevel, status) {
+  const avg = parsePrice(effectiveAvg || entry);
+  const tgt = parsePrice(targetLevel);
+  if (!Number.isFinite(avg) || avg <= 0 || !Number.isFinite(tgt) || tgt <= 0) return null;
+  const e = parsePrice(entry);
+  const t = parsePrice(tp);
+  const isLong = Number.isFinite(e) && Number.isFinite(t) && t !== e ? t > e : status !== 'Hit Stoploss' ? tgt >= avg : tgt <= avg;
+  const pct = isLong ? ((tgt - avg) / avg) * 100 : ((avg - tgt) / avg) * 100;
+  return Number.isFinite(pct) ? Number(pct.toFixed(2)) : null;
+}
+
+function toSignalDoc(raw, existing = null) {
+  const base = existing ? { ...existing, ...raw } : { ...raw };
+  const status = normalizeSignalStatus(base.Status);
+  const tab = normalizeClosedTab(status, base.Tab);
+  const ticker = String(base.Ticker || '')
+    .trim()
+    .toUpperCase() || String(base.YahooSymbol || '').replace(/\.JK$/i, '').replace(/^IDX:/i, '').trim().toUpperCase();
+  const yahooSymbol = String(base.YahooSymbol || '').trim().toUpperCase();
+  const market = String(base.Market || '').trim();
+  const rawLogo = String(base.LogoURL || '').trim();
+  const resolvedLogo = rawLogo || resolveTickerLogo({ Ticker: ticker, YahooSymbol: yahooSymbol, Market: market }).src;
+
+  const doc = {
+    id: sanitizeFirestoreDocId(base.id || existing?.id),
+    Tab: tab,
+    Ticker: ticker,
+    YahooSymbol: yahooSymbol,
+    Market: market,
+    Entry: toStringOrEmpty(base.Entry).trim(),
+    Buy1Label: toStringOrEmpty(base.Buy1Label).trim(),
+    Buy2: toStringOrEmpty(base.Buy2).trim(),
+    Buy2Label: toStringOrEmpty(base.Buy2Label).trim(),
+    Buy3: toStringOrEmpty(base.Buy3).trim(),
+    Buy3Label: toStringOrEmpty(base.Buy3Label).trim(),
+    TP: toStringOrEmpty(base.TP).trim(),
+    TP1Label: toStringOrEmpty(base.TP1Label).trim(),
+    TP2: toStringOrEmpty(base.TP2).trim(),
+    TP2Label: toStringOrEmpty(base.TP2Label).trim(),
+    TP3: toStringOrEmpty(base.TP3).trim(),
+    TP3Label: toStringOrEmpty(base.TP3Label).trim(),
+    SL: toStringOrEmpty(base.SL).trim(),
+    StartDate: toStringOrEmpty(base.StartDate).trim(),
+    Period: toStringOrEmpty(base.Period).trim(),
+    Status: status,
+    StatusLocked: Boolean(base.StatusLocked),
+    LogoURL: resolvedLogo,
+    // Pertahankan teks Analysis apa adanya (termasuk newline & awalan simbol)
+    Analysis: base.Analysis === null || base.Analysis === undefined ? '' : String(base.Analysis),
+    ActionURL: toStringOrEmpty(base.ActionURL).trim(),
+    updatedAt: Date.now()
+  };
+
+  // PENTING: hanya simpan createdAt jika memang ada nilai valid (mis. sinyal baru dari form Admin).
+  // Baris migrasi Google Sheets tanpa createdAt harus dibiarkan kosong agar evaluasi StartDate tetap akurat.
+  const createdMs = toNumOrNull(raw.createdAt) ?? toNumOrNull(existing?.createdAt);
+  if (createdMs !== null) {
+    doc.createdAt = createdMs;
+  }
+
+  return doc;
+}
+
+function toRecapDoc(sigDoc, meta = {}) {
+  const status = normalizeSignalStatus(sigDoc.Status);
+  const entry = sigDoc.Entry || '';
+  const tp = sigDoc.TP || '';
+  const sl = sigDoc.SL || '';
+  const fallbackTarget = status === 'Hit Stoploss' ? sl : (sigDoc.TP3 || sigDoc.TP2 || tp);
+  const effectiveAvg = toStringOrEmpty(meta.EffectiveAvg || entry).trim() || entry;
+  const targetLevel = toStringOrEmpty(meta.TargetLevel || fallbackTarget).trim();
+  const hitTargetLabel = toStringOrEmpty(meta.HitTargetLabel || (status === 'Hit Stoploss' ? 'SL' : 'TP')).trim();
+  const hitPrice = toStringOrEmpty(meta.HitPrice).trim();
+  const hitAtMs = toNumOrNull(meta.HitAt) || null;
+  const hitReason = toStringOrEmpty(meta.HitReason || (status === 'Hit Stoploss' ? 'SL' : 'TP')).trim();
+  const retPct = computeReturnPct(entry, tp, effectiveAvg, targetLevel, status);
+
+  return {
+    id: sigDoc.id,
+    Status: status,
+    Ticker: sigDoc.Ticker,
+    YahooSymbol: sigDoc.YahooSymbol,
+    Market: sigDoc.Market,
+    Entry: entry,
+    Buy2: sigDoc.Buy2 || '',
+    Buy3: sigDoc.Buy3 || '',
+    EffectiveAvg: effectiveAvg,
+    TP: tp,
+    TP2: sigDoc.TP2 || '',
+    TP3: sigDoc.TP3 || '',
+    SL: sl,
+    TargetLevel: targetLevel,
+    HitTargetLabel: hitTargetLabel,
+    HitPrice: hitPrice,
+    ReturnPct: retPct,
+    HitReason: hitReason,
+    StartDate: sigDoc.StartDate || '',
+    Period: sigDoc.Period || '',
+    HitAt: hitAtMs,
+    HitAtWIB: hitAtMs ? formatHitAtWib(hitAtMs) : '',
+    Analysis: sigDoc.Analysis || '',
+    updatedAt: Date.now()
+  };
+}
+
+function mapDocToAppSignal(docId, rawData) {
+  const d = rawData || {};
+  const ticker = String(d.Ticker || '').trim().toUpperCase();
+  const yahooSymbol = String(d.YahooSymbol || '').trim().toUpperCase();
+  const market = String(d.Market || '').trim();
+  const status = normalizeSignalStatus(d.Status);
+  const tab = normalizeClosedTab(status, d.Tab);
+  const rawLogo = String(d.LogoURL || '').trim();
+  const resolvedLogo = rawLogo || resolveTickerLogo({ Ticker: ticker, YahooSymbol: yahooSymbol, Market: market }).src;
+  const createdMs = toNumOrNull(d.createdAt);
+
+  const row = {
+    id: String(d.id || docId),
+    isFromSheet: true,
+    isFromFirestore: true,
+    isCustom: false,
+    Tab: tab,
+    Ticker: ticker,
+    YahooSymbol: yahooSymbol,
+    Market: market,
+    Entry: toStringOrEmpty(d.Entry),
+    Buy1Label: toStringOrEmpty(d.Buy1Label),
+    Buy2: toStringOrEmpty(d.Buy2),
+    Buy2Label: toStringOrEmpty(d.Buy2Label),
+    Buy3: toStringOrEmpty(d.Buy3),
+    Buy3Label: toStringOrEmpty(d.Buy3Label),
+    TP: toStringOrEmpty(d.TP),
+    TP1Label: toStringOrEmpty(d.TP1Label),
+    TP2: toStringOrEmpty(d.TP2),
+    TP2Label: toStringOrEmpty(d.TP2Label),
+    TP3: toStringOrEmpty(d.TP3),
+    TP3Label: toStringOrEmpty(d.TP3Label),
+    SL: toStringOrEmpty(d.SL),
+    StartDate: toStringOrEmpty(d.StartDate),
+    Period: toStringOrEmpty(d.Period),
+    Status: status,
+    StatusLocked: Boolean(d.StatusLocked),
+    LogoURL: resolvedLogo,
+    Analysis: d.Analysis === null || d.Analysis === undefined ? '' : String(d.Analysis),
+    ActionURL: toStringOrEmpty(d.ActionURL),
+    updatedAt: toNumOrNull(d.updatedAt)
+  };
+
+  if (createdMs !== null) {
+    row.createdAt = createdMs;
+  }
+
+  return row;
+}
+
+function sortSignalRows(rows) {
+  return rows.slice().sort((a, b) => {
+    const tA = toNumOrNull(a.createdAt) || Date.parse(`${a.StartDate || ''}T00:00:00+07:00`) || toNumOrNull(a.updatedAt) || 0;
+    const tB = toNumOrNull(b.createdAt) || Date.parse(`${b.StartDate || ''}T00:00:00+07:00`) || toNumOrNull(b.updatedAt) || 0;
+    if (tB !== tA) return tB - tA;
+    return String(a.Ticker || '').localeCompare(String(b.Ticker || ''));
+  });
+}
+
+async function commitBatchOps(db, fs, ops) {
+  for (let i = 0; i < ops.length; i += BATCH_CHUNK_LIMIT) {
+    const chunk = ops.slice(i, i + BATCH_CHUNK_LIMIT);
+    const batch = fs.writeBatch(db);
+    for (const op of chunk) {
+      if (op.type === 'set') {
+        if (op.opts) batch.set(op.ref, op.data, op.opts);
+        else batch.set(op.ref, op.data);
+      } else if (op.type === 'delete') {
+        batch.delete(op.ref);
+      }
+    }
+    await batch.commit();
+  }
+}
+
+export async function fetchFirestoreSignals() {
+  const { db, fs } = await loadFirestoreSdk();
+  const snap = await fs.getDocs(fs.collection(db, getSignalsCollectionName()));
+  const rows = [];
+  snap.forEach((docSnap) => {
+    rows.push(mapDocToAppSignal(docSnap.id, docSnap.data()));
+  });
+  return sortSignalRows(rows);
+}
+
+export async function subscribeFirestoreSignals(onRows, onError) {
+  unsubscribeFirestoreSignals();
+  const { db, fs } = await loadFirestoreSdk();
+  const colRef = fs.collection(db, getSignalsCollectionName());
+  activeSnapshotUnsub = fs.onSnapshot(
+    colRef,
+    (snap) => {
+      const rows = [];
+      snap.forEach((docSnap) => {
+        rows.push(mapDocToAppSignal(docSnap.id, docSnap.data()));
+      });
+      if (typeof onRows === 'function') onRows(sortSignalRows(rows));
+    },
+    (err) => {
+      if (typeof onError === 'function') {
+        onError(new Error(getFirebaseErrorMessage(err, 'Gagal membaca listener Firestore')));
+      }
+    }
+  );
+  return activeSnapshotUnsub;
+}
+
+export function unsubscribeFirestoreSignals() {
+  if (typeof activeSnapshotUnsub === 'function') {
+    try {
+      activeSnapshotUnsub();
+    } catch {
+      // Abaikan error unsubscribe
+    }
+  }
+  activeSnapshotUnsub = null;
+}
+
+export function getCurrentFirebaseUser() {
+  return cachedAuthUser;
+}
+
+export async function initFirebaseAuthListener(onChange) {
+  const { auth, authMod } = await loadAuthSdk();
+  if (typeof activeAuthUnsub === 'function') {
+    try {
+      activeAuthUnsub();
+    } catch {
+      // noop
+    }
+  }
+  return new Promise((resolve) => {
+    let resolved = false;
+    activeAuthUnsub = authMod.onAuthStateChanged(auth, (user) => {
+      cachedAuthUser = user || null;
+      if (typeof onChange === 'function') onChange(cachedAuthUser);
+      if (!resolved) {
+        resolved = true;
+        resolve(cachedAuthUser);
+      }
+    });
+  });
+}
+
+export async function signInFirebaseAdmin(email, password) {
+  const cleanEmail = String(email || '').trim();
+  if (!cleanEmail || !password) {
+    return { ok: false, error: 'Email dan password wajib diisi.' };
+  }
+  try {
+    const { auth, authMod } = await loadAuthSdk();
+    const cred = await authMod.signInWithEmailAndPassword(auth, cleanEmail, password);
+    cachedAuthUser = cred.user || null;
+    return { ok: true, user: cachedAuthUser };
+  } catch (err) {
+    return {
+      ok: false,
+      code: err?.code || '',
+      error: getFirebaseErrorMessage(err, 'Gagal login Admin Firebase')
+    };
+  }
+}
+
+export async function signOutFirebaseAdmin() {
+  try {
+    const { auth, authMod } = await loadAuthSdk();
+    await authMod.signOut(auth);
+    cachedAuthUser = null;
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: getFirebaseErrorMessage(err, 'Gagal logout Firebase') };
+  }
+}
+
+function isClosedStatus(status) {
+  const s = normalizeSignalStatus(status);
+  return s === 'Target Archived' || s === 'Hit Stoploss';
+}
+
+export async function postFirestoreAction(payload) {
+  if (!isFirebaseBackendActive()) {
+    return { ok: false, error: 'Backend Firebase belum aktif.' };
+  }
+  const user = getCurrentFirebaseUser();
+  if (!user) {
+    return {
+      ok: false,
+      authRequired: true,
+      error: 'Silakan login Admin Firebase terlebih dahulu untuk menyimpan perubahan.'
+    };
+  }
+
+  const action = String(payload?.action || '').trim().toLowerCase();
+  const sigCol = getSignalsCollectionName();
+  const recapCol = getRecapCollectionName();
+
+  try {
+    const { db, fs } = await loadFirestoreSdk();
+
+    if (action === 'add') {
+      const docId = sanitizeFirestoreDocId(payload.id);
+      const sigDoc = toSignalDoc({ ...payload, id: docId });
+      const ops = [{ type: 'set', ref: fs.doc(db, sigCol, docId), data: sigDoc }];
+      let recapAction = '';
+      if (isClosedStatus(sigDoc.Status)) {
+        ops.push({ type: 'set', ref: fs.doc(db, recapCol, docId), data: toRecapDoc(sigDoc, payload) });
+        recapAction = 'inserted';
+      }
+      await commitBatchOps(db, fs, ops);
+      return {
+        ok: true,
+        data: {
+          id: docId,
+          recapSheet: recapCol,
+          recapRow: recapAction ? docId : null,
+          recapAction
+        }
+      };
+    }
+
+    if (action === 'update') {
+      const docId = sanitizeFirestoreDocId(payload.id);
+      const sigRef = fs.doc(db, sigCol, docId);
+      const recapRef = fs.doc(db, recapCol, docId);
+      const [snap, recapSnap] = await Promise.all([fs.getDoc(sigRef), fs.getDoc(recapRef)]);
+      const existing = snap.exists() ? snap.data() : null;
+      const existingRecap = recapSnap.exists() ? recapSnap.data() : {};
+      const sigDoc = toSignalDoc({ ...payload, id: docId }, existing);
+      if (payload.clearPeriod) {
+        sigDoc.Period = '';
+      }
+      const ops = [{ type: 'set', ref: sigRef, data: sigDoc }];
+      let recapAction = '';
+      if (isClosedStatus(sigDoc.Status)) {
+        ops.push({ type: 'set', ref: recapRef, data: toRecapDoc(sigDoc, { ...existingRecap, ...payload }) });
+        recapAction = recapSnap.exists() ? 'updated' : 'inserted';
+      } else {
+        ops.push({ type: 'delete', ref: recapRef });
+        recapAction = recapSnap.exists() ? 'deleted' : '';
+      }
+      await commitBatchOps(db, fs, ops);
+      return {
+        ok: true,
+        data: {
+          id: docId,
+          recapSheet: recapCol,
+          savedPeriod: sigDoc.Period,
+          recapAction
+        }
+      };
+    }
+
+    if (action === 'delete') {
+      const docId = sanitizeFirestoreDocId(payload.id);
+      await commitBatchOps(db, fs, [
+        { type: 'delete', ref: fs.doc(db, sigCol, docId) },
+        { type: 'delete', ref: fs.doc(db, recapCol, docId) }
+      ]);
+      return {
+        ok: true,
+        data: { id: docId, recapAction: 'deleted', recapSheet: recapCol }
+      };
+    }
+
+    if (action === 'reopen') {
+      const docId = sanitizeFirestoreDocId(payload.id);
+      await commitBatchOps(db, fs, [
+        {
+          type: 'set',
+          ref: fs.doc(db, sigCol, docId),
+          data: { Tab: 'Active', Status: 'Ongoing', updatedAt: Date.now() },
+          opts: { merge: true }
+        },
+        { type: 'delete', ref: fs.doc(db, recapCol, docId) }
+      ]);
+      return {
+        ok: true,
+        data: { id: docId, recapAction: 'deleted', recapSheet: recapCol }
+      };
+    }
+
+    if (action === 'sync_hits_batch' || action === 'sync_hit') {
+      const items = action === 'sync_hits_batch'
+        ? (Array.isArray(payload.items) ? payload.items : [])
+        : [payload];
+      const ops = [];
+      const results = [];
+
+      for (const item of items) {
+        const docId = sanitizeFirestoreDocId(item.id);
+        if (!docId) {
+          results.push({ ok: false, error: 'ID kosong' });
+          continue;
+        }
+        const sigRef = fs.doc(db, sigCol, docId);
+        const snap = await fs.getDoc(sigRef);
+        if (!snap.exists()) {
+          results.push({ ok: false, skipped: true, error: 'Dokumen tidak ditemukan' });
+          continue;
+        }
+        const existing = snap.data();
+        if (existing.StatusLocked) {
+          results.push({ ok: false, skipped: true, error: 'Status dikunci' });
+          continue;
+        }
+        const nextStatus = normalizeSignalStatus(item.Status);
+        const nextTab = normalizeClosedTab(nextStatus, item.Tab);
+        const mergedForRecap = { ...existing, id: docId, Status: nextStatus, Tab: nextTab };
+        ops.push({
+          type: 'set',
+          ref: sigRef,
+          data: { Tab: nextTab, Status: nextStatus, updatedAt: Date.now() },
+          opts: { merge: true }
+        });
+        if (isClosedStatus(nextStatus)) {
+          ops.push({
+            type: 'set',
+            ref: fs.doc(db, recapCol, docId),
+            data: toRecapDoc(mergedForRecap, item)
+          });
+        }
+        results.push({ ok: true, id: docId, recapRow: docId });
+      }
+
+      if (ops.length > 0) {
+        await commitBatchOps(db, fs, ops);
+      }
+
+      return {
+        ok: true,
+        data: {
+          recapSheet: recapCol,
+          results
+        }
+      };
+    }
+
+    if (action === 'sync_recap') {
+      const [sigSnap, existingRecapSnap] = await Promise.all([
+        fs.getDocs(fs.collection(db, sigCol)),
+        fs.getDocs(fs.collection(db, recapCol))
+      ]);
+      const existingRecapMap = new Map();
+      existingRecapSnap.forEach((d) => existingRecapMap.set(d.id, d.data()));
+
+      const closedIds = new Set();
+      const ops = [];
+      let totalClosed = 0;
+
+      sigSnap.forEach((d) => {
+        const sigData = d.data();
+        const sigDoc = toSignalDoc({ ...sigData, id: d.id }, sigData);
+        if (isClosedStatus(sigDoc.Status)) {
+          totalClosed++;
+          closedIds.add(d.id);
+          const prevRecap = existingRecapMap.get(d.id) || {};
+          ops.push({
+            type: 'set',
+            ref: fs.doc(db, recapCol, d.id),
+            data: toRecapDoc(sigDoc, { ...prevRecap, ...sigData })
+          });
+        }
+      });
+
+      // Bersihkan recap yatim yang sudah tidak closed / sudah dihapus dari signals
+      for (const oldId of existingRecapMap.keys()) {
+        if (!closedIds.has(oldId)) {
+          ops.push({ type: 'delete', ref: fs.doc(db, recapCol, oldId) });
+        }
+      }
+
+      if (ops.length > 0) {
+        await commitBatchOps(db, fs, ops);
+      }
+
+      return {
+        ok: true,
+        data: {
+          recapSheet: recapCol,
+          totalClosed,
+          recapCount: totalClosed
+        }
+      };
+    }
+
+    return { ok: false, error: `Aksi Firestore tidak dikenal: ${action}` };
+  } catch (err) {
+    return {
+      ok: false,
+      code: err?.code || '',
+      permissionDenied: err?.code === 'permission-denied',
+      error: getFirebaseErrorMessage(err, 'Gagal menulis ke Cloud Firestore')
+    };
+  }
+}
+
+export async function migrateRowsToFirestore(sheetRows) {
+  if (!isFirebaseBackendActive()) {
+    return { ok: false, error: 'Backend Firebase belum aktif.' };
+  }
+  if (!getCurrentFirebaseUser()) {
+    return { ok: false, authRequired: true, error: 'Login Admin Firebase terlebih dahulu.' };
+  }
+  if (!Array.isArray(sheetRows) || sheetRows.length === 0) {
+    return { ok: false, error: 'Tidak ada baris sinyal Google Sheets untuk diimpor.' };
+  }
+
+  const sigCol = getSignalsCollectionName();
+  const recapCol = getRecapCollectionName();
+
+  try {
+    const { db, fs } = await loadFirestoreSdk();
+    const ops = [];
+    let signalsCount = 0;
+    let recapCount = 0;
+
+    for (const row of sheetRows) {
+      if (!row || (!row.Ticker && !row.YahooSymbol)) continue;
+      const docId = sanitizeFirestoreDocId(row.id);
+      const sigDoc = toSignalDoc({ ...row, id: docId });
+      ops.push({ type: 'set', ref: fs.doc(db, sigCol, docId), data: sigDoc });
+      signalsCount++;
+
+      if (isClosedStatus(sigDoc.Status)) {
+        ops.push({ type: 'set', ref: fs.doc(db, recapCol, docId), data: toRecapDoc(sigDoc, row) });
+        recapCount++;
+      }
+    }
+
+    await commitBatchOps(db, fs, ops);
+    return { ok: true, signalsCount, recapCount, signalsCol: sigCol, recapCol };
+  } catch (err) {
+    return {
+      ok: false,
+      code: err?.code || '',
+      error: getFirebaseErrorMessage(err, 'Gagal migrasi data ke Cloud Firestore')
+    };
+  }
+}
+
+export async function fetchRecapDocsFromFirestore() {
+  if (!isFirebaseBackendActive()) return [];
+  const { db, fs } = await loadFirestoreSdk();
+  const snap = await fs.getDocs(fs.collection(db, getRecapCollectionName()));
+  const rows = [];
+  snap.forEach((docSnap) => {
+    rows.push({ id: docSnap.id, ...docSnap.data() });
+  });
+  return rows.sort((a, b) => (toNumOrNull(b.HitAt) || toNumOrNull(b.updatedAt) || 0) - (toNumOrNull(a.HitAt) || toNumOrNull(a.updatedAt) || 0));
+}
+
+function escapeCsvCell(value) {
+  if (value === null || value === undefined) return '';
+  const str = String(value);
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+export function downloadRowsAsCsv(rows, columns, filename) {
+  const safeRows = Array.isArray(rows) ? rows : [];
+  const lines = [columns.map(escapeCsvCell).join(',')];
+  for (const row of safeRows) {
+    lines.push(columns.map((col) => escapeCsvCell(row?.[col])).join(','));
+  }
+  // UTF-8 BOM agar Excel/Google Sheets membaca karakter Indonesia & baris baru Analysis dengan benar
+  const csvContent = `\uFEFF${lines.join('\r\n')}`;
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename || 'export.csv';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return safeRows.length;
+}

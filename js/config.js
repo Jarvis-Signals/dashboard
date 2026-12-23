@@ -13,6 +13,22 @@ export const CONFIG = {
   // URL Cloudflare Worker CORS proxy Anda (tanpa garis miring di akhir)
   YAHOO_PROXY_URL: 'https://dti-yahoo-proxy.jarvisfm-fund-id.workers.dev',
 
+  // =========================================================================
+  // Backend Database: 'firebase' (Cloud Firestore real-time) | 'sheet' (legacy)
+  // =========================================================================
+  DATA_BACKEND: 'firebase',
+  FIREBASE_SDK_VERSION: '10.14.1',
+  FIREBASE_SIGNALS_COLLECTION: 'signals',
+  FIREBASE_RECAP_COLLECTION: 'recap',
+  FIREBASE_CONFIG: {
+    apiKey: 'AIzaSyBm_K0E5H9IDV5kH1OURvQR76gKnZWuU6k',
+    authDomain: 'dti-folk-trader-72ee9.firebaseapp.com',
+    projectId: 'dti-folk-trader-72ee9',
+    storageBucket: 'dti-folk-trader-72ee9.firebasestorage.app',
+    messagingSenderId: '924855890349',
+    appId: '1:924855890349:web:7bee9a8edda940650cb124'
+  },
+
   // Opsional: Google Sheet sebagai sumber daftar sinyal tambahan (kosongkan jika tidak dipakai)
   // SHEET_ID juga menerima URL penuh Google Sheets. Pastikan Sheet publik (Anyone with the link - Viewer).
   SHEET_ID: '17GwNApzG2RyEulR_fkNMtplpe-yYWEPcnV7AT0y5SRM',

@@ -48,6 +48,23 @@ import {
   ensureLightweightCharts
 } from './api.js';
 import { initPWA } from './pwa.js';
+import {
+  isFirebaseBackendActive,
+  getSignalsCollectionName,
+  getRecapCollectionName,
+  fetchFirestoreSignals,
+  subscribeFirestoreSignals,
+  initFirebaseAuthListener,
+  getCurrentFirebaseUser,
+  signInFirebaseAdmin,
+  signOutFirebaseAdmin,
+  postFirestoreAction,
+  migrateRowsToFirestore,
+  fetchRecapDocsFromFirestore,
+  downloadRowsAsCsv,
+  SIGNAL_CSV_COLUMNS,
+  RECAP_CSV_COLUMNS
+} from './firebase-client.js';
 
 // ========================================================
 // Safe LocalStorage Helpers
@@ -205,13 +222,17 @@ const state = {
   loading: false,
   lastRefreshAt: 0,
   sheetStatus: {
-    configured: isSheetConfigured(),
+    configured: isFirebaseBackendActive() || isSheetConfigured(),
     ok: true,
     source: 'default',
     count: 0,
     error: '',
     recapMeta: null
   },
+  firebaseUser: null,
+  firestoreSnapshotRows: null,
+  firestoreLiveConnected: false,
+  firestoreSubStarting: null,
   activeChartSignal: null,
   activeRange: '1mo',
   activeInterval: '1d',
@@ -225,6 +246,27 @@ const dom = {
   winratePanel: document.getElementById('winratePanel'),
   perfChartPanel: document.getElementById('perfChartPanel'),
   cardsContainer: document.getElementById('cardsContainer'),
+  firebaseAdminBtn: document.getElementById('firebaseAdminBtn'),
+  firebaseAdminModal: document.getElementById('firebaseAdminModal'),
+  closeFirebaseAdminBtn: document.getElementById('closeFirebaseAdminBtn'),
+  fbProjectIdText: document.getElementById('fbProjectIdText'),
+  fbBackendModeText: document.getElementById('fbBackendModeText'),
+  fbAuthStateBadge: document.getElementById('fbAuthStateBadge'),
+  fbAuthedUserRow: document.getElementById('fbAuthedUserRow'),
+  fbUserEmailText: document.getElementById('fbUserEmailText'),
+  fbUserUidText: document.getElementById('fbUserUidText'),
+  fbCopyUidBtn: document.getElementById('fbCopyUidBtn'),
+  fbLoginForm: document.getElementById('fbLoginForm'),
+  fbEmailInput: document.getElementById('fbEmailInput'),
+  fbPasswordInput: document.getElementById('fbPasswordInput'),
+  fbLoginSubmitBtn: document.getElementById('fbLoginSubmitBtn'),
+  fbActionsPanel: document.getElementById('fbActionsPanel'),
+  fbMigrateSheetBtn: document.getElementById('fbMigrateSheetBtn'),
+  fbSyncRecapBtn: document.getElementById('fbSyncRecapBtn'),
+  fbExportSignalsCsvBtn: document.getElementById('fbExportSignalsCsvBtn'),
+  fbExportRecapCsvBtn: document.getElementById('fbExportRecapCsvBtn'),
+  fbLogoutBtn: document.getElementById('fbLogoutBtn'),
+  fbAdminLog: document.getElementById('fbAdminLog'),
   addSignalBtn: document.getElementById('addSignalBtn'),
   addSignalModal: document.getElementById('addSignalModal'),
   closeAddSignalBtn: document.getElementById('closeAddSignalBtn'),
@@ -527,13 +569,20 @@ function getDemoQuoteFor(item, symbol) {
 function applyAdminMode() {
   if (isAdminMode) {
     document.body.classList.add('role-admin');
+    dom.firebaseAdminBtn?.removeAttribute('hidden');
     dom.addSignalBtn?.removeAttribute('hidden');
     dom.addSignalModal?.removeAttribute('hidden');
+    dom.firebaseAdminModal?.removeAttribute('hidden');
     return;
   }
 
   document.body.classList.remove('role-admin');
   document.querySelectorAll('.admin-only').forEach((el) => el.remove());
+  dom.firebaseAdminBtn = null;
+  dom.firebaseAdminModal = null;
+  dom.closeFirebaseAdminBtn = null;
+  dom.fbLoginForm = null;
+  dom.fbActionsPanel = null;
   dom.addSignalBtn = null;
   dom.addSignalModal = null;
   dom.closeAddSignalBtn = null;
@@ -1196,15 +1245,100 @@ function closeChartModal() {
 // ========================================================
 // Evaluasi Target Price / Stop Loss -> Target Archived / Hit Stoploss
 // ========================================================
+function getActiveBackendLabel() {
+  return isFirebaseBackendActive() ? 'Firestore' : 'Sheet';
+}
+
+function setFbAdminLog(msg, tone = '') {
+  if (!dom.fbAdminLog) return;
+  if (!msg) {
+    dom.fbAdminLog.hidden = true;
+    dom.fbAdminLog.textContent = '';
+    dom.fbAdminLog.classList.remove('is-ok', 'is-err');
+    return;
+  }
+  dom.fbAdminLog.hidden = false;
+  dom.fbAdminLog.textContent = msg;
+  dom.fbAdminLog.classList.toggle('is-ok', tone === 'ok');
+  dom.fbAdminLog.classList.toggle('is-err', tone === 'err');
+}
+
+function updateFirebaseAdminUI() {
+  if (!isAdminMode) return;
+  const user = state.firebaseUser || getCurrentFirebaseUser();
+  const fbActive = isFirebaseBackendActive();
+  const projectId = CONFIG.FIREBASE_CONFIG?.projectId || '-';
+
+  if (dom.firebaseAdminBtn) {
+    dom.firebaseAdminBtn.classList.toggle('is-authed', Boolean(user));
+    dom.firebaseAdminBtn.title = user
+      ? `Admin Firebase Login: ${user.email || user.uid}`
+      : 'Panel Admin Firebase (Belum Login)';
+  }
+  if (dom.fbProjectIdText) dom.fbProjectIdText.textContent = projectId;
+  if (dom.fbBackendModeText) {
+    dom.fbBackendModeText.textContent = fbActive
+      ? `Cloud Firestore (${getSignalsCollectionName()} / ${getRecapCollectionName()})`
+      : 'Google Sheets (legacy)';
+  }
+  if (dom.fbAuthStateBadge) {
+    dom.fbAuthStateBadge.textContent = user ? 'Login Admin' : 'Belum Login';
+    dom.fbAuthStateBadge.classList.toggle('fb-badge--ok', Boolean(user));
+    dom.fbAuthStateBadge.classList.toggle('fb-badge--warn', !user);
+  }
+  if (dom.fbAuthedUserRow) dom.fbAuthedUserRow.hidden = !user;
+  if (dom.fbUserEmailText) dom.fbUserEmailText.textContent = user?.email || '-';
+  if (dom.fbUserUidText) dom.fbUserUidText.textContent = user?.uid || '-';
+  if (dom.fbLoginForm) dom.fbLoginForm.hidden = Boolean(user);
+  if (dom.fbActionsPanel) dom.fbActionsPanel.hidden = !user;
+  if (dom.fbMigrateSheetBtn) {
+    dom.fbMigrateSheetBtn.disabled = !fbActive || !isSheetConfigured();
+    dom.fbMigrateSheetBtn.title = !isSheetConfigured()
+      ? 'SHEET_ID kosong di js/config.js'
+      : 'Impor seluruh sinyal Google Sheets ke Cloud Firestore';
+  }
+}
+
+function openFirebaseAdminModal(initialMsg = '', tone = '') {
+  if (!isAdminMode || !dom.firebaseAdminModal) return;
+  updateFirebaseAdminUI();
+  setFbAdminLog(initialMsg, tone);
+  dom.firebaseAdminModal.classList.add('open');
+  syncBodyScrollLock();
+  if (!getCurrentFirebaseUser() && dom.fbEmailInput) {
+    setTimeout(() => dom.fbEmailInput?.focus(), 40);
+  }
+}
+
+function closeFirebaseAdminModal() {
+  if (!dom.firebaseAdminModal) return;
+  dom.firebaseAdminModal.classList.remove('open');
+  syncBodyScrollLock();
+}
+
+async function sendRemoteAction(payload, opts = {}) {
+  if (isFirebaseBackendActive()) {
+    const res = await postFirestoreAction(payload);
+    if (res.authRequired && isAdminMode) {
+      openFirebaseAdminModal(res.error || 'Silakan login Admin Firebase terlebih dahulu.', 'err');
+    }
+    return res;
+  }
+  return postSheetAction(payload, opts);
+}
+
 function syncArchivedStateWithSheet(sheetRows) {
   const liveMap = new Map();
   for (const item of sheetRows) {
     liveMap.set(getSignalKey(item), item);
   }
 
+  const localCustomIds = new Set(isAdminMode ? loadCustomSignals().map((c) => String(c.id)) : []);
+  const shouldSyncKey = (key) => key.startsWith('sheet_') || (!key.startsWith('default_') && !localCustomIds.has(key));
+
   let changed = false;
   for (const key of Object.keys(state.archivedMap)) {
-    if (!key.startsWith('sheet_')) continue;
+    if (!shouldSyncKey(key)) continue;
     const liveItem = liveMap.get(key);
     if (!liveItem || !isArchivedRecordCompatible(state.archivedMap[key], liveItem)) {
       delete state.archivedMap[key];
@@ -1218,7 +1352,7 @@ function syncArchivedStateWithSheet(sheetRows) {
 
   let buyChanged = false;
   for (const key of Object.keys(state.buyHitsMap)) {
-    if (!key.startsWith('sheet_')) continue;
+    if (!shouldSyncKey(key)) continue;
     const liveItem = liveMap.get(key);
     if (!liveItem || !isBuyHitsRecordCompatible(state.buyHitsMap[key], liveItem)) {
       delete state.buyHitsMap[key];
@@ -1231,7 +1365,7 @@ function syncArchivedStateWithSheet(sheetRows) {
 
   let syncChanged = false;
   for (const key of Object.keys(state.recapSyncMap)) {
-    if (!key.startsWith('sheet_')) continue;
+    if (!shouldSyncKey(key)) continue;
     const liveItem = liveMap.get(key);
     if (!liveItem) {
       delete state.recapSyncMap[key];
@@ -1244,11 +1378,16 @@ function syncArchivedStateWithSheet(sheetRows) {
 }
 
 function isWebAppV19Ready() {
+  if (!isAdminMode || CONFIG.AUTO_SYNC_RECAP_ON_HIT === false || state.demoMode) return false;
+  if (isFirebaseBackendActive()) {
+    return (
+      Boolean(getCurrentFirebaseUser()) &&
+      state.sheetStatus.ok &&
+      state.sheetStatus.source === 'firebase'
+    );
+  }
   return (
-    isAdminMode &&
-    CONFIG.AUTO_SYNC_RECAP_ON_HIT !== false &&
     isSheetWebAppConfigured() &&
-    !state.demoMode &&
     state.sheetStatus.ok &&
     state.sheetStatus.source === 'sheet' &&
     state.sheetStatus.recapMeta?.version === 'v19'
@@ -1338,7 +1477,7 @@ async function syncClosedSignalsToSheet(entries = []) {
       const batch = [...pendingRecapQueue.values()];
       pendingRecapQueue.clear();
 
-      const res = await postSheetAction(
+      const res = await sendRemoteAction(
         {
           action: 'sync_hits_batch',
           items: batch.map((e) => e.payload)
@@ -1434,7 +1573,7 @@ async function maybeBootstrapRecapSheet() {
 
   recapBootstrapInFlight = true;
   try {
-    const res = await postSheetAction({ action: 'sync_recap' }, { timeoutMs: 25000, allowNoCorsFallback: false });
+    const res = await sendRemoteAction({ action: 'sync_recap' }, { timeoutMs: 25000, allowNoCorsFallback: false });
     if (res.ok && res.data) {
       recapBootstrapDone = true;
       meta.recapExists = true;
@@ -4184,7 +4323,7 @@ function createCardMarkup(entry, idx) {
           }
           ${
             isAdminMode
-              ? `<button type="button" class="btn-icon-outline btn-icon-outline--danger admin-only" data-action="delete" data-idx="${ideaIdx}" title="Hapus sinyal (Dashboard &amp; Google Sheets)" aria-label="Hapus sinyal">✕</button>`
+              ? `<button type="button" class="btn-icon-outline btn-icon-outline--danger admin-only" data-action="delete" data-idx="${ideaIdx}" title="Hapus sinyal" aria-label="Hapus sinyal">✕</button>`
               : ''
           }
         </div>
@@ -4290,9 +4429,197 @@ function renderIdeas() {
 // ========================================================
 // Load Daftar Sinyal & Sinkronisasi Harga Yahoo Finance
 // ========================================================
-async function loadSignalList() {
+function rebuildSignalsFromBase(baseRows) {
   const custom = isAdminMode ? loadCustomSignals() : [];
+  const overrides = isAdminMode ? loadSignalOverrides() : {};
+  const mappedBase = baseRows.map((item) => {
+    const sheetOrig = {
+      Tab: item.Tab,
+      Ticker: item.Ticker,
+      YahooSymbol: item.YahooSymbol,
+      Entry: item.Entry,
+      TP: item.TP,
+      SL: item.SL,
+      StartDate: item.StartDate,
+      Period: item.Period,
+      Status: item.Status,
+      Analysis: item.Analysis
+    };
+    return overrides[item.id]
+      ? { ...item, ...overrides[item.id], hasOverride: true, _sheetOrig: sheetOrig }
+      : { ...item, _sheetOrig: sheetOrig };
+  });
+  // Deduplikasi sinyal custom lokal yang sudah ada di baseSignals (Firestore / Google Sheets)
+  const baseSignatures = new Set(
+    mappedBase.map((s) => [
+      String(s.YahooSymbol || s.Ticker || '').trim().toUpperCase(),
+      String(s.Entry ?? '').trim(),
+      String(s.TP ?? '').trim(),
+      String(s.SL ?? '').trim()
+    ].join('|'))
+  );
+  const dedupedCustom = custom.filter((c) => {
+    const sig = [
+      String(c.YahooSymbol || c.Ticker || '').trim().toUpperCase(),
+      String(c.Entry ?? '').trim(),
+      String(c.TP ?? '').trim(),
+      String(c.SL ?? '').trim()
+    ].join('|');
+    return !baseSignatures.has(sig);
+  });
+  // Taruh sinyal custom buatan pengguna di bagian atas agar mudah dipantau
+  state.signals = [...dedupedCustom, ...mappedBase];
+}
+
+function buildFirebaseMeta() {
+  return {
+    source: 'firebase',
+    version: 'firebase',
+    sheet: getSignalsCollectionName(),
+    recapSheet: getRecapCollectionName(),
+    recapExists: true,
+    recapCount: null
+  };
+}
+
+function ensureFirestoreRealtime() {
+  if (!isFirebaseBackendActive()) return Promise.resolve();
+  if (state.firestoreLiveConnected && state.firestoreSnapshotRows !== null) {
+    return Promise.resolve();
+  }
+  if (state.firestoreSubStarting) {
+    return state.firestoreSubStarting;
+  }
+
+  state.firestoreSubStarting = new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (!settled) {
+        settled = true;
+        resolve();
+      }
+    };
+    const timer = setTimeout(finish, 8000);
+
+    subscribeFirestoreSignals(
+      (rows) => {
+        const isFirst = !settled;
+        state.firestoreLiveConnected = true;
+        state.firestoreSnapshotRows = rows;
+        writeJSON(STORAGE_KEYS.sheetCache, rows);
+        syncArchivedStateWithSheet(rows);
+        state.sheetStatus = {
+          configured: true,
+          ok: true,
+          source: 'firebase',
+          count: rows.length,
+          error: '',
+          recapMeta: buildFirebaseMeta()
+        };
+        rebuildSignalsFromBase(rows);
+        clearTimeout(timer);
+        finish();
+
+        // Real-time push setelah snapshot awal: langsung perbarui UI tanpa refresh manual
+        if (!isFirst && !state.loading) {
+          const missingQuote = state.signals.some((item) => {
+            const sym = resolveYahooSymbol(item, CONFIG.DEFAULT_SUFFIX);
+            return sym && !state.quotes[sym];
+          });
+          if (missingQuote && navigator.onLine && !state.demoMode) {
+            void refreshData({ notifyArchived: true });
+          } else {
+            evaluateAndPersistAll(true);
+            renderIdeas();
+          }
+        }
+      },
+      (err) => {
+        state.firestoreLiveConnected = false;
+        const message = err?.message || 'Gagal sinkron real-time Firestore';
+        console.warn('Firestore onSnapshot error:', err);
+        state.sheetStatus = {
+          configured: true,
+          ok: false,
+          source: state.firestoreSnapshotRows ? 'firebase' : 'cache',
+          count: state.firestoreSnapshotRows?.length || 0,
+          error: message,
+          recapMeta: null
+        };
+        clearTimeout(timer);
+        finish();
+      }
+    ).catch((err) => {
+      state.firestoreLiveConnected = false;
+      state.sheetStatus = {
+        configured: true,
+        ok: false,
+        source: 'cache',
+        count: 0,
+        error: err?.message || 'Gagal memuat SDK Firebase',
+        recapMeta: null
+      };
+      clearTimeout(timer);
+      finish();
+    });
+  }).finally(() => {
+    state.firestoreSubStarting = null;
+  });
+
+  return state.firestoreSubStarting;
+}
+
+async function loadSignalList({ forceFetch = false } = {}) {
   let baseSignals = DEFAULT_SIGNALS.map((x) => ({ ...x }));
+
+  if (isFirebaseBackendActive()) {
+    await ensureFirestoreRealtime();
+    if (!forceFetch && Array.isArray(state.firestoreSnapshotRows)) {
+      baseSignals = state.firestoreSnapshotRows;
+    } else if (forceFetch || !Array.isArray(state.firestoreSnapshotRows)) {
+      try {
+        const fbRows = await fetchFirestoreSignals();
+        state.firestoreSnapshotRows = fbRows;
+        baseSignals = fbRows;
+        writeJSON(STORAGE_KEYS.sheetCache, fbRows);
+        syncArchivedStateWithSheet(fbRows);
+        state.sheetStatus = {
+          configured: true,
+          ok: true,
+          source: 'firebase',
+          count: fbRows.length,
+          error: '',
+          recapMeta: buildFirebaseMeta()
+        };
+      } catch (err) {
+        const message = err?.message || 'Gagal mengambil data Firestore';
+        console.warn('Gagal mengambil Firestore, pakai cache/default:', err);
+        const cached = readJSON(STORAGE_KEYS.sheetCache, null);
+        if (Array.isArray(cached)) {
+          baseSignals = cached;
+          state.sheetStatus = {
+            configured: true,
+            ok: false,
+            source: 'cache',
+            count: cached.length,
+            error: message,
+            recapMeta: null
+          };
+        } else {
+          state.sheetStatus = {
+            configured: true,
+            ok: false,
+            source: 'default',
+            count: baseSignals.length,
+            error: message,
+            recapMeta: null
+          };
+        }
+      }
+    }
+    rebuildSignalsFromBase(baseSignals);
+    return;
+  }
 
   if (isSheetConfigured()) {
     try {
@@ -4345,54 +4672,17 @@ async function loadSignalList() {
     };
   }
 
-  const overrides = isAdminMode ? loadSignalOverrides() : {};
-  baseSignals = baseSignals.map((item) => {
-    const sheetOrig = {
-      Tab: item.Tab,
-      Ticker: item.Ticker,
-      YahooSymbol: item.YahooSymbol,
-      Entry: item.Entry,
-      TP: item.TP,
-      SL: item.SL,
-      StartDate: item.StartDate,
-      Period: item.Period,
-      Status: item.Status,
-      Analysis: item.Analysis
-    };
-    return overrides[item.id]
-      ? { ...item, ...overrides[item.id], hasOverride: true, _sheetOrig: sheetOrig }
-      : { ...item, _sheetOrig: sheetOrig };
-  });
-  // Deduplikasi sinyal custom lokal yang sudah ada di baseSignals (Google Sheets)
-  const baseSignatures = new Set(
-    baseSignals.map((s) => [
-      String(s.YahooSymbol || s.Ticker || '').trim().toUpperCase(),
-      String(s.Entry ?? '').trim(),
-      String(s.TP ?? '').trim(),
-      String(s.SL ?? '').trim()
-    ].join('|'))
-  );
-  const dedupedCustom = custom.filter((c) => {
-    const sig = [
-      String(c.YahooSymbol || c.Ticker || '').trim().toUpperCase(),
-      String(c.Entry ?? '').trim(),
-      String(c.TP ?? '').trim(),
-      String(c.SL ?? '').trim()
-    ].join('|');
-    return !baseSignatures.has(sig);
-  });
-  // Taruh sinyal custom buatan pengguna di bagian atas agar mudah dipantau
-  state.signals = [...dedupedCustom, ...baseSignals];
+  rebuildSignalsFromBase(baseSignals);
 }
 
-async function refreshData({ notifyArchived = true, notifySheetError = false } = {}) {
+async function refreshData({ notifyArchived = true, notifySheetError = false, forceFetch = false } = {}) {
   if (state.loading) return;
   state.loading = true;
   state.lastRefreshAt = Date.now();
   dom.refreshBtn.classList.add('spinning');
 
   try {
-    await loadSignalList();
+    await loadSignalList({ forceFetch });
     const { sheetStatus } = state;
     const sheetFailed = sheetStatus.configured && !sheetStatus.ok;
     const sheetSourceLabel = sheetStatus.source === 'cache' ? 'cache' : 'default';
@@ -4411,7 +4701,7 @@ async function refreshData({ notifyArchived = true, notifySheetError = false } =
       if (offline) {
         dom.statusText.textContent = 'Offline • Mode Demo Yahoo Finance';
       } else if (sheetFailed) {
-        dom.statusText.textContent = `Sheet gagal sinkron (pakai ${sheetSourceLabel}) • Mode Demo`;
+        dom.statusText.textContent = `${getActiveBackendLabel()} gagal sinkron (pakai ${sheetSourceLabel}) • Mode Demo`;
       } else if (sheetStatus.configured) {
         dom.statusText.textContent = 'Mode Demo';
       } else {
@@ -4491,10 +4781,10 @@ async function refreshData({ notifyArchived = true, notifySheetError = false } =
       if (offline) {
         dom.statusText.textContent = 'Offline • 0 sinyal tersimpan';
       } else if (sheetFailed) {
-        dom.statusText.textContent = `Sheet gagal sinkron (pakai ${sheetSourceLabel}, 0 sinyal)`;
+        dom.statusText.textContent = `${getActiveBackendLabel()} gagal sinkron (pakai ${sheetSourceLabel}, 0 sinyal)`;
       } else {
         dom.statusText.textContent = sheetStatus.configured
-          ? 'Live • Sheet aktif (0 sinyal)'
+          ? `Live • ${getActiveBackendLabel()} aktif (0 sinyal)`
           : 'Live • Belum ada sinyal aktif';
       }
       if (!sheetFailed && !offline) updateTimestamp();
@@ -4505,9 +4795,10 @@ async function refreshData({ notifyArchived = true, notifySheetError = false } =
       dom.statusStrip.classList.remove('demo', 'offline');
       dom.statusStrip.classList.toggle('sheet-warn', sheetFailed);
       if (sheetFailed) {
-        dom.statusText.textContent = `Sheet gagal sinkron (pakai ${sheetSourceLabel})`;
+        dom.statusText.textContent = `${getActiveBackendLabel()} gagal sinkron (pakai ${sheetSourceLabel})`;
       } else {
-        dom.statusText.textContent = failCount > 0 ? `Live (${failCount} gagal)` : 'Live';
+        const liveLabel = sheetStatus.source === 'firebase' ? 'Live • Firestore' : 'Live';
+        dom.statusText.textContent = failCount > 0 ? `${liveLabel} (${failCount} gagal)` : liveLabel;
       }
       if (notifySheetError && sheetFailed && !didNotifyHit) {
         showToast(sheetStatus.error, 3800);
@@ -4521,13 +4812,13 @@ async function refreshData({ notifyArchived = true, notifySheetError = false } =
         dom.statusText.textContent = 'Offline • data Yahoo tersimpan';
         if (!didNotifyHit) showToast('Menampilkan harga offline tersimpan');
       } else if (sheetFailed) {
-        dom.statusText.textContent = `Yahoo & Sheet gagal sinkron (pakai ${sheetSourceLabel})`;
+        dom.statusText.textContent = `Yahoo & ${getActiveBackendLabel()} gagal sinkron (pakai ${sheetSourceLabel})`;
         if (!didNotifyHit) showToast(sheetStatus.error, 3800);
       } else {
         dom.statusText.textContent = 'Gagal terhubung ke proxy Yahoo Finance';
         if (!didNotifyHit) showToast('Gagal memuat data Yahoo Finance');
       }
-      if (sheetStatus.ok && sheetStatus.source === 'sheet') updateTimestamp();
+      if (sheetStatus.ok && (sheetStatus.source === 'sheet' || sheetStatus.source === 'firebase')) updateTimestamp();
     }
 
     renderIdeas();
@@ -4663,6 +4954,10 @@ function bindEvents() {
       const key = getSignalKey(item);
       const origItem = item._sheetOrig || item;
       const wasClosedInSheet = ['Target Archived', 'Hit Stoploss'].includes(normalizeSignalStatus(origItem?.Status));
+      if (isFirebaseBackendActive() && !item.isCustom && wasClosedInSheet && !getCurrentFirebaseUser()) {
+        openFirebaseAdminModal('Silakan login Admin Firebase terlebih dahulu untuk mereset status sinyal.', 'err');
+        return;
+      }
       delete state.archivedMap[key];
       writeJSON(STORAGE_KEYS.archivedState, state.archivedMap);
       delete state.buyHitsMap[key];
@@ -4673,7 +4968,7 @@ function bindEvents() {
       item.Status = 'Ongoing';
 
       if (isWebAppV19Ready() && !item.isCustom && wasClosedInSheet) {
-        const res = await postSheetAction(
+        const res = await sendRemoteAction(
           {
             action: 'reopen',
             id: item.id || '',
@@ -4696,7 +4991,7 @@ function bindEvents() {
               : `Status ${item.Ticker} di-reset ke Ongoing di Signals`
           );
         } else {
-          showToast(`Reset lokal berhasil (gagal update Sheet: ${res.error || 'cek Apps Script'})`, 4000);
+          showToast(`Reset lokal berhasil (gagal update ${getActiveBackendLabel()}: ${res.error || 'cek koneksi'})`, 4000);
         }
       } else {
         showToast(`Status ${item.Ticker} di-reset, dicek ulang terhadap harga terbaru`);
@@ -4710,7 +5005,12 @@ function bindEvents() {
       const item = state.signals[Number(btn.dataset.idx)];
       if (!item) return;
       const tickerLabel = item.Ticker || item.YahooSymbol || 'sinyal';
-      if (!confirm(`Hapus sinyal ${tickerLabel} dari dashboard dan Google Sheets?`)) return;
+      const backendTarget = isFirebaseBackendActive() ? 'Cloud Firestore' : 'Google Sheets';
+      if (isFirebaseBackendActive() && !item.isCustom && !getCurrentFirebaseUser()) {
+        openFirebaseAdminModal(`Login Admin Firebase diperlukan untuk menghapus sinyal ${tickerLabel}.`, 'err');
+        return;
+      }
+      if (!confirm(`Hapus sinyal ${tickerLabel} dari dashboard dan ${backendTarget}?`)) return;
 
       if (item.isCustom) {
         const custom = loadCustomSignals().filter((c) => c.id !== item.id);
@@ -4719,6 +5019,7 @@ function bindEvents() {
 
       const key = getSignalKey(item);
       const origItem = item._sheetOrig || item;
+      const shouldWriteRemote = isFirebaseBackendActive() ? !item.isCustom : Boolean(CONFIG.SHEET_WEBAPP_URL);
       delete state.archivedMap[key];
       writeJSON(STORAGE_KEYS.archivedState, state.archivedMap);
       delete state.buyHitsMap[key];
@@ -4728,8 +5029,8 @@ function bindEvents() {
       state.signals = state.signals.filter((s) => s.id !== item.id);
       renderIdeas();
 
-      if (CONFIG.SHEET_WEBAPP_URL) {
-        const res = await postSheetAction(
+      if (shouldWriteRemote) {
+        const res = await sendRemoteAction(
           {
             action: 'delete',
             id: item.id || '',
@@ -4744,18 +5045,18 @@ function bindEvents() {
             matchTP: origItem?.TP ?? item.TP ?? '',
             matchStartDate: origItem?.StartDate ?? item.StartDate ?? ''
           },
-          { timeoutMs: 15000, allowNoCorsFallback: true }
+          { timeoutMs: 15000, allowNoCorsFallback: !isFirebaseBackendActive() }
         );
         if (res.ok) {
           showToast(
             res.data?.recapAction === 'deleted'
-              ? `Sinyal ${tickerLabel} dihapus dari Signals & Recap`
-              : `Sinyal ${tickerLabel} dihapus dari Google Sheets`
+              ? `Sinyal ${tickerLabel} dihapus dari ${getSignalsCollectionName()} & ${getRecapCollectionName()}`
+              : `Sinyal ${tickerLabel} dihapus dari ${backendTarget}`
           );
         } else if (res.sentNoCors) {
-          showToast(`Hapus ${tickerLabel} dikirim tanpa konfirmasi — cek Google Sheets`, 4000);
+          showToast(`Hapus ${tickerLabel} dikirim tanpa konfirmasi — cek ${backendTarget}`, 4000);
         } else {
-          showToast(`Sinyal ${tickerLabel} dihapus lokal (${res.error || 'gagal hapus di Sheet'})`, 4000);
+          showToast(`Sinyal ${tickerLabel} dihapus lokal (${res.error || 'gagal hapus'})`, 4000);
         }
       } else {
         showToast(`Sinyal ${tickerLabel} dihapus`);
@@ -4779,6 +5080,147 @@ function bindEvents() {
       await copyPlanAsText(item);
     }
   });
+
+  // Panel Admin Firebase (Login, Migrasi Google Sheets -> Firestore, Export CSV)
+  if (isAdminMode && dom.firebaseAdminBtn && dom.firebaseAdminModal) {
+    dom.firebaseAdminBtn.addEventListener('click', () => openFirebaseAdminModal());
+    dom.closeFirebaseAdminBtn?.addEventListener('click', closeFirebaseAdminModal);
+    dom.firebaseAdminModal.addEventListener('click', (event) => {
+      if (event.target === dom.firebaseAdminModal) closeFirebaseAdminModal();
+    });
+
+    dom.fbCopyUidBtn?.addEventListener('click', async () => {
+      const uid = getCurrentFirebaseUser()?.uid || '';
+      if (!uid) return;
+      try {
+        await navigator.clipboard.writeText(uid);
+        showToast('User UID berhasil disalin');
+      } catch {
+        setFbAdminLog(`Salin UID manual: ${uid}`, '');
+      }
+    });
+
+    dom.fbLoginForm?.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const email = dom.fbEmailInput?.value.trim() || '';
+      const password = dom.fbPasswordInput?.value || '';
+      if (dom.fbLoginSubmitBtn) {
+        dom.fbLoginSubmitBtn.disabled = true;
+        dom.fbLoginSubmitBtn.textContent = 'Memproses...';
+      }
+      setFbAdminLog('Menghubungkan ke Firebase Auth...', '');
+      try {
+        const res = await signInFirebaseAdmin(email, password);
+        if (res.ok) {
+          state.firebaseUser = res.user;
+          if (dom.fbPasswordInput) dom.fbPasswordInput.value = '';
+          updateFirebaseAdminUI();
+          setFbAdminLog(`Login berhasil sebagai ${res.user?.email || res.user?.uid}.`, 'ok');
+          showToast('Login Admin Firebase berhasil');
+        } else {
+          setFbAdminLog(res.error || 'Gagal login Admin.', 'err');
+        }
+      } finally {
+        if (dom.fbLoginSubmitBtn) {
+          dom.fbLoginSubmitBtn.disabled = false;
+          dom.fbLoginSubmitBtn.textContent = 'Login Admin';
+        }
+      }
+    });
+
+    dom.fbLogoutBtn?.addEventListener('click', async () => {
+      const res = await signOutFirebaseAdmin();
+      if (res.ok) {
+        state.firebaseUser = null;
+        updateFirebaseAdminUI();
+        setFbAdminLog('Berhasil logout dari akun Admin.', '');
+        showToast('Logout Admin berhasil');
+      } else {
+        setFbAdminLog(res.error || 'Gagal logout.', 'err');
+      }
+    });
+
+    dom.fbMigrateSheetBtn?.addEventListener('click', async () => {
+      if (!isFirebaseBackendActive()) {
+        setFbAdminLog('DATA_BACKEND bukan "firebase". Periksa js/config.js.', 'err');
+        return;
+      }
+      if (!isSheetConfigured()) {
+        setFbAdminLog('SHEET_ID kosong di js/config.js.', 'err');
+        return;
+      }
+      if (!confirm('Impor seluruh baris dari Google Sheets ke koleksi Firestore signals & recap? Dokumen dengan ID sama akan diperbarui.')) return;
+      dom.fbMigrateSheetBtn.disabled = true;
+      setFbAdminLog('Membaca sinyal dari Google Sheets...', '');
+      try {
+        const sheetRows = await fetchSheetSignals();
+        if (!Array.isArray(sheetRows) || sheetRows.length === 0) {
+          setFbAdminLog('Tidak ada data sinyal yang terbaca dari Google Sheets.', 'err');
+          return;
+        }
+        setFbAdminLog(`Mengunggah ${sheetRows.length} sinyal ke Cloud Firestore...`, '');
+        const res = await migrateRowsToFirestore(sheetRows);
+        if (res.ok) {
+          const msg = `Migrasi selesai!\n• ${res.signalsCount} sinyal masuk ke koleksi "${res.signalsCol}"\n• ${res.recapCount} sinyal TP/SL masuk ke koleksi "${res.recapCol}"`;
+          setFbAdminLog(msg, 'ok');
+          showToast(`Migrasi selesai: ${res.signalsCount} sinyal & ${res.recapCount} recap`);
+        } else {
+          setFbAdminLog(res.error || 'Gagal migrasi ke Firestore.', 'err');
+        }
+      } catch (err) {
+        setFbAdminLog(`Gagal membaca Google Sheets: ${err?.message || err}`, 'err');
+      } finally {
+        updateFirebaseAdminUI();
+      }
+    });
+
+    dom.fbSyncRecapBtn?.addEventListener('click', async () => {
+      dom.fbSyncRecapBtn.disabled = true;
+      setFbAdminLog('Menyinkronkan ulang koleksi recap...', '');
+      try {
+        const res = await sendRemoteAction({ action: 'sync_recap' });
+        if (res.ok && res.data) {
+          const msg = `Koleksi "${res.data.recapSheet}" tersinkron (${res.data.totalClosed ?? 0} sinyal TP/SL).`;
+          setFbAdminLog(msg, 'ok');
+          showToast(msg);
+        } else {
+          setFbAdminLog(res.error || 'Gagal menyinkronkan recap.', 'err');
+        }
+      } finally {
+        dom.fbSyncRecapBtn.disabled = false;
+      }
+    });
+
+    dom.fbExportSignalsCsvBtn?.addEventListener('click', async () => {
+      setFbAdminLog('Menyiapkan Export CSV signals...', '');
+      try {
+        const rows = isFirebaseBackendActive()
+          ? await fetchFirestoreSignals()
+          : state.signals;
+        const ymd = getWibDateYmd();
+        const count = downloadRowsAsCsv(rows, SIGNAL_CSV_COLUMNS, `dti-signals-${ymd}.csv`);
+        setFbAdminLog(`Berhasil mengunduh ${count} baris sinyal (dti-signals-${ymd}.csv).`, 'ok');
+      } catch (err) {
+        setFbAdminLog(`Gagal export CSV signals: ${err?.message || err}`, 'err');
+      }
+    });
+
+    dom.fbExportRecapCsvBtn?.addEventListener('click', async () => {
+      if (!isFirebaseBackendActive()) {
+        setFbAdminLog('Export CSV recap membutuhkan backend Firestore aktif.', 'err');
+        return;
+      }
+      setFbAdminLog('Menyiapkan Export CSV recap...', '');
+      try {
+        const rows = await fetchRecapDocsFromFirestore();
+        const ymd = getWibDateYmd();
+        const count = downloadRowsAsCsv(rows, RECAP_CSV_COLUMNS, `dti-recap-${ymd}.csv`);
+        setFbAdminLog(`Berhasil mengunduh ${count} baris recap (dti-recap-${ymd}.csv).`, 'ok');
+      } catch (err) {
+        setFbAdminLog(`Gagal export CSV recap: ${err?.message || err}`, 'err');
+      }
+    });
+  }
 
   // Tambah sinyal custom (khusus dashboard admin)
   if (isAdminMode && dom.addSignalBtn && dom.addSignalModal && dom.addSignalForm) {
@@ -4961,6 +5403,11 @@ function bindEvents() {
       };
 
       if (editId) {
+        const fbActiveEdit = isFirebaseBackendActive();
+        if (isAdminMode && fbActiveEdit && !getCurrentFirebaseUser()) {
+          openFirebaseAdminModal('Silakan login Admin Firebase terlebih dahulu sebelum menyimpan perubahan sinyal.', 'err');
+          return;
+        }
         const existingItem = state.signals.find((s) => s.id === editId);
         const origItem = existingItem?._sheetOrig || existingItem;
         const prevArch = state.archivedMap[editId] || null;
@@ -5016,8 +5463,8 @@ function bindEvents() {
         persistRecapSyncMap();
         closeAddSignalModal();
 
-        if (isAdminMode && CONFIG.SHEET_WEBAPP_URL) {
-          const res = await postSheetAction(
+        if (isAdminMode && (fbActiveEdit || CONFIG.SHEET_WEBAPP_URL)) {
+          const res = await sendRemoteAction(
             {
               action: 'update',
               id: editId,
@@ -5032,7 +5479,7 @@ function bindEvents() {
               matchTP: origItem?.TP ?? existingItem?.TP ?? '',
               matchStartDate: origItem?.StartDate ?? existingItem?.StartDate ?? ''
             },
-            { timeoutMs: 18000, allowNoCorsFallback: true }
+            { timeoutMs: 18000, allowNoCorsFallback: !fbActiveEdit }
           );
           let sheetUpdated = false;
           if (res.ok && res.data) {
@@ -5043,23 +5490,24 @@ function bindEvents() {
               delete overrides[editId];
               writeJSON(STORAGE_KEYS.signalOverrides, overrides);
             }
-            const recapLabel = result.recapSheet || CONFIG.RECAP_SHEET_NAME || 'Recap';
+            const recapLabel = result.recapSheet || (fbActiveEdit ? getRecapCollectionName() : (CONFIG.RECAP_SHEET_NAME || 'Recap'));
+            const backendName = fbActiveEdit ? 'Firestore' : 'Google Sheets';
             const savedInfo = result.row
               ? ` (baris ${result.row}${result.savedPeriod ? `: ${result.savedPeriod}` : ''})`
               : '';
             if (result.recapAction === 'inserted' || result.recapAction === 'updated') {
-              showToast(`Sinyal ${fields.Ticker} tersimpan di Signals & ${recapLabel}${savedInfo}`);
+              showToast(`Sinyal ${fields.Ticker} tersimpan di ${backendName} & ${recapLabel}${savedInfo}`);
             } else if (result.recapAction === 'deleted') {
               showToast(`Sinyal ${fields.Ticker} diperbarui ke ${status} & dihapus dari ${recapLabel}`);
             } else {
-              showToast(`Sinyal ${fields.Ticker} tersimpan di Google Sheets${savedInfo}`);
+              showToast(`Sinyal ${fields.Ticker} tersimpan di ${backendName}${savedInfo}`);
             }
           } else if (res.sentNoCors) {
             showToast(`Update ${fields.Ticker} dikirim tanpa konfirmasi respons — cek Google Sheets`, 4200);
           } else {
-            showToast(res.invalidResponse ? res.error : `Gagal update Sheet: ${res.error || 'baris tidak ditemukan'}`, 4500);
+            showToast(res.invalidResponse ? res.error : `Gagal update ${getActiveBackendLabel()}: ${res.error || 'data tidak ditemukan'}`, 4500);
           }
-          if (sheetUpdated) {
+          if (sheetUpdated && !fbActiveEdit) {
             await new Promise((r) => setTimeout(r, 600));
           }
         } else {
@@ -5081,15 +5529,21 @@ function bindEvents() {
         ActionURL: ''
       };
 
+      const fbActiveAdd = isFirebaseBackendActive();
+      if (isAdminMode && fbActiveAdd && !getCurrentFirebaseUser()) {
+        openFirebaseAdminModal('Silakan login Admin Firebase terlebih dahulu untuk menambah sinyal baru.', 'err');
+        return;
+      }
+
       closeAddSignalModal();
 
-      // Kirim ke Google Sheets saja jika SHEET_WEBAPP_URL aktif (hindari duplikat lokal + Sheet)
-      if (isAdminMode && CONFIG.SHEET_WEBAPP_URL) {
+      // Kirim ke Cloud Firestore / Google Sheets (hindari duplikat lokal + remote)
+      if (isAdminMode && (fbActiveAdd || CONFIG.SHEET_WEBAPP_URL)) {
         const isClosedNew = status === 'Target Archived' || status === 'Hit Stoploss';
         const newTargetInfo = status === 'Target Archived'
           ? pickManualFinalTarget(fields, isLong)
           : { label: 'SL', price: sl };
-        const res = await postSheetAction(
+        const res = await sendRemoteAction(
           {
             action: 'add',
             ...newSignal,
@@ -5103,23 +5557,26 @@ function bindEvents() {
                 }
               : {})
           },
-          { timeoutMs: 18000, allowNoCorsFallback: true }
+          { timeoutMs: 18000, allowNoCorsFallback: !fbActiveAdd }
         );
         if (res.ok && res.data) {
-          const recapLabel = res.data.recapSheet || CONFIG.RECAP_SHEET_NAME || 'Recap';
+          const recapLabel = res.data.recapSheet || (fbActiveAdd ? getRecapCollectionName() : (CONFIG.RECAP_SHEET_NAME || 'Recap'));
+          const backendName = fbActiveAdd ? 'Firestore' : 'Google Sheets';
           showToast(
             res.data.recapRow
-              ? `Target ${yahooSymbol} tersimpan di Signals & ${recapLabel}!`
-              : `Target ${yahooSymbol} tersimpan di Google Sheets${res.data.row ? ` (baris ${res.data.row})` : ''}!`
+              ? `Target ${yahooSymbol} tersimpan di ${backendName} & ${recapLabel}!`
+              : `Target ${yahooSymbol} tersimpan di ${backendName}${res.data.row ? ` (baris ${res.data.row})` : ''}!`
           );
-          await new Promise((r) => setTimeout(r, 500));
+          if (!fbActiveAdd) {
+            await new Promise((r) => setTimeout(r, 500));
+          }
         } else if (res.sentNoCors) {
           showToast(`Target ${yahooSymbol} dikirim ke Google Sheets!`);
         } else {
-          // Fallback simpan lokal HANYA jika gagal kirim ke Sheet
+          // Fallback simpan lokal HANYA jika gagal kirim ke backend
           const custom = [newSignal, ...loadCustomSignals()];
           writeJSON(STORAGE_KEYS.customSignals, custom);
-          showToast(`Disimpan lokal (gagal kirim ke Sheet): ${yahooSymbol}`);
+          showToast(`Disimpan lokal (gagal kirim ke ${getActiveBackendLabel()}): ${yahooSymbol}`);
         }
       } else {
         const custom = [newSignal, ...loadCustomSignals()];
@@ -5170,11 +5627,14 @@ function bindEvents() {
 
   // Refresh manual
   dom.refreshBtn.addEventListener('click', () => {
-    refreshData({ notifyArchived: true, notifySheetError: true });
+    const needForceFetch = isFirebaseBackendActive() ? !state.firestoreLiveConnected : false;
+    refreshData({ notifyArchived: true, notifySheetError: true, forceFetch: needForceFetch });
     showToast(
-      isSheetConfigured()
-        ? 'Menyinkronkan Sheet & Yahoo Finance...'
-        : 'Memperbarui harga Yahoo Finance...'
+      isFirebaseBackendActive()
+        ? 'Menyinkronkan Firestore & Yahoo Finance...'
+        : isSheetConfigured()
+          ? 'Menyinkronkan Sheet & Yahoo Finance...'
+          : 'Memperbarui harga Yahoo Finance...'
     );
   });
 
@@ -5255,6 +5715,7 @@ function bindEvents() {
         return;
       }
       if (dom.chartModal.classList.contains('open')) closeChartModal();
+      if (dom.firebaseAdminModal?.classList.contains('open')) closeFirebaseAdminModal();
       if (dom.addSignalModal?.classList.contains('open')) closeAddSignalModal();
       if (dom.disclaimerModal.classList.contains('open')) closeDisclaimerModal();
     }
@@ -5282,6 +5743,15 @@ function init() {
   initTheme();
   applyAdminMode();
   bindEvents();
+  if (isAdminMode && isFirebaseBackendActive()) {
+    updateFirebaseAdminUI();
+    void initFirebaseAuthListener((user) => {
+      state.firebaseUser = user || null;
+      updateFirebaseAdminUI();
+    }).catch((err) => {
+      console.warn('Firebase Auth init gagal:', err);
+    });
+  }
   initPWA({
     showToast,
     onModalChange: syncBodyScrollLock

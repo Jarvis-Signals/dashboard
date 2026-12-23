@@ -3196,3 +3196,229 @@ button.winrate-stat {
     grid-column: 1 / -1;
   }
 }
+
+/* ========================================================
+   Firebase Admin Button & Modal (ADMIN_MODE: true)
+   ======================================================== */
+.icon-btn--fb {
+  position: relative;
+  color: var(--warning);
+  background: var(--warning-soft);
+}
+
+.icon-btn--fb.is-authed {
+  color: var(--success);
+  background: var(--success-soft);
+}
+
+.fb-auth-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--warning);
+  border: 1.5px solid var(--bg-widget);
+}
+
+.icon-btn--fb.is-authed .fb-auth-dot {
+  background: var(--success);
+}
+
+.fb-status-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  margin-bottom: 12px;
+  background: var(--bg-card-inner);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 0.78rem;
+}
+
+.fb-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.fb-status-label {
+  color: var(--text-muted);
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+.fb-authed-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+}
+
+.fb-uid-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.fb-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.72rem;
+  color: var(--text-main);
+  background: var(--bg-hover);
+  padding: 2px 6px;
+  border-radius: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 240px;
+}
+
+.fb-code--uid {
+  flex: 1;
+  min-width: 0;
+  max-width: none;
+}
+
+.fb-mini-btn {
+  border: 1px solid var(--border);
+  background: var(--bg-widget);
+  color: var(--text-main);
+  font-size: 0.7rem;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.fb-mini-btn:hover {
+  background: var(--bg-hover);
+}
+
+.fb-badge {
+  font-size: 0.7rem;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.fb-badge--ok {
+  color: var(--success);
+  background: var(--success-soft);
+}
+
+.fb-badge--warn {
+  color: var(--warning);
+  background: var(--warning-soft);
+}
+
+.fb-actions-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.fb-actions-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.fb-actions-footer {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.fb-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-card-inner);
+  color: var(--text-main);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+}
+
+.fb-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+.fb-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.fb-btn--primary {
+  width: 100%;
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #ffffff;
+}
+
+.fb-btn--primary:hover:not(:disabled) {
+  filter: brightness(1.06);
+  background: var(--primary);
+}
+
+.fb-btn--danger {
+  color: var(--danger);
+  border-color: rgba(239, 68, 68, 0.35);
+  background: var(--danger-soft);
+}
+
+.fb-btn--danger:hover:not(:disabled) {
+  background: rgba(239, 68, 68, 0.25);
+}
+
+.fb-log {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-card-inner);
+  color: var(--text-main);
+  font-size: 0.76rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.fb-log.is-ok {
+  border-color: rgba(16, 185, 129, 0.45);
+  background: var(--success-soft);
+  color: var(--text-main);
+}
+
+.fb-log.is-err {
+  border-color: rgba(239, 68, 68, 0.45);
+  background: var(--danger-soft);
+  color: var(--text-main);
+}
+
+@media (max-width: 380px) {
+  .fb-actions-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .header-title {
+    font-size: 0.78rem;
+  }
+
+  .icon-btn {
+    width: 28px;
+    height: 28px;
+  }
+}

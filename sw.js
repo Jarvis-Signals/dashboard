@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dti-shell-v41';
+const CACHE_NAME = 'dti-shell-v43';
 
 const CORE_ASSETS = [
   './',
@@ -10,6 +10,7 @@ const CORE_ASSETS = [
   './js/config.js',
   './js/utils.js',
   './js/api.js',
+  './js/firebase-client.js',
   './js/pwa.js',
   './js/perf-chart.js',
   './js/app.js',
@@ -24,14 +25,30 @@ const OPTIONAL_ASSETS = [
   './icons/apple-touch-icon.png'
 ];
 
-function fetchFresh(requestOrUrl) {
+function fetchFresh(requestOrUrl, redirect = 'follow') {
   const targetUrl = typeof requestOrUrl === 'string' ? requestOrUrl : requestOrUrl.url;
   return fetch(
     new Request(targetUrl, {
       cache: 'no-cache',
-      credentials: 'same-origin'
+      credentials: 'same-origin',
+      redirect
     })
   );
+}
+
+async function stripRedirect(response) {
+  if (!response || !response.redirected) return response;
+  const headers = new Headers(response.headers);
+  headers.delete('content-encoding');
+  headers.delete('content-length');
+  headers.delete('transfer-encoding');
+  const isNullBody = [101, 204, 205, 304].includes(response.status);
+  const body = isNullBody ? null : await response.blob();
+  return new Response(body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers
+  });
 }
 
 self.addEventListener('install', (event) => {
@@ -39,18 +56,20 @@ self.addEventListener('install', (event) => {
     caches.open(CACHE_NAME).then(async (cache) => {
       await Promise.all(
         CORE_ASSETS.map(async (asset) => {
-          const response = await fetchFresh(asset);
-          if (!response || !response.ok) {
+          const rawResponse = await fetchFresh(asset, 'follow');
+          if (!rawResponse || !rawResponse.ok) {
             throw new Error(`Gagal cache aset inti: ${asset}`);
           }
-          await cache.put(asset, response);
+          const cleanResponse = await stripRedirect(rawResponse);
+          await cache.put(asset, cleanResponse);
         })
       );
       await Promise.allSettled(
         OPTIONAL_ASSETS.map(async (asset) => {
-          const response = await fetchFresh(asset);
-          if (response && response.ok) {
-            await cache.put(asset, response);
+          const rawResponse = await fetchFresh(asset, 'follow');
+          if (rawResponse && rawResponse.ok) {
+            const cleanResponse = await stripRedirect(rawResponse);
+            await cache.put(asset, cleanResponse);
           }
         })
       );
@@ -81,22 +100,38 @@ self.addEventListener('message', (event) => {
 
 async function networkFirst(request, fallbackKey) {
   const cache = await caches.open(CACHE_NAME);
+  const isNavigate = request.mode === 'navigate';
 
   try {
-    const response = await fetchFresh(request);
-    if (response && response.ok && response.type === 'basic') {
-      // Cache selalu di bawah URL request asli agar navigasi antar halaman
-      // (index.html vs kalkulator.html) tidak saling menimpa.
-      await cache.put(request, response.clone());
+    // Gunakan redirect: 'manual' pada navigasi agar redirect clean-URL (mis. /kalkulator.html -> /kalkulator
+    // di Cloudflare Workers/Pages) diteruskan sebagai opaqueredirect dan tidak memicu ERR_FAILED.
+    const rawResponse = await fetchFresh(request, isNavigate ? 'manual' : 'follow');
+
+    if (isNavigate && rawResponse && rawResponse.type === 'opaqueredirect') {
+      return rawResponse;
     }
-    return response;
+
+    if (rawResponse && rawResponse.ok && rawResponse.type === 'basic') {
+      // Bersihkan flag redirected sebelum masuk cache agar fallback offline navigasi selalu valid.
+      const cleanResponse = await stripRedirect(rawResponse);
+      // Cache selalu di bawah URL request asli agar navigasi antar halaman
+      // (index.html vs kalkulator.html / kalkulator) tidak saling menimpa.
+      await cache.put(request, cleanResponse.clone());
+      return cleanResponse;
+    }
+
+    return rawResponse && rawResponse.redirected ? await stripRedirect(rawResponse) : rawResponse;
   } catch {
-    const cached = await cache.match(request, { ignoreSearch: request.mode === 'navigate' });
-    if (cached) return cached;
+    const cached = await cache.match(request, { ignoreSearch: isNavigate });
+    if (cached) {
+      return isNavigate && cached.redirected ? await stripRedirect(cached) : cached;
+    }
 
     if (fallbackKey) {
       const fallback = await cache.match(fallbackKey);
-      if (fallback) return fallback;
+      if (fallback) {
+        return isNavigate && fallback.redirected ? await stripRedirect(fallback) : fallback;
+      }
     }
 
     return new Response('Offline — buka kembali saat terhubung ke internet.', {
@@ -121,9 +156,11 @@ self.addEventListener('fetch', (event) => {
   if (url.pathname.endsWith('/sw.js')) return;
 
   if (request.mode === 'navigate') {
-    const fallback = url.pathname.endsWith('/kalkulator.html')
-      ? './kalkulator.html'
-      : './index.html';
+    const normalizedPath = url.pathname.replace(/\/+$/, '');
+    const isCalcPage =
+      normalizedPath.endsWith('/kalkulator.html') ||
+      normalizedPath.endsWith('/kalkulator');
+    const fallback = isCalcPage ? './kalkulator.html' : './index.html';
     event.respondWith(networkFirst(request, fallback));
     return;
   }
