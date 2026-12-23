@@ -20,7 +20,10 @@ import {
   getSignalBuys,
   calcAveragePrice,
   getSignalKey,
+  getWibDateYmd,
   parseStartTimestampSec,
+  getSignalEvalStartInfo,
+  isBuyHitAtValidForStart,
   normalizeStartDateKey,
   isArchivedRecordCompatible,
   isBuyHitsRecordCompatible,
@@ -286,8 +289,13 @@ function getEvaluation(item) {
   const quote = state.quotes[symbol] || null;
   const archivedRecord = state.archivedMap[key] || null;
   const buyHitsRecord = state.buyHitsMap[key] || null;
-  const todayKey = new Date().toISOString().slice(0, 10);
-  const isFreshCustom = Boolean(item?.isCustom) && !archivedRecord && (!item?.StartDate || item.StartDate === todayKey);
+  const evalStartInfo = getSignalEvalStartInfo(item, quote, CONFIG);
+  const todayKey = getWibDateYmd();
+  const isFreshCustom =
+    Boolean(item?.isCustom) &&
+    !archivedRecord &&
+    !evalStartInfo.startSec &&
+    (!item?.StartDate || item.StartDate === todayKey);
   const evalQuote = isFreshCustom && quote
     ? { ...quote, dayHigh: quote.price, dayLow: quote.price }
     : quote;
@@ -1414,16 +1422,32 @@ function evaluateAndPersistAll(notify = true) {
     const slNum = parsePrice(item?.SL);
     const startDate = normalizeStartDateKey(item?.StartDate);
 
-    // Persist extra Buy hits (Buy 2 / Buy 3) while ongoing or when closing
+    const evalStartInfo = getSignalEvalStartInfo(item, state.quotes[symbol] || null, CONFIG);
+    const prevRec = state.buyHitsMap[key];
+    const compatiblePrev = prevRec && isBuyHitsRecordCompatible(prevRec, item);
+    const rawPrevHits = compatiblePrev && prevRec.hits && typeof prevRec.hits === 'object' ? prevRec.hits : {};
+    const prevHits = {};
+    let prunedInvalid = false;
+    for (const [hk, hv] of Object.entries(rawPrevHits)) {
+      if (isBuyHitAtValidForStart(hv?.hitAt, evalStartInfo)) {
+        prevHits[hk] = hv;
+      } else {
+        prunedInvalid = true;
+      }
+    }
+
+    // Persist Buy 1 / Buy 2 / Buy 3 hits while ongoing or when closing
     if ((evalInfo.buy1Hit || (evalInfo.hasMultiBuy && Array.isArray(evalInfo.hitBuys) && evalInfo.hitBuys.length > 0)) && !item?.StatusLocked) {
-      const prevRec = state.buyHitsMap[key];
-      const compatiblePrev = prevRec && isBuyHitsRecordCompatible(prevRec, item);
-      const prevHits = compatiblePrev && prevRec.hits && typeof prevRec.hits === 'object' ? prevRec.hits : {};
       const nextHits = { ...prevHits };
       let addedNew = false;
       const buyEntriesToPersist = [...(evalInfo.hitBuys || [])];
       if (evalInfo.buy1Hit && Number.isFinite(entryNum) && !nextHits.BUY1) {
-        buyEntriesToPersist.push({ key: 'BUY1', shortLabel: 'Buy 1', hitPrice: entryNum, hitAt: Date.now() });
+        buyEntriesToPersist.push({
+          key: 'BUY1',
+          shortLabel: 'Buy 1',
+          hitPrice: Number.isFinite(evalInfo.buy1HitPrice) ? evalInfo.buy1HitPrice : entryNum,
+          hitAt: evalInfo.buy1HitAt || state.quotes[symbol]?.marketTime || Date.now()
+        });
       }
       for (const hb of buyEntriesToPersist) {
         if (!nextHits[hb.key]) {
@@ -1438,7 +1462,7 @@ function evaluateAndPersistAll(notify = true) {
           }
         }
       }
-      if (!compatiblePrev || addedNew) {
+      if (!compatiblePrev || addedNew || prunedInvalid) {
         state.buyHitsMap[key] = {
           entryLevel: Number.isFinite(entryNum) ? entryNum : null,
           buy2Level: Number.isFinite(buy2Num) ? buy2Num : null,
@@ -1448,6 +1472,13 @@ function evaluateAndPersistAll(notify = true) {
         };
         buyHitsChanged = true;
       }
+    } else if (prunedInvalid && !item?.StatusLocked) {
+      if (Object.keys(prevHits).length > 0) {
+        state.buyHitsMap[key] = { ...prevRec, hits: prevHits };
+      } else {
+        delete state.buyHitsMap[key];
+      }
+      buyHitsChanged = true;
     }
 
     if (evalInfo.justArchived) {
@@ -3970,7 +4001,7 @@ async function refreshData({ notifyArchived = true, notifySheetError = false } =
     for (const item of state.signals) {
       const symbol = resolveYahooSymbol(item, CONFIG.DEFAULT_SUFFIX);
       if (!symbol) continue;
-      const startSec = parseStartTimestampSec(item);
+      const startSec = getSignalEvalStartInfo(item, null, CONFIG).startSec;
       if (!symbolMap.has(symbol)) {
         symbolMap.set(symbol, startSec);
       } else {
@@ -3998,11 +4029,12 @@ async function refreshData({ notifyArchived = true, notifySheetError = false } =
         const prevQuote = state.quotes[sym] || null;
 
         if (!isVerifiedDailyQuote(nextQuote) && isVerifiedDailyQuote(prevQuote)) {
+          const useNextCandles = Array.isArray(nextQuote.rawCandles) && nextQuote.rawCandles.length > 0;
           state.quotes[sym] = {
             ...prevQuote,
-            rawCandles: Array.isArray(nextQuote.rawCandles) && nextQuote.rawCandles.length > 0
-              ? nextQuote.rawCandles
-              : prevQuote.rawCandles || []
+            rawCandles: useNextCandles ? nextQuote.rawCandles : prevQuote.rawCandles || [],
+            rawCandlesInterval: useNextCandles ? nextQuote.rawCandlesInterval : prevQuote.rawCandlesInterval,
+            rawCandlesIsIntraday: useNextCandles ? nextQuote.rawCandlesIsIntraday : prevQuote.rawCandlesIsIntraday
           };
         } else {
           state.quotes[sym] = nextQuote;
@@ -4605,7 +4637,7 @@ function bindEvents() {
         return;
       }
 
-      const todayStr = new Date().toISOString().slice(0, 10);
+      const todayStr = getWibDateYmd();
       const newSignal = {
         id: `custom_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         isCustom: true,

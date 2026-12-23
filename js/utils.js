@@ -451,29 +451,76 @@ function makeWibTimestampSec(year, month, day, hour = 0, minute = 0, second = 0)
   return Math.floor(Date.UTC(year, month - 1, day, hour - 7, minute, second) / 1000);
 }
 
-export function parseStartTimestampSec(item) {
-  if (Number.isFinite(item?.createdAt) && item.createdAt > 0) {
-    return Math.floor(item.createdAt / 1000);
-  }
-  const sd = String(item?.StartDate || '').trim();
+export function getWibDateYmd(ms = Date.now()) {
+  if (!Number.isFinite(ms)) return '';
+  const shifted = new Date(ms + 7 * 3600 * 1000);
+  const y = shifted.getUTCFullYear();
+  const m = String(shifted.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(shifted.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function isIdxStockSymbol(item, quote = null) {
+  const symbolStr = String(quote?.symbol || item?.YahooSymbol || item?.Symbol || item?.Ticker || '')
+    .trim()
+    .toUpperCase();
+  const marketStr = String(item?.Market || '').trim().toUpperCase();
+  if (marketStr === 'IDX' || marketStr === 'BEI' || marketStr === 'JK') return true;
+  if (marketStr === 'RAW' || marketStr === 'GLOBAL' || marketStr === 'US') return false;
+  if (symbolStr.startsWith('IDX:')) return true;
+  if (quote?.currency === 'IDR') return true;
+  if (quote?.currency && quote.currency !== 'IDR') return false;
+  return symbolStr.endsWith('.JK') || (symbolStr.length > 0 && !/[.=^\-]/.test(symbolStr));
+}
+
+function buildDateDetails(year, month, day, hour = 0, minute = 0, second = 0, hasExplicitTime = false) {
+  const timestampSec = makeWibTimestampSec(year, month, day, hour, minute, second);
+  if (timestampSec === null) return null;
+  const dateYmd = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  return {
+    year,
+    month,
+    day,
+    hour,
+    minute,
+    second,
+    hasExplicitTime: Boolean(hasExplicitTime && !(hour === 0 && minute === 0 && second === 0)),
+    dateYmd,
+    timestampSec
+  };
+}
+
+function parseStartDateDetails(rawStartDate) {
+  const sd = String(rawStartDate || '').trim();
   if (!sd) return null;
 
-  // ISO dengan zona waktu eksplisit (mis. 2026-12-17T09:30:00Z atau +07:00)
+  // ISO dengan zona waktu eksplisit (mis. 2026-12-23T09:30:00+07:00 atau 2026-12-22T17:00:00.000Z)
   if (/^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:?\d{2})$/i.test(sd)) {
     const parsed = Date.parse(sd);
-    return Number.isFinite(parsed) ? Math.floor(parsed / 1000) : null;
+    if (!Number.isFinite(parsed)) return null;
+    const shifted = new Date(parsed + 7 * 3600 * 1000);
+    return buildDateDetails(
+      shifted.getUTCFullYear(),
+      shifted.getUTCMonth() + 1,
+      shifted.getUTCDate(),
+      shifted.getUTCHours(),
+      shifted.getUTCMinutes(),
+      shifted.getUTCSeconds(),
+      true
+    );
   }
 
   // YYYY-MM-DD / YYYY/MM/DD / YYYY.MM.DD (+ jam opsional WIB)
   const ymdMatch = sd.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[T\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?(?:\s*WIB)?$/i);
   if (ymdMatch) {
-    return makeWibTimestampSec(
+    return buildDateDetails(
       Number(ymdMatch[1]),
       Number(ymdMatch[2]),
       Number(ymdMatch[3]),
       Number(ymdMatch[4] || 0),
       Number(ymdMatch[5] || 0),
-      Number(ymdMatch[6] || 0)
+      Number(ymdMatch[6] || 0),
+      Boolean(ymdMatch[4])
     );
   }
 
@@ -484,50 +531,171 @@ export function parseStartTimestampSec(item) {
     const b = Number(dmyMatch[2]);
     const year = Number(dmyMatch[3]);
     const isMDY = b > 12 && a <= 12;
-    return makeWibTimestampSec(
+    return buildDateDetails(
       year,
       isMDY ? a : b,
       isMDY ? b : a,
       Number(dmyMatch[4] || 0),
       Number(dmyMatch[5] || 0),
-      Number(dmyMatch[6] || 0)
+      Number(dmyMatch[6] || 0),
+      Boolean(dmyMatch[4])
     );
   }
 
-  // Format teks ID/EN: "17 Des 2026" atau "17 Dec 2026 09:00"
+  // Format teks ID/EN: "23 Des 2026" atau "23 Dec 2026 09:00"
   const textDmyMatch = sd.match(/^(\d{1,2})\s+([A-Za-z]+),?\s+(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?(?:\s*WIB)?$/i);
   if (textDmyMatch) {
     const mon = MONTH_MAP[textDmyMatch[2].toLowerCase()];
     if (mon) {
-      return makeWibTimestampSec(
+      return buildDateDetails(
         Number(textDmyMatch[3]),
         mon,
         Number(textDmyMatch[1]),
         Number(textDmyMatch[4] || 0),
         Number(textDmyMatch[5] || 0),
-        Number(textDmyMatch[6] || 0)
+        Number(textDmyMatch[6] || 0),
+        Boolean(textDmyMatch[4])
       );
     }
   }
 
-  // Format teks EN: "Dec 17, 2026"
+  // Format teks EN: "Dec 23, 2026"
   const textMdyMatch = sd.match(/^([A-Za-z]+)\s+(\d{1,2}),?\s+(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?(?:\s*WIB)?$/i);
   if (textMdyMatch) {
     const mon = MONTH_MAP[textMdyMatch[1].toLowerCase()];
     if (mon) {
-      return makeWibTimestampSec(
+      return buildDateDetails(
         Number(textMdyMatch[3]),
         mon,
         Number(textMdyMatch[2]),
         Number(textMdyMatch[4] || 0),
         Number(textMdyMatch[5] || 0),
-        Number(textMdyMatch[6] || 0)
+        Number(textMdyMatch[6] || 0),
+        Boolean(textMdyMatch[4])
       );
     }
   }
 
   const parsed = Date.parse(sd);
-  return Number.isFinite(parsed) ? Math.floor(parsed / 1000) : null;
+  if (!Number.isFinite(parsed)) return null;
+  const shifted = new Date(parsed + 7 * 3600 * 1000);
+  return buildDateDetails(
+    shifted.getUTCFullYear(),
+    shifted.getUTCMonth() + 1,
+    shifted.getUTCDate(),
+    shifted.getUTCHours(),
+    shifted.getUTCMinutes(),
+    shifted.getUTCSeconds(),
+    true
+  );
+}
+
+// Tetap kompatibel untuk normalizeStartDateKey / ID sheet_* / data localStorage lama
+export function parseStartTimestampSec(item) {
+  if (Number.isFinite(item?.createdAt) && item.createdAt > 0) {
+    return Math.floor(item.createdAt / 1000);
+  }
+  return parseStartDateDetails(item?.StartDate)?.timestampSec ?? null;
+}
+
+// Waktu awal evaluasi candle & harga live:
+// untuk saham IDX dengan StartDate berupa tanggal saja -> jam buka bursa 09:00 WIB
+export function getSignalEvalStartInfo(item, quote = null, config = {}) {
+  const isIdx = isIdxStockSymbol(item, quote);
+  const openHour = Number.isInteger(config?.IDX_MARKET_OPEN_HOUR_WIB) ? config.IDX_MARKET_OPEN_HOUR_WIB : 9;
+  const openMinute = Number.isInteger(config?.IDX_MARKET_OPEN_MINUTE_WIB) ? config.IDX_MARKET_OPEN_MINUTE_WIB : 0;
+  const details = parseStartDateDetails(item?.StartDate);
+
+  if (details && Number.isFinite(details.timestampSec)) {
+    if (isIdx && !details.hasExplicitTime) {
+      const openSec = makeWibTimestampSec(details.year, details.month, details.day, openHour, openMinute, 0);
+      return {
+        startSec: openSec ?? details.timestampSec,
+        dateYmd: details.dateYmd,
+        isIdx: true,
+        hasExplicitTime: false,
+        openHour,
+        openMinute,
+        isDailyEligible: true
+      };
+    }
+    if (!isIdx && !details.hasExplicitTime && Number.isFinite(item?.createdAt) && item.createdAt > 0) {
+      return {
+        startSec: Math.floor(item.createdAt / 1000),
+        dateYmd: details.dateYmd,
+        isIdx: false,
+        hasExplicitTime: true,
+        openHour,
+        openMinute,
+        isDailyEligible: false
+      };
+    }
+    return {
+      startSec: details.timestampSec,
+      dateYmd: details.dateYmd,
+      isIdx,
+      hasExplicitTime: details.hasExplicitTime,
+      openHour,
+      openMinute,
+      isDailyEligible: !details.hasExplicitTime
+    };
+  }
+
+  if (Number.isFinite(item?.createdAt) && item.createdAt > 0) {
+    const createdSec = Math.floor(item.createdAt / 1000);
+    const ymd = getWibDateYmd(item.createdAt);
+    if (isIdx) {
+      const [y, m, d] = ymd.split('-').map(Number);
+      const openSec = makeWibTimestampSec(y, m, d, openHour, openMinute, 0);
+      if (openSec !== null && createdSec < openSec) {
+        return {
+          startSec: openSec,
+          dateYmd: ymd,
+          isIdx: true,
+          hasExplicitTime: false,
+          openHour,
+          openMinute,
+          isDailyEligible: true
+        };
+      }
+    }
+    return {
+      startSec: createdSec,
+      dateYmd: ymd,
+      isIdx,
+      hasExplicitTime: true,
+      openHour,
+      openMinute,
+      isDailyEligible: false
+    };
+  }
+
+  return {
+    startSec: null,
+    dateYmd: '',
+    isIdx,
+    hasExplicitTime: false,
+    openHour,
+    openMinute,
+    isDailyEligible: false
+  };
+}
+
+export function isBuyHitAtValidForStart(hitAtMs, evalStartInfo) {
+  if (!evalStartInfo || !evalStartInfo.startSec) return true;
+  if (!Number.isFinite(hitAtMs) || hitAtMs <= 0) return true;
+  const hitSec = Math.floor(hitAtMs / 1000);
+  if (hitSec >= evalStartInfo.startSec) return true;
+  // Toleransi jika hit berasal dari candle 1d bertimestamp tepat 00:00 WIB pada tanggal StartDate
+  if (evalStartInfo.isDailyEligible && evalStartInfo.dateYmd) {
+    const hitDateYmd = getWibDateYmd(hitAtMs);
+    if (hitDateYmd === evalStartInfo.dateYmd) {
+      const [y, m, d] = hitDateYmd.split('-').map(Number);
+      const midnightWibSec = makeWibTimestampSec(y, m, d, 0, 0, 0);
+      if (midnightWibSec !== null && hitSec === midnightWibSec) return true;
+    }
+  }
+  return false;
 }
 
 export function normalizeStartDateKey(raw) {
@@ -814,13 +982,20 @@ export function parseYahooChartResponse(json, interval = '1d', requestedRange = 
     dayHigh,
     dayLow,
     volume: dayVolume,
-    marketTime: Number.isFinite(meta.regularMarketTime) ? meta.regularMarketTime * 1000 : Date.now(),
+    marketTime: Number.isFinite(meta.regularMarketTime)
+      ? meta.regularMarketTime * 1000
+      : lastCandle
+        ? lastCandle.ts * 1000
+        : Date.now(),
+    marketTimeVerified: Number.isFinite(meta.regularMarketTime) || Boolean(lastCandle),
     gmtoffset: offsetSec,
     hasDailyPrevClose,
     dailyPrevCloseSource,
     dailyPrevCloseVerified,
     isDemo: false,
-    rawCandles
+    rawCandles,
+    rawCandlesInterval: interval,
+    rawCandlesIsIntraday: intraday
   };
 
   return { meta, candles, volume, rawCandles, quote };
@@ -865,8 +1040,66 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
       : config.AUTO_MOVE_SL_TO_HISTORY_TAB !== false;
   const checkDayHighNoStart = config.CHECK_DAY_HIGH_WHEN_NO_START !== false;
   const requireBreakOneTickSL = config.SL_REQUIRE_BREAK_ONE_TICK !== false;
-  const symbolStr = String(quote?.symbol || item?.Symbol || item?.Ticker || '').toUpperCase();
-  const isIdxSymbol = quote?.currency === 'IDR' || symbolStr.endsWith('.JK') || (!quote?.currency && !/[.=^\-]/.test(symbolStr));
+  const evalStartInfo = getSignalEvalStartInfo(item, quote, config);
+  const startSec = evalStartInfo.startSec;
+  const isIdxSymbol = evalStartInfo.isIdx;
+  const offsetSec = Number.isFinite(quote?.gmtoffset) ? quote.gmtoffset : (isIdxSymbol ? 7 * 3600 : 0);
+
+  const liveTimestamp = Number.isFinite(quote?.marketTime) ? quote.marketTime : Date.now();
+  const liveTimestampSec = Number.isFinite(quote?.marketTime) ? Math.floor(quote.marketTime / 1000) : NaN;
+  const marketTimeVerified =
+    quote?.marketTimeVerified !== false && Number.isFinite(liveTimestampSec) && liveTimestampSec > 0;
+  const marketDate = marketTimeVerified ? formatDateInOffset(liveTimestampSec, offsetSec) : '';
+  const isLiveAllowed =
+    !startSec ||
+    (marketTimeVerified
+      ? liveTimestampSec >= startSec
+      : Math.floor(Date.now() / 1000) >= startSec);
+
+  const rawCandles = Array.isArray(quote?.rawCandles) ? quote.rawCandles : [];
+  let rawCandlesIsDaily = false;
+  if (typeof quote?.rawCandlesIsIntraday === 'boolean') {
+    rawCandlesIsDaily = !quote.rawCandlesIsIntraday;
+  } else if (rawCandles.length >= 2) {
+    const gaps = [];
+    for (let i = 1; i < Math.min(rawCandles.length, 6); i++) {
+      const g = rawCandles[i].ts - rawCandles[i - 1].ts;
+      if (Number.isFinite(g) && g > 0) gaps.push(g);
+    }
+    gaps.sort((a, b) => a - b);
+    if (gaps.length > 0 && gaps[Math.floor(gaps.length / 2)] >= 20 * 3600) {
+      rawCandlesIsDaily = true;
+    }
+  }
+
+  const candleMatchesStart = (c) => {
+    if (!Number.isFinite(c?.ts)) return false;
+    if (!startSec) return true;
+    if (rawCandlesIsDaily && evalStartInfo.isDailyEligible && evalStartInfo.dateYmd) {
+      const cDate = formatDateInOffset(c.ts, offsetSec);
+      if (cDate < evalStartInfo.dateYmd) return false;
+      if (cDate === evalStartInfo.dateYmd && !isLiveAllowed) return false;
+      return true;
+    }
+    return c.ts >= startSec;
+  };
+
+  let canUseLiveDayRange = false;
+  if (isLiveAllowed) {
+    if (!startSec) {
+      canUseLiveDayRange = checkDayHighNoStart;
+    } else if (isIdxSymbol && marketTimeVerified && marketDate) {
+      const [my, mm, md] = marketDate.split('-').map(Number);
+      const sessionOpenSec = makeWibTimestampSec(my, mm, md, evalStartInfo.openHour, evalStartInfo.openMinute, 0);
+      if (
+        sessionOpenSec !== null &&
+        startSec <= sessionOpenSec &&
+        (!evalStartInfo.dateYmd || marketDate >= evalStartInfo.dateYmd)
+      ) {
+        canUseLiveDayRange = true;
+      }
+    }
+  }
 
   const rawTab = String(item?.Tab || '').trim().toLowerCase();
   const baseTab =
@@ -919,7 +1152,9 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
   if (buyHitsRecord && isBuyHitsRecordCompatible(buyHitsRecord, item) && buyHitsRecord.hits && typeof buyHitsRecord.hits === 'object') {
     for (const b of buys) {
       const saved = buyHitsRecord.hits[b.key];
-      if (saved) markBuyHit(b, saved.hitPrice, saved.hitAt);
+      if (saved && isBuyHitAtValidForStart(saved.hitAt, evalStartInfo)) {
+        markBuyHit(b, saved.hitPrice, saved.hitAt);
+      }
     }
   }
   // Seed persisted hitBuys from archivedRecord (closed persistence)
@@ -977,10 +1212,9 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
     });
   };
 
-  const startSec = parseStartTimestampSec(item);
-  if (startSec && Array.isArray(quote?.rawCandles) && quote.rawCandles.length > 0) {
-    for (const c of quote.rawCandles) {
-      if (!Number.isFinite(c?.ts) || c.ts < startSec) continue;
+  if (startSec && rawCandles.length > 0) {
+    for (const c of rawCandles) {
+      if (!candleMatchesStart(c)) continue;
       for (const t of targets) {
         const hit = isLong
           ? Number.isFinite(c.high) && c.high >= t.price
@@ -988,17 +1222,16 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
         if (hit) markTargetHit(t, isLong ? c.high : c.low, c.ts * 1000);
       }
     }
-  } else if (Number.isFinite(currentPrice)) {
+  } else if (Number.isFinite(currentPrice) && isLiveAllowed) {
     let ch = currentPrice;
     let cl = currentPrice;
-    if (checkDayHighNoStart) {
+    if (canUseLiveDayRange) {
       if (Number.isFinite(quote?.dayHigh) && quote.dayHigh > ch) ch = quote.dayHigh;
       if (Number.isFinite(quote?.dayLow) && quote.dayLow < cl) cl = quote.dayLow;
     }
-    const ts = quote?.marketTime || Date.now();
     for (const t of targets) {
       const hit = isLong ? ch >= t.price : cl <= t.price;
-      if (hit) markTargetHit(t, isLong ? Math.max(currentPrice, ch) : Math.min(currentPrice, cl), ts);
+      if (hit) markTargetHit(t, isLong ? Math.max(currentPrice, ch) : Math.min(currentPrice, cl), liveTimestamp);
     }
   }
 
@@ -1031,6 +1264,7 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
       : NaN;
 
   const buildExtras = (forceFullProgress = false, overrideEffectiveAvg = NaN) => {
+    const buy1Record = hitBuysMap.get('BUY1') || null;
     const hitBuys = extraBuys.filter((b) => hitBuysMap.has(b.key)).map((b) => hitBuysMap.get(b.key));
     const filledBuys = buy1 ? [buy1, ...hitBuys] : [...hitBuys];
     const computedAvg = filledBuys.length > 0 ? calcAveragePrice(filledBuys) : (Number.isFinite(entryNum) ? entryNum : NaN);
@@ -1072,7 +1306,9 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
       targetMarkers,
       buys,
       hasMultiBuy,
-      buy1Hit: hitBuysMap.has('BUY1'),
+      buy1Hit: Boolean(buy1Record),
+      buy1HitAt: buy1Record?.hitAt || null,
+      buy1HitPrice: buy1Record?.hitPrice ?? null,
       hitBuys,
       filledBuys,
       effectiveAvg,
@@ -1256,9 +1492,9 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
     ...buildExtras(true)
   });
 
-  if (startSec && Array.isArray(quote?.rawCandles) && quote.rawCandles.length > 0) {
-    for (const c of quote.rawCandles) {
-      if (!Number.isFinite(c?.ts) || c.ts < startSec) continue;
+  if (startSec && rawCandles.length > 0) {
+    for (const c of rawCandles) {
+      if (!candleMatchesStart(c)) continue;
 
       const barTP =
         autoArchiveTP &&
@@ -1295,67 +1531,68 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
     }
   }
 
-  let candidateHigh = currentPrice;
-  let candidateLow = currentPrice;
-  if (!startSec && checkDayHighNoStart) {
-    if (Number.isFinite(quote?.dayHigh) && quote.dayHigh > candidateHigh) candidateHigh = quote.dayHigh;
-    if (Number.isFinite(quote?.dayLow) && quote.dayLow < candidateLow) candidateLow = quote.dayLow;
-  }
-
-  const tpHit =
-    autoArchiveTP && Number.isFinite(finalTpNum) && (isLong ? candidateHigh >= finalTpNum : candidateLow <= finalTpNum);
-  const slHit =
-    autoMarkSL &&
-    Number.isFinite(slNum) &&
-    isPriceBreakingSL(isLong ? candidateLow : candidateHigh, slNum, isLong, requireBreakOneTickSL, isIdxSymbol);
-
-  const liveTimestamp = quote?.marketTime || Date.now();
-  const tpHitPrice = isLong ? Math.max(currentPrice, candidateHigh) : Math.min(currentPrice, candidateLow);
-  const slHitPrice = isLong ? Math.min(currentPrice, candidateLow) : Math.max(currentPrice, candidateHigh);
-
-  const checkLiveBuys = (useDayRange = true) => {
-    if (!Number.isFinite(entryNum)) return;
-    const ch = useDayRange ? candidateHigh : currentPrice;
-    const cl = useDayRange ? candidateLow : currentPrice;
-    if (buy1 && !hitBuysMap.has('BUY1')) {
-      const hitBuy1 = isLong ? cl <= buy1.price : ch >= buy1.price;
-      if (hitBuy1) markBuyHit(buy1, isLong ? cl : ch, liveTimestamp);
+  if (isLiveAllowed) {
+    let candidateHigh = currentPrice;
+    let candidateLow = currentPrice;
+    if (canUseLiveDayRange) {
+      if (Number.isFinite(quote?.dayHigh) && quote.dayHigh > candidateHigh) candidateHigh = quote.dayHigh;
+      if (Number.isFinite(quote?.dayLow) && quote.dayLow < candidateLow) candidateLow = quote.dayLow;
     }
-    if (!hasMultiBuy) return;
-    for (const b of extraBuys) {
-      if (hitBuysMap.has(b.key)) continue;
-      const isBelowEntry = b.price < entryNum;
-      const hit = isBelowEntry ? cl <= b.price : ch >= b.price;
-      if (hit) markBuyHit(b, isBelowEntry ? cl : ch, liveTimestamp);
-    }
-  };
 
-  if (tpHit && slHit) {
-    const liveHitSL = isPriceBreakingSL(currentPrice, slNum, isLong, requireBreakOneTickSL, isIdxSymbol);
-    const liveHitTP = isLong ? currentPrice >= finalTpNum : currentPrice <= finalTpNum;
-    if (liveHitSL) {
+    const tpHit =
+      autoArchiveTP && Number.isFinite(finalTpNum) && (isLong ? candidateHigh >= finalTpNum : candidateLow <= finalTpNum);
+    const slHit =
+      autoMarkSL &&
+      Number.isFinite(slNum) &&
+      isPriceBreakingSL(isLong ? candidateLow : candidateHigh, slNum, isLong, requireBreakOneTickSL, isIdxSymbol);
+
+    const tpHitPrice = isLong ? Math.max(currentPrice, candidateHigh) : Math.min(currentPrice, candidateLow);
+    const slHitPrice = isLong ? Math.min(currentPrice, candidateLow) : Math.max(currentPrice, candidateHigh);
+
+    const checkLiveBuys = (useDayRange = true) => {
+      if (!Number.isFinite(entryNum)) return;
+      const ch = useDayRange ? candidateHigh : currentPrice;
+      const cl = useDayRange ? candidateLow : currentPrice;
+      if (buy1 && !hitBuysMap.has('BUY1')) {
+        const hitBuy1 = isLong ? cl <= buy1.price : ch >= buy1.price;
+        if (hitBuy1) markBuyHit(buy1, isLong ? cl : ch, liveTimestamp);
+      }
+      if (!hasMultiBuy) return;
+      for (const b of extraBuys) {
+        if (hitBuysMap.has(b.key)) continue;
+        const isBelowEntry = b.price < entryNum;
+        const hit = isBelowEntry ? cl <= b.price : ch >= b.price;
+        if (hit) markBuyHit(b, isBelowEntry ? cl : ch, liveTimestamp);
+      }
+    };
+
+    if (tpHit && slHit) {
+      const liveHitSL = isPriceBreakingSL(currentPrice, slNum, isLong, requireBreakOneTickSL, isIdxSymbol);
+      const liveHitTP = isLong ? currentPrice >= finalTpNum : currentPrice <= finalTpNum;
+      if (liveHitSL) {
+        checkLiveBuys(true);
+        return hitSLResult(slHitPrice, liveTimestamp);
+      }
+      if (liveHitTP) {
+        checkLiveBuys(false);
+        return hitTPResult(tpHitPrice, liveTimestamp);
+      }
       checkLiveBuys(true);
       return hitSLResult(slHitPrice, liveTimestamp);
     }
-    if (liveHitTP) {
+
+    if (tpHit) {
+      // Hindari menandai Buy2/3 dari dayLow yang tidak diketahui urutannya bila sudah langsung hit TP
       checkLiveBuys(false);
       return hitTPResult(tpHitPrice, liveTimestamp);
     }
-    checkLiveBuys(true);
-    return hitSLResult(slHitPrice, liveTimestamp);
-  }
+    if (slHit) {
+      checkLiveBuys(true);
+      return hitSLResult(slHitPrice, liveTimestamp);
+    }
 
-  if (tpHit) {
-    // Hindari menandai Buy2/3 dari dayLow yang tidak diketahui urutannya bila sudah langsung hit TP
-    checkLiveBuys(false);
-    return hitTPResult(tpHitPrice, liveTimestamp);
+    checkLiveBuys(canUseLiveDayRange);
   }
-  if (slHit) {
-    checkLiveBuys(true);
-    return hitSLResult(slHitPrice, liveTimestamp);
-  }
-
-  checkLiveBuys(!startSec && checkDayHighNoStart ? true : false);
 
   const manual = buildManualResult(currentPrice);
   if (manual) return manual;

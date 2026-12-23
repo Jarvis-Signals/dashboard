@@ -38,6 +38,8 @@ export const CONFIG = {
   ARCHIVE_ON_FIRST_TP: false,         // false = archive saat target tertinggi (TP2/TP3) hit; true = langsung di TP1
   AUTO_MOVE_TO_ARCHIVED_TAB: true,    // Pindahkan otomatis sinyal Target Archived ke tab "Archived"
   CHECK_DAY_HIGH_WHEN_NO_START: true, // Untuk sinyal tanpa StartDate, ikut cek High/Low hari ini
+  IDX_MARKET_OPEN_HOUR_WIB: 9,        // Jam buka bursa IDX (WIB) untuk batas awal pembacaan hit entry/TP/SL
+  IDX_MARKET_OPEN_MINUTE_WIB: 0,      // Menit buka bursa IDX (WIB)
 
   // Logika otomatis Stop Loss -> Stoploss Hit (tab Stoploss)
   AUTO_MARK_SL: true,                 // Ubah otomatis ke "Hit Stoploss" & simpan permanen saat SL tersentuh

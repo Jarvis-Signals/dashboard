@@ -136,7 +136,13 @@ export async function fetchYahooQuote(symbol, startTimestampSec = null) {
       try {
         const daily = await fetchYahooChart(symbol, { range: '1d', interval: '5m' });
         if (daily.quote && Number.isFinite(daily.quote.price)) {
-          return { ...daily.quote, rawCandles: data.quote.rawCandles };
+          const usePrimaryCandles = Array.isArray(data.quote?.rawCandles) && data.quote.rawCandles.length > 0;
+          return {
+            ...daily.quote,
+            rawCandles: usePrimaryCandles ? data.quote.rawCandles : daily.quote.rawCandles,
+            rawCandlesInterval: usePrimaryCandles ? data.quote.rawCandlesInterval : daily.quote.rawCandlesInterval,
+            rawCandlesIsIntraday: usePrimaryCandles ? data.quote.rawCandlesIsIntraday : daily.quote.rawCandlesIsIntraday
+          };
         }
       } catch {
         // Gunakan data awal bila fallback harian gagal
