@@ -1685,7 +1685,7 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
 }
 
 // ========================================================
-// Pengurutan Kartu Sinyal Aktif (Berdasarkan Tanggal Dibuat)
+// Pengurutan Kartu Sinyal (Active / Archived / Stoploss — Tanggal Dibuat)
 // ========================================================
 export const ACTIVE_SORT_MODES = ['newest', 'oldest'];
 
@@ -1720,7 +1720,7 @@ export function getActiveSignalSortMetrics(entry, origIdx = 0) {
 }
 
 /**
- * Mengurutkan kartu tab Active murni berdasarkan tanggal dibuat tanpa memutasi array sumber:
+ * Mengurutkan kartu tab Active, Archived, dan Stoploss murni berdasarkan tanggal dibuat tanpa memutasi array sumber:
  * - 'newest' (default): terbaru di atas; sinyal tanpa tanggal di bawah
  * - 'oldest': terlama di atas; sinyal tanpa tanggal di bawah
  * Tie-breaker stabil mengikuti urutan asli `state.signals` / Google Sheets.

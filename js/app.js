@@ -130,6 +130,25 @@ function persistActiveSort(mode) {
   }
 }
 
+function loadShareChartIndicators() {
+  const key = STORAGE_KEYS.shareChartIndicators || 'dti_share_chart_indicators';
+  try {
+    const saved = localStorage.getItem(key);
+    return saved === null ? true : saved === '1';
+  } catch {
+    return true;
+  }
+}
+
+function persistShareChartIndicators(enabled) {
+  const key = STORAGE_KEYS.shareChartIndicators || 'dti_share_chart_indicators';
+  try {
+    localStorage.setItem(key, enabled ? '1' : '0');
+  } catch {
+    // Abaikan jika storage diblokir
+  }
+}
+
 let recapSyncInFlight = false;
 const pendingRecapQueue = new Map();
 let recapBootstrapInFlight = false;
@@ -179,6 +198,7 @@ const state = {
   currentTab: 'Active',
   activeSubFilter: 'all',
   activeSort: loadActiveSort(),
+  shareChartIndicators: loadShareChartIndicators(),
   editingSignalId: null,
   onlyWatchlist: false,
   demoMode: !isYahooProxyConfigured(),
@@ -218,6 +238,7 @@ const dom = {
   countArchived: document.getElementById('countArchived'),
   countStoploss: document.getElementById('countStoploss'),
   activeSubfilter: document.getElementById('activeSubfilter'),
+  activeStatusChips: document.getElementById('activeStatusChips'),
   subCountAll: document.getElementById('subCountAll'),
   subCountOngoing: document.getElementById('subCountOngoing'),
   subCountHold: document.getElementById('subCountHold'),
@@ -239,7 +260,16 @@ const dom = {
   chartMount: document.getElementById('chartMount'),
   chartSourceNote: document.getElementById('chartSourceNote'),
   chartExtLink: document.getElementById('chartExtLink'),
-  copyChartBtn: document.getElementById('copyChartBtn'),
+  shareChartBtn: document.getElementById('shareChartBtn'),
+  shareChartModal: document.getElementById('shareChartModal'),
+  shareChartDialog: document.getElementById('shareChartDialog'),
+  closeShareChartBtn: document.getElementById('closeShareChartBtn'),
+  shareChartCanvas: document.getElementById('shareChartCanvas'),
+  shareChartLoading: document.getElementById('shareChartLoading'),
+  shareChartIndicatorsToggle: document.getElementById('shareChartIndicatorsToggle'),
+  shareChartSaveBtn: document.getElementById('shareChartSaveBtn'),
+  shareChartCopyBtn: document.getElementById('shareChartCopyBtn'),
+  shareChartNativeBtn: document.getElementById('shareChartNativeBtn'),
   closeChartBtn: document.getElementById('closeChartBtn'),
   tfButtons: document.querySelectorAll('.tf-btn'),
   toast: document.getElementById('toast'),
@@ -253,8 +283,9 @@ let copyPopoverTrigger = null;
 let copyPopoverIdx = -1;
 let brandLogoPromise = null;
 const tickerLogoCache = new Map();
-let copyChartResetTimer = null;
-let copyChartInFlight = false;
+let shareChartCopyResetTimer = null;
+let shareChartSession = null;
+let shareChartRenderSeq = 0;
 
 // ========================================================
 // Theme, Scroll Lock & Helpers
@@ -302,7 +333,8 @@ function setActiveTab(nextTab) {
   if (!['Active', 'Archived', 'Stoploss'].includes(nextTab)) return;
   state.currentTab = nextTab;
   dom.tabButtons.forEach((t) => t.classList.toggle('active', t.dataset.tab === nextTab));
-  if (dom.activeSubfilter) dom.activeSubfilter.hidden = nextTab !== 'Active';
+  if (dom.activeSubfilter) dom.activeSubfilter.hidden = false;
+  if (dom.activeStatusChips) dom.activeStatusChips.hidden = nextTab !== 'Active';
   renderIdeas();
 }
 
@@ -718,35 +750,82 @@ function closeDisclaimerModal() {
 // ========================================================
 // Chart Modal: Yahoo Finance OHLCV via Lightweight Charts v5
 // ========================================================
-function setCopyChartButtonState({ disabled = false, copying = false, copied = false } = {}) {
-  const btn = dom.copyChartBtn;
+function setShareChartButtonState({ disabled = false } = {}) {
+  const btn = dom.shareChartBtn;
   if (!btn) return;
-  if (copyChartResetTimer) {
-    clearTimeout(copyChartResetTimer);
-    copyChartResetTimer = null;
+  btn.disabled = Boolean(disabled);
+  if (disabled) {
+    btn.setAttribute('aria-expanded', 'false');
   }
-  btn.disabled = Boolean(disabled || copying);
-  btn.classList.toggle('is-copying', Boolean(copying));
-  btn.classList.toggle('is-copied', Boolean(copied));
-  const labelEl = btn.querySelector('.chart-copy-label');
-  if (labelEl) {
-    labelEl.textContent = copying ? 'Menyalin...' : copied ? 'Disalin!' : 'Copy Foto';
+}
+
+function applyChartSignalPriceLines(candleSeries, LWC, item, evalInfo) {
+  const entryNum = parsePrice(item.Entry);
+  const slNum = parsePrice(item.SL);
+
+  const chartTargets = evalInfo.targets || getSignalTargets(item);
+  const tpColors = { TP1: '#10b981', TP2: '#14b8a6', TP3: '#06b6d4' };
+  for (const t of chartTargets) {
+    candleSeries.createPriceLine({
+      price: t.price,
+      color: tpColors[t.key] || '#10b981',
+      lineWidth: 2,
+      lineStyle: LWC.LineStyle.Dashed,
+      axisLabelVisible: true,
+      title: t.shortLabel || t.key
+    });
   }
-  if (copied) {
-    btn.title = 'Foto grafik tersalin';
-    btn.setAttribute('aria-label', 'Foto grafik tersalin');
-    copyChartResetTimer = setTimeout(() => {
-      copyChartResetTimer = null;
-      setCopyChartButtonState({ disabled: !state.chartInstance || !state.activeChartSnapshot });
-    }, 1600);
-  } else {
-    const label = copying ? 'Sedang menyalin foto grafik' : 'Salin foto grafik';
-    btn.title = label;
-    btn.setAttribute('aria-label', label);
+
+  const chartBuys = evalInfo.buys || getSignalBuys(item);
+  const buyColors = { BUY1: '#3b82f6', BUY2: '#6366f1', BUY3: '#8b5cf6' };
+  if (evalInfo.hasMultiBuy) {
+    for (const b of chartBuys) {
+      candleSeries.createPriceLine({
+        price: b.price,
+        color: buyColors[b.key] || '#6366f1',
+        lineWidth: 1,
+        lineStyle: LWC.LineStyle.Dotted,
+        axisLabelVisible: true,
+        title: b.shortLabel || b.key
+      });
+    }
+    if ((evalInfo.filledBuys || []).length > 1 && Number.isFinite(evalInfo.effectiveAvg)) {
+      candleSeries.createPriceLine({
+        price: evalInfo.effectiveAvg,
+        color: '#0ea5e9',
+        lineWidth: 2,
+        lineStyle: LWC.LineStyle.Solid,
+        axisLabelVisible: true,
+        title: 'Avg'
+      });
+    }
+  } else if (Number.isFinite(entryNum)) {
+    candleSeries.createPriceLine({
+      price: entryNum,
+      color: '#3b82f6',
+      lineWidth: 1,
+      lineStyle: LWC.LineStyle.Dotted,
+      axisLabelVisible: true,
+      title: 'Entry'
+    });
+  }
+
+  if (Number.isFinite(slNum)) {
+    candleSeries.createPriceLine({
+      price: slNum,
+      color: '#ef4444',
+      lineWidth: 2,
+      lineStyle: LWC.LineStyle.Dashed,
+      axisLabelVisible: true,
+      title: 'SL'
+    });
   }
 }
 
 function destroyChartInstance() {
+  if (dom.shareChartModal?.classList.contains('open')) {
+    closeShareChartModal({ returnFocus: false });
+  }
   if (state.chartInstance) {
     try {
       state.chartInstance.remove();
@@ -756,7 +835,7 @@ function destroyChartInstance() {
     state.chartInstance = null;
   }
   state.activeChartSnapshot = null;
-  setCopyChartButtonState({ disabled: true });
+  setShareChartButtonState({ disabled: true });
 }
 
 function setChartReadout(candle, currency) {
@@ -1045,65 +1124,7 @@ async function renderYahooChart() {
     candleSeries.setData(chartData.candles);
     volumeSeries.setData(chartData.volume);
 
-    const entryNum = parsePrice(item.Entry);
-    const tpNum = parsePrice(item.TP);
-    const slNum = parsePrice(item.SL);
-
-    const chartTargets = evalInfo.targets || getSignalTargets(item);
-    const tpColors = { TP1: '#10b981', TP2: '#14b8a6', TP3: '#06b6d4' };
-    for (const t of chartTargets) {
-      candleSeries.createPriceLine({
-        price: t.price,
-        color: tpColors[t.key] || '#10b981',
-        lineWidth: 2,
-        lineStyle: LWC.LineStyle.Dashed,
-        axisLabelVisible: true,
-        title: t.shortLabel || t.key
-      });
-    }
-    const chartBuys = evalInfo.buys || getSignalBuys(item);
-    const buyColors = { BUY1: '#3b82f6', BUY2: '#6366f1', BUY3: '#8b5cf6' };
-    if (evalInfo.hasMultiBuy) {
-      for (const b of chartBuys) {
-        candleSeries.createPriceLine({
-          price: b.price,
-          color: buyColors[b.key] || '#6366f1',
-          lineWidth: 1,
-          lineStyle: LWC.LineStyle.Dotted,
-          axisLabelVisible: true,
-          title: b.shortLabel || b.key
-        });
-      }
-      if ((evalInfo.filledBuys || []).length > 1 && Number.isFinite(evalInfo.effectiveAvg)) {
-        candleSeries.createPriceLine({
-          price: evalInfo.effectiveAvg,
-          color: '#0ea5e9',
-          lineWidth: 2,
-          lineStyle: LWC.LineStyle.Solid,
-          axisLabelVisible: true,
-          title: 'Avg'
-        });
-      }
-    } else if (Number.isFinite(entryNum)) {
-      candleSeries.createPriceLine({
-        price: entryNum,
-        color: '#3b82f6',
-        lineWidth: 1,
-        lineStyle: LWC.LineStyle.Dotted,
-        axisLabelVisible: true,
-        title: 'Entry'
-      });
-    }
-    if (Number.isFinite(slNum)) {
-      candleSeries.createPriceLine({
-        price: slNum,
-        color: '#ef4444',
-        lineWidth: 2,
-        lineStyle: LWC.LineStyle.Dashed,
-        axisLabelVisible: true,
-        title: 'SL'
-      });
-    }
+    applyChartSignalPriceLines(candleSeries, LWC, item, evalInfo);
 
     const latest = chartData.candles[chartData.candles.length - 1];
     setChartReadout(latest, cur);
@@ -1128,9 +1149,13 @@ async function renderYahooChart() {
       interval,
       currency: cur,
       isDemo,
+      isIntraday,
+      candles: chartData.candles,
+      volume: chartData.volume,
+      latestCandle: latest,
       sourceNote: dom.chartSourceNote?.textContent?.trim() || ''
     };
-    setCopyChartButtonState({ disabled: false });
+    setShareChartButtonState({ disabled: false });
   } catch (err) {
     if (requestId !== state.chartRequestId) return;
     console.error('Gagal memuat grafik Yahoo Finance:', err);
@@ -2797,7 +2822,7 @@ async function copyPlanAsSignalCard(item) {
 }
 
 // ========================================================
-// Copy Foto Grafik (Modal Chart -> PNG Clipboard / Download)
+// Share Chart Dialog (Offscreen Preview + Indicators + Save/Copy/Share)
 // ========================================================
 function captureChartMountCanvasFallback(mountEl, bgColor) {
   if (!mountEl) return null;
@@ -2841,8 +2866,25 @@ function captureLightweightChartCanvas(chart, mountEl, bgColor) {
   return captureChartMountCanvasFallback(mountEl, bgColor);
 }
 
-function buildChartPhotoData(snapshot, copiedAtMs) {
-  const { item, symbol, quote, evalInfo, range, interval, currency, isDemo, sourceNote } = snapshot;
+const SHARE_CHART_CARD_W = 760;
+const SHARE_CHART_DRAW_H = 410;
+const SHARE_CHART_OUTER_PAD = 16;
+const SHARE_CHART_DPR = 2;
+
+function canSharePngFiles() {
+  if (typeof navigator === 'undefined' || typeof navigator.share !== 'function') return false;
+  if (typeof File === 'undefined') return false;
+  if (typeof navigator.canShare !== 'function') return true;
+  try {
+    const probe = new File([new Uint8Array([137, 80, 78, 71])], 'probe.png', { type: 'image/png' });
+    return navigator.canShare({ files: [probe] });
+  } catch {
+    return false;
+  }
+}
+
+function buildChartPhotoData(snapshot, sharedAtMs, { showIndicators = true, ohlcTextOverride = '' } = {}) {
+  const { item, symbol, quote, evalInfo, range, interval, currency, isDemo, sourceNote, latestCandle } = snapshot;
   const cur = currency || quote?.currency || (symbol.endsWith('.JK') ? 'IDR' : '');
   const displayTicker = String(item.Ticker || symbol).trim().replace(/\.JK$/i, '') || 'CHART';
   const initials = (displayTicker || '??').slice(0, 2).toUpperCase();
@@ -2856,73 +2898,83 @@ function buildChartPhotoData(snapshot, copiedAtMs) {
     livePriceTone = !hasPct ? 'neutral' : quote.changePct >= 0 ? 'up' : 'down';
   }
 
-  const entryNum = parsePrice(item.Entry);
-  const slNum = parsePrice(item.SL);
-  const chartBuys = evalInfo.buys || getSignalBuys(item);
-  const hitBuySet = new Set((evalInfo.hitBuys || []).map((b) => b.key));
-  const filledBuys = evalInfo.filledBuys || [];
-  const effectiveAvg = Number.isFinite(evalInfo.effectiveAvg) && evalInfo.effectiveAvg > 0 ? evalInfo.effectiveAvg : entryNum;
-
   const levels = [];
-  if (evalInfo.hasMultiBuy) {
-    for (const b of chartBuys) {
-      const isHit = b.key === 'BUY1' || hitBuySet.has(b.key);
+  if (showIndicators) {
+    const entryNum = parsePrice(item.Entry);
+    const slNum = parsePrice(item.SL);
+    const chartBuys = evalInfo.buys || getSignalBuys(item);
+    const hitBuySet = new Set((evalInfo.hitBuys || []).map((b) => b.key));
+    const filledBuys = evalInfo.filledBuys || [];
+    const effectiveAvg = Number.isFinite(evalInfo.effectiveAvg) && evalInfo.effectiveAvg > 0 ? evalInfo.effectiveAvg : entryNum;
+
+    if (evalInfo.hasMultiBuy) {
+      for (const b of chartBuys) {
+        const isHit = b.key === 'BUY1' || hitBuySet.has(b.key);
+        levels.push({
+          label: `${b.label}${isHit && b.key !== 'BUY1' ? ' ✓' : ''}`,
+          value: formatPrice(b.price, b.raw, cur),
+          tone: b.key === 'BUY1' ? 'primary' : 'indigo'
+        });
+      }
+      if (filledBuys.length > 1) {
+        levels.push({
+          label: `Avg (${filledBuys.length}/${chartBuys.length})`,
+          value: formatPrice(effectiveAvg, '-', cur),
+          tone: 'primary'
+        });
+      }
+    } else {
       levels.push({
-        label: `${b.label}${isHit && b.key !== 'BUY1' ? ' ✓' : ''}`,
-        value: formatPrice(b.price, b.raw, cur),
-        tone: b.key === 'BUY1' ? 'primary' : 'indigo'
-      });
-    }
-    if (filledBuys.length > 1) {
-      levels.push({
-        label: `Avg (${filledBuys.length}/${chartBuys.length})`,
-        value: formatPrice(effectiveAvg, '-', cur),
+        label: 'Entry',
+        value: formatPrice(entryNum, item.Entry, cur),
         tone: 'primary'
       });
     }
-  } else {
+
+    const targets = evalInfo.targets || getSignalTargets(item);
+    for (const t of targets) {
+      levels.push({
+        label: t.label,
+        value: formatPrice(t.price, t.raw, cur),
+        tone: 'success'
+      });
+    }
+
     levels.push({
-      label: 'Entry',
-      value: formatPrice(entryNum, item.Entry, cur),
-      tone: 'primary'
+      label: 'Stop Loss',
+      value: formatPrice(slNum, item.SL, cur),
+      tone: 'danger'
+    });
+
+    const statusTone =
+      evalInfo.status === 'Target Archived'
+        ? 'success'
+        : evalInfo.status === 'Hit Stoploss'
+          ? 'danger'
+          : evalInfo.status === 'Hold'
+            ? 'warning'
+            : 'primary';
+
+    levels.push({
+      label: 'Status',
+      value: evalInfo.status,
+      tone: statusTone
     });
   }
-
-  const targets = evalInfo.targets || getSignalTargets(item);
-  for (const t of targets) {
-    levels.push({
-      label: t.label,
-      value: formatPrice(t.price, t.raw, cur),
-      tone: 'success'
-    });
-  }
-
-  levels.push({
-    label: 'Stop Loss',
-    value: formatPrice(slNum, item.SL, cur),
-    tone: 'danger'
-  });
-
-  const statusTone =
-    evalInfo.status === 'Target Archived'
-      ? 'success'
-      : evalInfo.status === 'Hit Stoploss'
-        ? 'danger'
-        : evalInfo.status === 'Hold'
-          ? 'warning'
-          : 'primary';
-
-  levels.push({
-    label: 'Status',
-    value: evalInfo.status,
-    tone: statusTone
-  });
 
   const rangeLabel = String(range || '1mo').replace(/mo$/i, 'M').toUpperCase();
   const intervalLabel = String(interval || '1d').toLowerCase() === '1d' ? '1D' : String(interval || '').toLowerCase();
   const tfText = `${rangeLabel} • ${intervalLabel}`;
-  const ohlcRaw = dom.chartOhlcReadout?.textContent?.trim() || '';
-  const ohlcText = ohlcRaw && !/Memuat|Gagal|Geser grafik/i.test(ohlcRaw) ? ohlcRaw : '';
+
+  const rawReadout = (ohlcTextOverride || dom.chartOhlcReadout?.textContent || '').trim();
+  let ohlcText = rawReadout && !/Memuat|Gagal|Geser grafik/i.test(rawReadout) ? rawReadout : '';
+  if (!ohlcText && latestCandle) {
+    const o = formatPrice(latestCandle.open, '-', cur);
+    const h = formatPrice(latestCandle.high, '-', cur);
+    const l = formatPrice(latestCandle.low, '-', cur);
+    const c = formatPrice(latestCandle.close, '-', cur);
+    ohlcText = `O ${o}  H ${h}  L ${l}  C ${c}`;
+  }
 
   const { src: logoSrc, fallbackSrc: logoFallback } = resolveTickerLogo(item);
   const logoCode = resolveStockbitLogoCode(item);
@@ -2942,8 +2994,9 @@ function buildChartPhotoData(snapshot, copiedAtMs) {
     levels,
     ohlcText,
     isDemo: Boolean(isDemo),
+    showIndicators: Boolean(showIndicators),
     sourceNote: sourceNote || (isDemo ? 'Data Simulasi Demo' : 'Sumber Yahoo Finance ( delayed )'),
-    copiedText: `Disalin: ${formatCopyTimestampWIB(copiedAtMs)}`
+    copiedText: `Snapshot: ${formatCopyTimestampWIB(sharedAtMs)}`
   };
 }
 
@@ -2952,7 +3005,15 @@ function paintChartPhotoCard(
   data,
   chartShot,
   tokens,
-  { tickerImg = null, brandImg = null, outerPad = 16, cardW = 760, chartDrawH = 400, dryRun = false } = {}
+  {
+    tickerImg = null,
+    brandImg = null,
+    outerPad = SHARE_CHART_OUTER_PAD,
+    cardW = SHARE_CHART_CARD_W,
+    chartDrawH = SHARE_CHART_DRAW_H,
+    showIndicators = true,
+    dryRun = false
+  } = {}
 ) {
   const padX = 16;
   const x0 = outerPad;
@@ -2961,16 +3022,18 @@ function paintChartPhotoCard(
   let y = y0;
 
   const headerH = 54;
+  const hasLevels = Boolean(showIndicators && data.levels.length > 0);
   const maxCols = cardW >= 620 ? 6 : 4;
   const levelCount = data.levels.length;
-  const cols =
-    levelCount <= maxCols
+  const cols = hasLevels
+    ? levelCount <= maxCols
       ? Math.max(1, levelCount)
-      : Math.ceil(levelCount / Math.ceil(levelCount / maxCols));
-  const rows = Math.max(1, Math.ceil(levelCount / cols));
+      : Math.ceil(levelCount / Math.ceil(levelCount / maxCols))
+    : 1;
+  const rows = hasLevels ? Math.max(1, Math.ceil(levelCount / cols)) : 0;
   const rowH = 38;
   const levelsPadY = 10;
-  const levelsH = levelsPadY * 2 + rows * rowH;
+  const levelsH = hasLevels ? levelsPadY * 2 + rows * rowH : 0;
   const ohlcBarH = 32;
   const footerH = 40;
   const cardH = headerH + levelsH + ohlcBarH + chartDrawH + footerH;
@@ -3103,45 +3166,47 @@ function paintChartPhotoCard(
   ctx.lineTo(x0 + cardW, y + 0.5);
   ctx.stroke();
 
-  // ── 2. Trading Plan Levels Grid ──
-  ctx.fillStyle = tokens.bgCardInner;
-  ctx.fillRect(x0, y, cardW, levelsH);
+  // ── 2. Trading Plan Levels Grid (opsional saat Indicators ON) ──
+  if (hasLevels) {
+    ctx.fillStyle = tokens.bgCardInner;
+    ctx.fillRect(x0, y, cardW, levelsH);
 
-  const toneColors = {
-    primary: tokens.primary,
-    indigo: tokens.indigo,
-    success: tokens.success,
-    danger: tokens.danger,
-    warning: tokens.warning
-  };
-  const colW = innerW / cols;
+    const toneColors = {
+      primary: tokens.primary,
+      indigo: tokens.indigo,
+      success: tokens.success,
+      danger: tokens.danger,
+      warning: tokens.warning
+    };
+    const colW = innerW / cols;
 
-  data.levels.forEach((lvl, idx) => {
-    const r = Math.floor(idx / cols);
-    const c = idx % cols;
-    const cx = x0 + padX + c * colW;
-    const cy = y + levelsPadY + r * rowH;
-    const cellMaxW = colW - 8;
+    data.levels.forEach((lvl, idx) => {
+      const r = Math.floor(idx / cols);
+      const c = idx % cols;
+      const cx = x0 + padX + c * colW;
+      const cy = y + levelsPadY + r * rowH;
+      const cellMaxW = colW - 8;
 
-    ctx.fillStyle = tokens.textMuted;
-    ctx.font = `500 10.5px ${CARD_FONT_FAMILY}`;
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-    ctx.fillText(truncateCanvasText(ctx, lvl.label, cellMaxW), cx, cy + 2);
+      ctx.fillStyle = tokens.textMuted;
+      ctx.font = `500 10.5px ${CARD_FONT_FAMILY}`;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillText(truncateCanvasText(ctx, lvl.label, cellMaxW), cx, cy + 2);
 
-    ctx.fillStyle = toneColors[lvl.tone] || tokens.textMain;
-    const valSize = fitMetricFontSize(ctx, lvl.value, cellMaxW, 13.5, 10.5);
-    ctx.font = `700 ${valSize}px ${CARD_FONT_FAMILY}`;
-    ctx.fillText(truncateCanvasText(ctx, lvl.value, cellMaxW), cx, cy + 17);
-  });
+      ctx.fillStyle = toneColors[lvl.tone] || tokens.textMain;
+      const valSize = fitMetricFontSize(ctx, lvl.value, cellMaxW, 13.5, 10.5);
+      ctx.font = `700 ${valSize}px ${CARD_FONT_FAMILY}`;
+      ctx.fillText(truncateCanvasText(ctx, lvl.value, cellMaxW), cx, cy + 17);
+    });
 
-  y += levelsH;
-  ctx.strokeStyle = tokens.border;
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(x0, y + 0.5);
-  ctx.lineTo(x0 + cardW, y + 0.5);
-  ctx.stroke();
+    y += levelsH;
+    ctx.strokeStyle = tokens.border;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x0, y + 0.5);
+    ctx.lineTo(x0 + cardW, y + 0.5);
+    ctx.stroke();
+  }
 
   // ── 3. Toolbar / OHLC Readout Bar ──
   ctx.fillStyle = tokens.bgWidget;
@@ -3152,7 +3217,13 @@ function paintChartPhotoCard(
   ctx.font = `600 10.5px ${CARD_FONT_FAMILY}`;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  const leftLabel = data.isDemo ? 'Grafik Candlestick (Mode Demo)' : 'Grafik Candlestick • Volume';
+  const leftLabel = showIndicators
+    ? data.isDemo
+      ? 'Grafik Candlestick • Volume (Mode Demo)'
+      : 'Grafik Candlestick • Volume'
+    : data.isDemo
+      ? 'Grafik Candlestick (Mode Demo)'
+      : 'Grafik Candlestick';
   ctx.fillText(leftLabel, x0 + padX, barCy + 0.5);
 
   if (data.ohlcText) {
@@ -3160,7 +3231,7 @@ function paintChartPhotoCard(
     ctx.font = `600 10.5px ${CARD_FONT_FAMILY}`;
     ctx.textAlign = 'right';
     ctx.textBaseline = 'middle';
-    const maxOhlcW = Math.max(160, innerW - 190);
+    const maxOhlcW = Math.max(160, innerW - 210);
     ctx.fillText(truncateCanvasText(ctx, data.ohlcText, maxOhlcW), x0 + cardW - padX, barCy + 0.5);
   }
 
@@ -3175,7 +3246,11 @@ function paintChartPhotoCard(
   // ── 4. Screenshot Grafik TradingView Lightweight Charts ──
   ctx.fillStyle = tokens.bgWidget;
   ctx.fillRect(x0, y, cardW, chartDrawH);
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(chartShot, x0, y, cardW, chartDrawH);
+  ctx.restore();
 
   y += chartDrawH;
   ctx.strokeStyle = tokens.border;
@@ -3244,132 +3319,463 @@ function paintChartPhotoCard(
   return { cardH, totalW, totalH };
 }
 
-async function renderChartPhotoBlob(snapshot, chartShot, copiedAtMs) {
-  const data = buildChartPhotoData(snapshot, copiedAtMs);
-  const tokens = getSignalCardThemeTokens();
-  const outerPad = 16;
-  const dpr = 2;
-
-  const mountCssW = Math.round(dom.chartMount?.clientWidth || chartShot.width / (window.devicePixelRatio || 1) || 680);
-  const cardW = Math.max(460, Math.min(820, mountCssW));
-  const chartDrawH = Math.max(180, Math.round(cardW * (chartShot.height / chartShot.width)));
-
-  if (document.fonts && document.fonts.ready) {
-    await Promise.race([
-      document.fonts.ready.catch(() => {}),
-      new Promise((resolve) => setTimeout(resolve, 350))
-    ]);
-  }
-
-  const [brandImg, tickerImg] = await Promise.all([
-    getBrandLogoImage(),
-    loadTickerLogoForCanvas(data)
-  ]);
-
-  const drawWithAssets = (resolvedTickerImg) => {
-    const measureCanvas = document.createElement('canvas');
-    const mCtx = measureCanvas.getContext('2d');
-    const { totalW, totalH } = paintChartPhotoCard(mCtx, data, chartShot, tokens, {
-      tickerImg: resolvedTickerImg,
-      brandImg,
-      outerPad,
-      cardW,
-      chartDrawH,
-      dryRun: true
-    });
-
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.round(totalW * dpr);
-    canvas.height = Math.round(totalH * dpr);
-    const ctx = canvas.getContext('2d');
-    ctx.scale(dpr, dpr);
-    paintChartPhotoCard(ctx, data, chartShot, tokens, {
-      tickerImg: resolvedTickerImg,
-      brandImg,
-      outerPad,
-      cardW,
-      chartDrawH,
-      dryRun: false
-    });
-    return canvas;
-  };
-
-  try {
-    return await canvasToPngBlob(drawWithAssets(tickerImg));
-  } catch {
-    return canvasToPngBlob(drawWithAssets(null));
-  }
+function waitTwoAnimationFrames() {
+  return new Promise((resolve) => {
+    requestAnimationFrame(() => requestAnimationFrame(resolve));
+  });
 }
 
-async function copyChartModalAsPhoto() {
-  if (copyChartInFlight) return;
-  const chart = state.chartInstance;
-  const snapshot = state.activeChartSnapshot;
-  if (!chart || !snapshot) {
-    showToast('Grafik belum siap untuk disalin');
-    return;
+async function captureChartShotForShare(snapshot, { showIndicators = true, visibleRange = null, fallbackShot = null } = {}) {
+  if (!snapshot?.candles || !snapshot.candles.length) {
+    return fallbackShot;
+  }
+
+  let LWC;
+  try {
+    LWC = await ensureLightweightCharts();
+  } catch {
+    return fallbackShot;
   }
 
   const isLight = getCurrentTheme() === 'light';
-  const chartBg = isLight ? '#ffffff' : '#111827';
-  const chartShot = captureLightweightChartCanvas(chart, dom.chartMount, chartBg);
-  if (!chartShot) {
-    showToast('Gagal mengambil tangkapan layar grafik');
-    return;
+  const textColor = isLight ? '#475569' : '#94a3b8';
+  const bgColor = isLight ? '#ffffff' : '#111827';
+  const gridColor = isLight ? '#e2e8f0' : '#1e293b';
+  const borderColor = isLight ? '#cbd5e1' : '#263248';
+
+  const host = document.createElement('div');
+  host.setAttribute('aria-hidden', 'true');
+  host.style.cssText = [
+    'position: fixed',
+    'left: -10000px',
+    'top: 0',
+    `width: ${SHARE_CHART_CARD_W}px`,
+    `height: ${SHARE_CHART_DRAW_H}px`,
+    'opacity: 0',
+    'pointer-events: none',
+    'overflow: hidden',
+    'z-index: -1'
+  ].join(';');
+  document.body.appendChild(host);
+
+  let offChart = null;
+  try {
+    offChart = LWC.createChart(host, {
+      width: SHARE_CHART_CARD_W,
+      height: SHARE_CHART_DRAW_H,
+      layout: {
+        background: { type: LWC.ColorType.Solid, color: bgColor },
+        textColor,
+        attributionLogo: true,
+        fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, sans-serif"
+      },
+      grid: {
+        vertLines: { color: gridColor },
+        horzLines: { color: gridColor }
+      },
+      rightPriceScale: {
+        borderColor,
+        scaleMargins: showIndicators ? { top: 0.1, bottom: 0.25 } : { top: 0.08, bottom: 0.08 }
+      },
+      timeScale: {
+        borderColor,
+        timeVisible: Boolean(snapshot.isIntraday),
+        secondsVisible: false
+      },
+      crosshair: {
+        mode: LWC.CrosshairMode ? LWC.CrosshairMode.Normal : 0
+      }
+    });
+
+    const candleSeries = offChart.addSeries(LWC.CandlestickSeries, {
+      upColor: '#10b981',
+      downColor: '#ef4444',
+      borderVisible: false,
+      wickUpColor: '#10b981',
+      wickDownColor: '#ef4444',
+      priceScaleId: 'right',
+      lastValueVisible: true,
+      priceLineVisible: true
+    });
+    candleSeries.setData(snapshot.candles);
+
+    if (showIndicators) {
+      if (Array.isArray(snapshot.volume) && snapshot.volume.length > 0) {
+        const volumeSeries = offChart.addSeries(LWC.HistogramSeries, {
+          priceFormat: { type: 'volume' },
+          priceScaleId: ''
+        });
+        volumeSeries.priceScale().applyOptions({
+          scaleMargins: { top: 0.78, bottom: 0 }
+        });
+        volumeSeries.setData(snapshot.volume);
+      }
+      applyChartSignalPriceLines(candleSeries, LWC, snapshot.item, snapshot.evalInfo);
+    }
+
+    if (visibleRange && Number.isFinite(visibleRange.from) && Number.isFinite(visibleRange.to)) {
+      try {
+        offChart.timeScale().setVisibleLogicalRange(visibleRange);
+      } catch {
+        offChart.timeScale().fitContent();
+      }
+    } else {
+      offChart.timeScale().fitContent();
+    }
+
+    await waitTwoAnimationFrames();
+    const shot = captureLightweightChartCanvas(offChart, host, bgColor);
+    return shot && shot.width > 0 && shot.height > 0 ? shot : fallbackShot;
+  } catch {
+    return fallbackShot;
+  } finally {
+    if (offChart) {
+      try {
+        offChart.remove();
+      } catch {
+        // Abaikan jika sudah dibersihkan
+      }
+    }
+    host.remove();
+  }
+}
+
+function setShareChartActionsDisabled(disabled) {
+  const flag = Boolean(disabled);
+  if (dom.shareChartSaveBtn) dom.shareChartSaveBtn.disabled = flag;
+  if (dom.shareChartCopyBtn) dom.shareChartCopyBtn.disabled = flag;
+  if (dom.shareChartNativeBtn) dom.shareChartNativeBtn.disabled = flag;
+}
+
+function resetShareChartCopyFeedback() {
+  if (shareChartCopyResetTimer) {
+    clearTimeout(shareChartCopyResetTimer);
+    shareChartCopyResetTimer = null;
+  }
+  const btn = dom.shareChartCopyBtn;
+  if (!btn) return;
+  btn.classList.remove('is-copied');
+  const label = btn.querySelector('.sharechart-copy-label');
+  if (label) label.textContent = 'Copy image';
+  btn.title = 'Salin gambar ke clipboard';
+}
+
+function setShareChartCopyFeedbackCopied() {
+  const btn = dom.shareChartCopyBtn;
+  if (!btn) return;
+  if (shareChartCopyResetTimer) {
+    clearTimeout(shareChartCopyResetTimer);
+  }
+  btn.classList.add('is-copied');
+  const label = btn.querySelector('.sharechart-copy-label');
+  if (label) label.textContent = 'Copied!';
+  btn.title = 'Gambar grafik tersalin';
+  shareChartCopyResetTimer = setTimeout(() => {
+    shareChartCopyResetTimer = null;
+    resetShareChartCopyFeedback();
+  }, 1800);
+}
+
+function buildShareChartFilename(session) {
+  const displayTicker = String(session.snapshot.item.Ticker || session.snapshot.symbol).trim().replace(/\.JK$/i, '') || 'CHART';
+  const safeTicker = displayTicker.replace(/[^A-Za-z0-9_-]+/g, '').toUpperCase() || 'CHART';
+  const rangeLabel = String(session.snapshot.range || '1mo').replace(/mo$/i, 'M').toUpperCase();
+  const suffix = session.showIndicators ? '' : '-clean';
+  return `chart-${safeTicker}-${rangeLabel}${suffix}-${formatCopyFilenameStampWIB(session.timestampMs)}.png`;
+}
+
+async function renderActiveShareChart() {
+  const session = shareChartSession;
+  const canvas = dom.shareChartCanvas;
+  if (!session || !canvas) return;
+
+  const seq = ++shareChartRenderSeq;
+  const showIndicators = Boolean(session.showIndicators);
+  const modeKey = showIndicators ? 'with' : 'without';
+
+  const hasCachedReady = Boolean(session.shots[modeKey] && session.blobs[modeKey]);
+  if (!hasCachedReady) {
+    if (dom.shareChartLoading) dom.shareChartLoading.hidden = false;
+    setShareChartActionsDisabled(true);
   }
 
-  const copiedAtMs = Date.now();
-  const displayTicker = String(snapshot.item.Ticker || snapshot.symbol).trim().replace(/\.JK$/i, '') || 'CHART';
-  const safeTicker = displayTicker.replace(/[^A-Za-z0-9_-]+/g, '').toUpperCase() || 'CHART';
-  const rangeLabel = String(snapshot.range || '1mo').replace(/mo$/i, 'M').toUpperCase();
-  const filename = `chart-${safeTicker}-${rangeLabel}-${formatCopyFilenameStampWIB(copiedAtMs)}.png`;
-
-  copyChartInFlight = true;
-  setCopyChartButtonState({ copying: true });
-
-  const blobPromise = renderChartPhotoBlob(snapshot, chartShot, copiedAtMs);
-
   try {
-    // 1) Safari/iOS: panggil ClipboardItem dengan Promise langsung di dalam klik gesture
-    if (typeof ClipboardItem !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.write === 'function') {
-      try {
-        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blobPromise })]);
-        setCopyChartButtonState({ copied: true });
-        showToast(`Foto grafik ${displayTicker} (${rangeLabel}) disalin!`, 3000);
-        return;
-      } catch {
-        // Lanjut coba metode Blob ter-resolve
+    if (document.fonts && document.fonts.ready) {
+      await Promise.race([
+        document.fonts.ready.catch(() => {}),
+        new Promise((resolve) => setTimeout(resolve, 350))
+      ]);
+      if (seq !== shareChartRenderSeq || session !== shareChartSession) return;
+    }
+
+    const data = buildChartPhotoData(session.snapshot, session.timestampMs, {
+      showIndicators,
+      ohlcTextOverride: session.ohlcTextOverride
+    });
+
+    if (!session.assetsLoaded) {
+      const [brandImg, tickerImg] = await Promise.all([
+        getBrandLogoImage(),
+        loadTickerLogoForCanvas(data)
+      ]);
+      if (seq !== shareChartRenderSeq || session !== shareChartSession) return;
+      session.brandImg = brandImg;
+      session.tickerImg = tickerImg;
+      session.assetsLoaded = true;
+    }
+
+    if (!session.shots[modeKey]) {
+      const shot = await captureChartShotForShare(session.snapshot, {
+        showIndicators,
+        visibleRange: session.visibleRange,
+        fallbackShot: session.liveFallbackShot
+      });
+      if (seq !== shareChartRenderSeq || session !== shareChartSession) return;
+      if (!shot) {
+        throw new Error('Gagal menyiapkan tangkapan layar grafik');
       }
+      session.shots[modeKey] = shot;
+    }
+
+    const shot = session.shots[modeKey];
+    const tokens = getSignalCardThemeTokens();
+    const chartDrawH = SHARE_CHART_DRAW_H;
+
+    const paintToPreviewCanvas = (resolvedTickerImg) => {
+      const measureCanvas = document.createElement('canvas');
+      const mCtx = measureCanvas.getContext('2d');
+      const { totalW, totalH } = paintChartPhotoCard(mCtx, data, shot, tokens, {
+        tickerImg: resolvedTickerImg,
+        brandImg: session.brandImg,
+        outerPad: SHARE_CHART_OUTER_PAD,
+        cardW: SHARE_CHART_CARD_W,
+        chartDrawH,
+        showIndicators,
+        dryRun: true
+      });
+
+      canvas.width = Math.round(totalW * SHARE_CHART_DPR);
+      canvas.height = Math.round(totalH * SHARE_CHART_DPR);
+      const ctx = canvas.getContext('2d');
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.scale(SHARE_CHART_DPR, SHARE_CHART_DPR);
+      paintChartPhotoCard(ctx, data, shot, tokens, {
+        tickerImg: resolvedTickerImg,
+        brandImg: session.brandImg,
+        outerPad: SHARE_CHART_OUTER_PAD,
+        cardW: SHARE_CHART_CARD_W,
+        chartDrawH,
+        showIndicators,
+        dryRun: false
+      });
+    };
+
+    if (session.blobs[modeKey]) {
+      paintToPreviewCanvas(session.tickerImg);
+      setShareChartActionsDisabled(false);
+      return;
     }
 
     let blob;
     try {
-      blob = await blobPromise;
+      paintToPreviewCanvas(session.tickerImg);
+      blob = await canvasToPngBlob(canvas);
     } catch {
-      setCopyChartButtonState({ disabled: !state.chartInstance || !state.activeChartSnapshot });
-      showToast(`Gagal membuat foto grafik ${displayTicker}`);
-      return;
+      session.tickerImg = null;
+      paintToPreviewCanvas(null);
+      blob = await canvasToPngBlob(canvas);
     }
 
-    // 2) Chromium/Android fallback jika menolak Promise di dalam ClipboardItem
-    if (typeof ClipboardItem !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.write === 'function') {
-      try {
-        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-        setCopyChartButtonState({ copied: true });
-        showToast(`Foto grafik ${displayTicker} (${rangeLabel}) disalin!`, 3000);
-        return;
-      } catch {
-        // Lanjut fallback unduh PNG
-      }
-    }
-
-    // 3) Fallback otomatis: unduh file PNG jika salin gambar diblokir browser
-    downloadBlobFile(blob, filename);
-    setCopyChartButtonState({ copied: true });
-    showToast(`Salin gambar tidak diizinkan browser — grafik ${displayTicker} diunduh (PNG)`, 3600);
+    if (seq !== shareChartRenderSeq || session !== shareChartSession) return;
+    session.blobs[modeKey] = blob;
+    setShareChartActionsDisabled(false);
+  } catch (err) {
+    if (seq !== shareChartRenderSeq || session !== shareChartSession) return;
+    console.error('Gagal merender pratinjau Share Chart:', err);
+    showToast('Gagal menyiapkan pratinjau grafik');
+    setShareChartActionsDisabled(true);
   } finally {
-    copyChartInFlight = false;
+    if (seq === shareChartRenderSeq && dom.shareChartLoading) {
+      dom.shareChartLoading.hidden = true;
+    }
   }
+}
+
+function getActiveShareChartBlob() {
+  const session = shareChartSession;
+  if (!session) return null;
+  const modeKey = session.showIndicators ? 'with' : 'without';
+  return session.blobs[modeKey] || null;
+}
+
+function openShareChartModal() {
+  const chart = state.chartInstance;
+  const rawSnapshot = state.activeChartSnapshot;
+  if (!chart || !rawSnapshot) {
+    showToast('Grafik belum siap untuk dibagikan');
+    return;
+  }
+  if (!dom.shareChartModal) return;
+
+  const isLight = getCurrentTheme() === 'light';
+  const chartBg = isLight ? '#ffffff' : '#111827';
+  const liveFallbackShot = captureLightweightChartCanvas(chart, dom.chartMount, chartBg);
+  if (!liveFallbackShot) {
+    showToast('Gagal mengambil tangkapan layar grafik');
+    return;
+  }
+
+  let visibleRange = null;
+  try {
+    visibleRange = chart.timeScale().getVisibleLogicalRange();
+  } catch {
+    visibleRange = null;
+  }
+
+  const freshEval = getEvaluation(rawSnapshot.item);
+  const snapshot = {
+    ...rawSnapshot,
+    quote: freshEval.quote || rawSnapshot.quote,
+    evalInfo: freshEval.evalInfo || rawSnapshot.evalInfo
+  };
+
+  shareChartSession = {
+    snapshot,
+    timestampMs: Date.now(),
+    showIndicators: Boolean(state.shareChartIndicators),
+    visibleRange,
+    liveFallbackShot,
+    ohlcTextOverride: dom.chartOhlcReadout?.textContent?.trim() || '',
+    assetsLoaded: false,
+    brandImg: null,
+    tickerImg: null,
+    shots: { with: null, without: null },
+    blobs: { with: null, without: null }
+  };
+
+  resetShareChartCopyFeedback();
+  if (dom.shareChartIndicatorsToggle) {
+    dom.shareChartIndicatorsToggle.checked = shareChartSession.showIndicators;
+  }
+  if (dom.shareChartNativeBtn) {
+    dom.shareChartNativeBtn.title = canSharePngFiles()
+      ? 'Bagikan gambar grafik lewat menu Share perangkat'
+      : 'Bagikan gambar (otomatis salin / unduh PNG jika browser belum mendukung Web Share)';
+  }
+
+  dom.shareChartModal.hidden = false;
+  dom.shareChartModal.classList.add('open');
+  dom.shareChartBtn?.setAttribute('aria-expanded', 'true');
+  syncBodyScrollLock();
+  dom.shareChartDialog?.focus({ preventScroll: true });
+  void renderActiveShareChart();
+}
+
+function closeShareChartModal({ returnFocus = false } = {}) {
+  shareChartRenderSeq++;
+  shareChartSession = null;
+  resetShareChartCopyFeedback();
+  if (dom.shareChartLoading) dom.shareChartLoading.hidden = true;
+  if (dom.shareChartModal) {
+    dom.shareChartModal.classList.remove('open');
+    dom.shareChartModal.hidden = true;
+  }
+  dom.shareChartBtn?.setAttribute('aria-expanded', 'false');
+  syncBodyScrollLock();
+  if (returnFocus && dom.shareChartBtn && !dom.shareChartBtn.disabled) {
+    dom.shareChartBtn.focus({ preventScroll: true });
+  }
+}
+
+function handleShareChartIndicatorsChange() {
+  const next = Boolean(dom.shareChartIndicatorsToggle?.checked);
+  state.shareChartIndicators = next;
+  persistShareChartIndicators(next);
+  if (!shareChartSession) return;
+  shareChartSession.showIndicators = next;
+  resetShareChartCopyFeedback();
+  void renderActiveShareChart();
+}
+
+function handleShareChartSave() {
+  const session = shareChartSession;
+  const blob = getActiveShareChartBlob();
+  if (!session || !blob) {
+    showToast('Pratinjau grafik masih diproses...');
+    return;
+  }
+  const displayTicker = String(session.snapshot.item.Ticker || session.snapshot.symbol).trim().replace(/\.JK$/i, '') || 'CHART';
+  const rangeLabel = String(session.snapshot.range || '1mo').replace(/mo$/i, 'M').toUpperCase();
+  const filename = buildShareChartFilename(session);
+  downloadBlobFile(blob, filename);
+  showToast(`Grafik ${displayTicker} (${rangeLabel}) disimpan (PNG)`, 3000);
+}
+
+async function handleShareChartCopy({ fromNativeFallback = false } = {}) {
+  const session = shareChartSession;
+  const blob = getActiveShareChartBlob();
+  if (!session || !blob) {
+    showToast('Pratinjau grafik masih diproses...');
+    return;
+  }
+  const displayTicker = String(session.snapshot.item.Ticker || session.snapshot.symbol).trim().replace(/\.JK$/i, '') || 'CHART';
+  const rangeLabel = String(session.snapshot.range || '1mo').replace(/mo$/i, 'M').toUpperCase();
+  const filename = buildShareChartFilename(session);
+
+  if (typeof ClipboardItem !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.write === 'function') {
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+      setShareChartCopyFeedbackCopied();
+      showToast(
+        fromNativeFallback
+          ? `Web Share file belum didukung browser — grafik ${displayTicker} (${rangeLabel}) disalin!`
+          : `Grafik ${displayTicker} (${rangeLabel}) disalin ke clipboard!`,
+        3200
+      );
+      return;
+    } catch {
+      // Lanjut fallback unduh PNG
+    }
+  }
+
+  downloadBlobFile(blob, filename);
+  setShareChartCopyFeedbackCopied();
+  showToast(
+    fromNativeFallback
+      ? `Web Share file belum didukung browser — grafik ${displayTicker} diunduh (PNG)`
+      : `Salin gambar tidak diizinkan browser — grafik ${displayTicker} diunduh (PNG)`,
+    3600
+  );
+}
+
+async function handleShareChartNative() {
+  const session = shareChartSession;
+  const blob = getActiveShareChartBlob();
+  if (!session || !blob) {
+    showToast('Pratinjau grafik masih diproses...');
+    return;
+  }
+  const displayTicker = String(session.snapshot.item.Ticker || session.snapshot.symbol).trim().replace(/\.JK$/i, '') || 'CHART';
+  const rangeLabel = String(session.snapshot.range || '1mo').replace(/mo$/i, 'M').toUpperCase();
+  const filename = buildShareChartFilename(session);
+
+  if (canSharePngFiles()) {
+    try {
+      const file = new File([blob], filename, { type: 'image/png' });
+      await navigator.share({
+        files: [file],
+        title: `${displayTicker} (${rangeLabel}) — Folk Trader`
+      });
+      return;
+    } catch (err) {
+      if (err && err.name === 'AbortError') {
+        return;
+      }
+      // Lanjut fallback copy/unduh jika Web Share gagal
+    }
+  }
+
+  await handleShareChartCopy({ fromNativeFallback: true });
 }
 
 function ensureCopyPopover() {
@@ -3846,7 +4252,8 @@ function renderIdeas() {
   if (dom.subCountAll) dom.subCountAll.textContent = activeScope.length;
   if (dom.subCountOngoing) dom.subCountOngoing.textContent = ongoingInScope;
   if (dom.subCountHold) dom.subCountHold.textContent = holdInScope;
-  if (dom.activeSubfilter) dom.activeSubfilter.hidden = state.currentTab !== 'Active';
+  if (dom.activeSubfilter) dom.activeSubfilter.hidden = false;
+  if (dom.activeStatusChips) dom.activeStatusChips.hidden = state.currentTab !== 'Active';
 
   const filtered = scopeEntries.filter(({ evalInfo }) => {
     if (state.currentTab === 'Archived') return evalInfo.tab === 'Archived';
@@ -3875,10 +4282,7 @@ function renderIdeas() {
     return;
   }
 
-  const displayEntries =
-    state.currentTab === 'Active'
-      ? sortActiveSignalEntries(filtered, state.activeSort)
-      : filtered;
+  const displayEntries = sortActiveSignalEntries(filtered, state.activeSort);
 
   dom.cardsContainer.innerHTML = displayEntries.map((entry, idx) => createCardMarkup(entry, idx)).join('');
 }
@@ -4738,7 +5142,7 @@ function bindEvents() {
     renderIdeas();
   });
 
-  // Urutan kartu sinyal aktif berdasarkan tanggal dibuat (tersimpan di localStorage)
+  // Urutan kartu sinyal (Active, Archived, Stoploss) berdasarkan tanggal dibuat (tersimpan di localStorage)
   if (dom.activeSortSelect) {
     dom.activeSortSelect.value = state.activeSort;
     dom.activeSortSelect.addEventListener('change', () => {
@@ -4806,12 +5210,26 @@ function bindEvents() {
   });
 
   // Modal Chart
-  if (dom.copyChartBtn) {
-    dom.copyChartBtn.addEventListener('click', copyChartModalAsPhoto);
+  if (dom.shareChartBtn) {
+    dom.shareChartBtn.addEventListener('click', openShareChartModal);
   }
   dom.closeChartBtn.addEventListener('click', closeChartModal);
   dom.chartModal.addEventListener('click', (event) => {
     if (event.target === dom.chartModal) closeChartModal();
+  });
+
+  // Modal Share Chart
+  dom.closeShareChartBtn?.addEventListener('click', () => closeShareChartModal({ returnFocus: true }));
+  dom.shareChartModal?.addEventListener('click', (event) => {
+    if (event.target === dom.shareChartModal) closeShareChartModal({ returnFocus: true });
+  });
+  dom.shareChartIndicatorsToggle?.addEventListener('change', handleShareChartIndicatorsChange);
+  dom.shareChartSaveBtn?.addEventListener('click', handleShareChartSave);
+  dom.shareChartCopyBtn?.addEventListener('click', () => {
+    void handleShareChartCopy();
+  });
+  dom.shareChartNativeBtn?.addEventListener('click', () => {
+    void handleShareChartNative();
   });
 
   // Tutup popover Copy Plan saat klik di luar, scroll, resize, atau Escape
@@ -4830,6 +5248,10 @@ function bindEvents() {
     if (event.key === 'Escape') {
       if (copyPopoverEl && !copyPopoverEl.hidden) {
         closeCopyPopover({ returnFocus: true });
+        return;
+      }
+      if (dom.shareChartModal?.classList.contains('open')) {
+        closeShareChartModal({ returnFocus: true });
         return;
       }
       if (dom.chartModal.classList.contains('open')) closeChartModal();

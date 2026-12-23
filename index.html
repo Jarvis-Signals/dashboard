@@ -99,15 +99,15 @@
         </button>
       </nav>
 
-      <div id="activeSubfilter" class="subfilter-bar" role="group" aria-label="Filter dan urutan sinyal aktif">
-        <div class="subfilter-chips">
+      <div id="activeSubfilter" class="subfilter-bar" role="group" aria-label="Filter status dan urutan tanggal dibuat">
+        <div id="activeStatusChips" class="subfilter-chips">
           <button type="button" class="subfilter-chip active" data-subfilter="all">Semua <span id="subCountAll">0</span></button>
           <button type="button" class="subfilter-chip" data-subfilter="Ongoing">Ongoing <span id="subCountOngoing">0</span></button>
           <button type="button" class="subfilter-chip" data-subfilter="Hold">Hold <span id="subCountHold">0</span></button>
         </div>
         <div class="subfilter-sort">
           <label class="subfilter-sort-label" for="activeSortSelect">Urut:</label>
-          <select id="activeSortSelect" class="subfilter-sort-select" aria-label="Urutkan kartu sinyal berdasarkan tanggal dibuat">
+          <select id="activeSortSelect" class="subfilter-sort-select" aria-label="Urutkan kartu sinyal berdasarkan tanggal dibuat" title="Urutkan berdasarkan tanggal sinyal dibuat">
             <option value="newest" selected>Terbaru</option>
             <option value="oldest">Terlama</option>
           </select>
@@ -309,16 +309,13 @@
           <span id="chartLivePrice" class="chart-live-pill">-</span>
         </div>
         <div class="chart-header-actions">
-          <button id="copyChartBtn" type="button" class="chart-copy-btn" title="Salin foto grafik" aria-label="Salin foto grafik" disabled>
-            <svg class="chart-copy-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <rect x="3" y="3" width="18" height="18" rx="3" />
-              <circle cx="9" cy="9" r="1.75" />
-              <path d="M21 15l-4.5-4.5L5 21" />
+          <button id="shareChartBtn" type="button" class="chart-share-btn" title="Share chart" aria-label="Share chart" aria-haspopup="dialog" aria-controls="shareChartModal" aria-expanded="false" disabled>
+            <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M7 8.8l5.9-3.2M7 11.2l5.9 3.2" />
+              <circle cx="4.9" cy="10" r="2.4" />
+              <circle cx="15.1" cy="4.4" r="2.4" />
+              <circle cx="15.1" cy="15.6" r="2.4" />
             </svg>
-            <svg class="chart-copy-check" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M20 6L9 17l-5-5" />
-            </svg>
-            <span class="chart-copy-label">Copy Foto</span>
           </button>
           <button id="closeChartBtn" type="button" class="icon-btn" title="Tutup grafik" aria-label="Tutup grafik">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
@@ -351,6 +348,56 @@
         <a id="chartExtLink" class="chart-ext-link" href="https://finance.yahoo.com/" target="_blank" rel="noopener noreferrer">
           Yahoo Finance ↗
         </a>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Share Chart (Pratinjau Canvas + Indicators + Save PNG / Copy / Share) -->
+  <div id="shareChartModal" class="modal-backdrop modal-backdrop--share" hidden>
+    <div id="shareChartDialog" class="sharechart" role="dialog" aria-modal="true" aria-labelledby="shareChartTitle" tabindex="-1">
+      <div class="sharechart-head">
+        <div id="shareChartTitle" class="sharechart-title">Share chart</div>
+        <button id="closeShareChartBtn" type="button" class="sharechart-close" aria-label="Close" data-close="">
+          <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M5 5l10 10M15 5 5 15" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="sharechart-body">
+        <div class="sharechart-preview">
+          <canvas id="shareChartCanvas" width="1584" height="1252" role="img" aria-label="Pratinjau gambar grafik yang akan dibagikan"></canvas>
+          <div id="shareChartLoading" class="sharechart-loading" hidden>Menyiapkan pratinjau...</div>
+        </div>
+      </div>
+
+      <div class="sharechart-foot">
+        <label class="sharechart-field" title="Tampilkan atau sembunyikan level trading plan, volume, dan garis harga Entry/TP/SL">
+          <input id="shareChartIndicatorsToggle" type="checkbox" role="switch" class="sharechart-switch" checked />
+          <span>Indicators</span>
+        </label>
+        <span class="sharechart-spacer"></span>
+        <div class="sharechart-actions">
+          <button id="shareChartSaveBtn" type="button" class="sharechart-btn sharechart-btn--ghost" title="Simpan gambar PNG">
+            <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M10 3.5v9" />
+              <path d="M6 9l4 4 4-4" />
+              <path d="M4 16.5h12" />
+            </svg>
+            <span>Save PNG</span>
+          </button>
+          <button id="shareChartCopyBtn" type="button" class="sharechart-btn sharechart-btn--ghost" title="Salin gambar ke clipboard">
+            <svg class="sharechart-copy-icon" viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M7 4.5H5.5a1 1 0 0 0-1 1v10.5a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1V5.5a1 1 0 0 0-1-1H13" />
+              <path d="M7.5 3h5v3h-5z" />
+            </svg>
+            <svg class="sharechart-copy-check" viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4.5 10.5l3.5 3.5 7.5-8" />
+            </svg>
+            <span class="sharechart-copy-label">Copy image</span>
+          </button>
+          <button id="shareChartNativeBtn" type="button" class="sharechart-btn sharechart-btn--primary" title="Bagikan gambar grafik">Share…</button>
+        </div>
       </div>
     </div>
   </div>

@@ -1170,57 +1170,31 @@ textarea:focus-visible {
   flex-shrink: 0;
 }
 
-.chart-copy-btn {
+.chart-share-btn {
+  width: 32px;
   height: 32px;
-  padding: 0 10px;
+  padding: 0;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--bg-card-inner);
   color: var(--text-main);
-  font-family: inherit;
-  font-size: 0.74rem;
-  font-weight: 600;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   transition: background 0.15s, border-color 0.15s, color 0.15s, opacity 0.15s;
 }
 
-.chart-copy-btn:active:not(:disabled) {
+.chart-share-btn:active:not(:disabled) {
   background: var(--primary-soft);
   border-color: var(--primary);
   color: var(--primary);
 }
 
-.chart-copy-btn:disabled {
+.chart-share-btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
-}
-
-.chart-copy-btn .chart-copy-check {
-  display: none;
-}
-
-.chart-copy-btn.is-copied {
-  background: var(--success-soft);
-  border-color: var(--success);
-  color: var(--success);
-}
-
-.chart-copy-btn.is-copied .chart-copy-icon {
-  display: none;
-}
-
-.chart-copy-btn.is-copied .chart-copy-check {
-  display: block;
-}
-
-.chart-copy-btn.is-copying {
-  opacity: 0.7;
-  cursor: wait;
 }
 
 .chart-symbol-badge {
@@ -1474,10 +1448,21 @@ textarea:focus-visible {
     color: var(--primary);
   }
 
-  .chart-copy-btn:hover:not(:disabled):not(.is-copied) {
+  .chart-share-btn:hover:not(:disabled),
+  .sharechart-btn--ghost:hover:not(:disabled):not(.is-copied) {
     background: var(--primary-soft);
     border-color: var(--primary);
     color: var(--primary);
+  }
+
+  .sharechart-close:hover {
+    background: var(--bg-hover);
+    border-color: var(--border);
+    color: var(--text-main);
+  }
+
+  .sharechart-btn--primary:hover:not(:disabled) {
+    filter: brightness(1.08);
   }
 
   .chart-ext-link:hover {
@@ -2905,13 +2890,309 @@ button.winrate-stat {
   }
 }
 
-@media (max-width: 440px) {
-  .chart-copy-btn {
-    width: 32px;
-    padding: 0;
+/* ========================================================
+   Share Chart Dialog (Preview Canvas + Indicators + Actions)
+   ======================================================== */
+.modal-backdrop--share {
+  z-index: 110;
+  background: rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+
+.sharechart {
+  width: 100%;
+  max-width: 720px;
+  max-height: 92dvh;
+  display: flex;
+  flex-direction: column;
+  margin: auto;
+  background: var(--bg-widget);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  box-shadow: var(--shadow);
+  outline: none;
+}
+
+.sharechart-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.sharechart-title {
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.sharechart-close {
+  width: 30px;
+  height: 30px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.sharechart-close:active {
+  background: var(--bg-hover);
+  color: var(--text-main);
+}
+
+.sharechart-body {
+  padding: 14px 16px;
+  background: var(--bg-card-inner);
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sharechart-preview {
+  position: relative;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: var(--bg-page);
+  border: 1px solid var(--border);
+}
+
+.sharechart-preview canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 62dvh;
+  object-fit: contain;
+}
+
+.sharechart-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(11, 15, 25, 0.58);
+  color: #f1f5f9;
+  font-size: 0.78rem;
+  font-weight: 600;
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+}
+
+[data-theme="light"] .sharechart-loading {
+  background: rgba(248, 250, 252, 0.74);
+  color: #0f172a;
+}
+
+.sharechart-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-widget);
+  flex-wrap: wrap;
+}
+
+.sharechart-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-main);
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.sharechart-switch {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  width: 36px;
+  height: 20px;
+  border-radius: 99px;
+  border: 1px solid var(--border);
+  background: var(--bg-hover);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.16s ease, border-color 0.16s ease;
+}
+
+.sharechart-switch::before {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  transition: transform 0.16s ease;
+}
+
+.sharechart-switch:checked {
+  background: var(--primary);
+  border-color: var(--primary);
+}
+
+.sharechart-switch:checked::before {
+  transform: translateX(16px);
+}
+
+.sharechart-switch:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.sharechart-spacer {
+  flex: 1 1 auto;
+}
+
+.sharechart-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sharechart-btn {
+  height: 34px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  font-family: inherit;
+  font-size: 0.76rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s, opacity 0.15s, filter 0.15s;
+}
+
+.sharechart-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.sharechart-btn--ghost {
+  border: 1px solid var(--border);
+  background: var(--bg-card-inner);
+  color: var(--text-main);
+}
+
+.sharechart-btn--ghost:active:not(:disabled):not(.is-copied) {
+  background: var(--primary-soft);
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+.sharechart-btn--ghost .sharechart-copy-check {
+  display: none;
+}
+
+.sharechart-btn--ghost.is-copied {
+  background: var(--success-soft);
+  border-color: var(--success);
+  color: var(--success);
+}
+
+.sharechart-btn--ghost.is-copied .sharechart-copy-icon {
+  display: none;
+}
+
+.sharechart-btn--ghost.is-copied .sharechart-copy-check {
+  display: block;
+}
+
+.sharechart-btn--primary {
+  border: 1px solid var(--primary);
+  background: var(--primary);
+  color: #ffffff;
+}
+
+.sharechart-btn--primary:active:not(:disabled) {
+  filter: brightness(0.95);
+}
+
+@media (pointer: coarse) {
+  .chart-share-btn {
+    width: 38px;
+    height: 38px;
   }
 
-  .chart-copy-btn .chart-copy-label {
+  .sharechart-btn {
+    height: 38px;
+  }
+}
+
+@media (max-width: 560px) {
+  .sharechart-body {
+    padding: 10px 12px;
+  }
+
+  .sharechart-foot {
+    padding: 10px 12px;
+    gap: 10px;
+  }
+
+  .sharechart-spacer {
     display: none;
+  }
+
+  .sharechart-actions {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .sharechart-btn {
+    min-width: 0;
+    padding: 0 7px;
+    font-size: 0.72rem;
+    gap: 4px;
+  }
+}
+
+@media (max-width: 380px) {
+  .chart-share-btn {
+    width: 30px;
+    height: 30px;
+  }
+
+  .sharechart-btn {
+    padding: 0 6px;
+    font-size: 0.69rem;
+    gap: 3px;
+  }
+}
+
+@media (max-width: 350px) {
+  .sharechart-actions {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .sharechart-btn--primary {
+    grid-column: 1 / -1;
   }
 }
