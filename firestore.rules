@@ -1,0 +1,25 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAdmin() {
+      return request.auth != null
+        && request.auth.uid == "Wj8Pqb0qqlZYWPorQAvVzMRg6p02";
+    }
+
+    // Semua pengunjung bisa baca sinyal secara real-time; hanya Admin yang boleh ubah
+    match /signals/{signalId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // Koleksi recap khusus Admin (arsip TP/SL & Export CSV)
+    match /recap/{signalId} {
+      allow read, write: if isAdmin();
+    }
+
+    // Tutup semua koleksi/path lainnya
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

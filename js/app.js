@@ -170,6 +170,7 @@ let recapSyncInFlight = false;
 const pendingRecapQueue = new Map();
 let recapBootstrapInFlight = false;
 let recapBootstrapDone = false;
+let lastCardsMarkup = '';
 
 function loadQuotesCache() {
   const obj = readJSON(STORAGE_KEYS.quotesCache, {});
@@ -1488,10 +1489,12 @@ async function syncClosedSignalsToSheet(entries = []) {
       if (res.ok && res.data) {
         const results = Array.isArray(res.data.results) ? res.data.results : [];
         let syncedCount = 0;
+        let firstSyncedTicker = '';
         for (let i = 0; i < batch.length; i++) {
           const entry = batch[i];
           const r = results[i] || {};
           if (r.ok) {
+            if (!firstSyncedTicker) firstSyncedTicker = entry.item?.Ticker || '';
             state.recapSyncMap[entry.key] = {
               ok: true,
               sig: entry.sig,
@@ -1528,11 +1531,13 @@ async function syncClosedSignalsToSheet(entries = []) {
         persistRecapSyncMap();
         if (syncedCount > 0) {
           const recapLabel = res.data.recapSheet || CONFIG.RECAP_SHEET_NAME || 'Recap';
-          const firstTicker = batch[0]?.item?.Ticker || '';
+          const recapContainerLabel = isFirebaseBackendActive()
+            ? `koleksi ${recapLabel}`
+            : `tab ${recapLabel}`;
           showToast(
             syncedCount === 1
-              ? `Recap tersinkron: ${firstTicker} masuk tab ${recapLabel}`
-              : `Recap tersinkron: ${syncedCount} sinyal TP/SL masuk tab ${recapLabel}`,
+              ? `Recap tersinkron: ${firstSyncedTicker} masuk ${recapContainerLabel}`
+              : `Recap tersinkron: ${syncedCount} sinyal TP/SL masuk ${recapContainerLabel}`,
             3600
           );
           if (state.sheetStatus.recapMeta) {
@@ -1668,6 +1673,14 @@ function evaluateAndPersistAll(notify = true) {
       buyHitsChanged = true;
     }
 
+    const origItemForState = item._sheetOrig || item;
+    const origStatusForState = normalizeSignalStatus(origItemForState?.Status);
+    const origTabForState = String(origItemForState?.Tab || '').trim().toLowerCase();
+    const backendAlreadyArchived = origStatusForState === 'Target Archived' && origTabForState === 'archived';
+    const backendAlreadySL = origStatusForState === 'Hit Stoploss' && origTabForState === 'stoploss';
+    const quoteForItem = state.quotes[symbol] || null;
+    const curForItem = quoteForItem?.currency || (symbol.endsWith('.JK') ? 'IDR' : '');
+
     if (evalInfo.justArchived) {
       const sameSaved =
         existing &&
@@ -1694,7 +1707,12 @@ function evaluateAndPersistAll(notify = true) {
           symbol
         };
         changed = true;
-        newlyArchived.push({ ticker: item.Ticker, symbol, tp: item.TP });
+        if (!backendAlreadyArchived) {
+          const hitTpVal = Number.isFinite(evalInfo.targetLevel) ? evalInfo.targetLevel : parsePrice(item.TP);
+          const hitTpLabel = evalInfo.hitTargetLabel || evalInfo.finalTarget?.label || 'TP';
+          const hitTpText = Number.isFinite(hitTpVal) ? formatPrice(hitTpVal, String(item.TP || ''), curForItem) : String(item.TP || '');
+          newlyArchived.push({ ticker: item.Ticker, symbol, tp: hitTpText, tpLabel: hitTpLabel });
+        }
       }
     } else if (evalInfo.justHitSL) {
       const sameSaved =
@@ -1722,7 +1740,10 @@ function evaluateAndPersistAll(notify = true) {
           symbol
         };
         changed = true;
-        newlySL.push({ ticker: item.Ticker, symbol, sl: item.SL });
+        if (!backendAlreadySL) {
+          const hitSlText = Number.isFinite(slNum) ? formatPrice(slNum, String(item.SL || ''), curForItem) : String(item.SL || '');
+          newlySL.push({ ticker: item.Ticker, symbol, sl: hitSlText });
+        }
       }
     }
 
@@ -1773,7 +1794,7 @@ function evaluateAndPersistAll(notify = true) {
           : `🎯 ${newlyArchived.length} Target Archived • 🛑 ${newlySL.length} Hit Stoploss!`;
       } else if (newlyArchived.length === 1) {
         const first = newlyArchived[0];
-        msg = `🎯 ${first.symbol} hit TP ${first.tp} → dipindahkan ke tab Archived!`;
+        msg = `🎯 ${first.symbol} hit ${first.tpLabel || 'TP'} ${first.tp} → dipindahkan ke tab Archived!`;
       } else if (newlyArchived.length > 1) {
         msg = `🎯 ${newlyArchived.length} sinyal hit TP → dipindahkan ke tab Archived!`;
       } else if (newlySL.length === 1) {
@@ -4187,7 +4208,7 @@ function createCardMarkup(entry, idx) {
       <div class="card-top">
         <div class="ticker-wrap">
           <div class="avatar">
-            ${logo ? `<img src="${escapeHtml(logo)}"${logoFallback ? ` data-fallback-src="${escapeHtml(logoFallback)}"` : ''} alt="Logo ${escapeHtml(item.Ticker)}" referrerpolicy="no-referrer" loading="lazy" decoding="async" />` : ''}
+            ${logo ? `<img src="${escapeHtml(logo)}"${logoFallback ? ` data-fallback-src="${escapeHtml(logoFallback)}"` : ''} alt="Logo ${escapeHtml(item.Ticker)}" referrerpolicy="no-referrer" decoding="sync" />` : ''}
             <span>${escapeHtml(initials)}</span>
           </div>
           <div class="ticker-stack">
@@ -4404,7 +4425,7 @@ function renderIdeas() {
   });
 
   if (filtered.length === 0) {
-    dom.cardsContainer.innerHTML = `
+    const emptyMarkup = `
       <div class="state-box">
         <div>${
           state.onlyWatchlist
@@ -4418,12 +4439,19 @@ function renderIdeas() {
                   : 'Belum ada sinyal aktif saat ini.'
         }</div>
       </div>`;
+    if (emptyMarkup !== lastCardsMarkup) {
+      dom.cardsContainer.innerHTML = emptyMarkup;
+      lastCardsMarkup = emptyMarkup;
+    }
     return;
   }
 
   const displayEntries = sortActiveSignalEntries(filtered, state.activeSort);
-
-  dom.cardsContainer.innerHTML = displayEntries.map((entry, idx) => createCardMarkup(entry, idx)).join('');
+  const nextMarkup = displayEntries.map((entry, idx) => createCardMarkup(entry, idx)).join('');
+  if (nextMarkup !== lastCardsMarkup) {
+    dom.cardsContainer.innerHTML = nextMarkup;
+    lastCardsMarkup = nextMarkup;
+  }
 }
 
 // ========================================================

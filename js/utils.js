@@ -806,8 +806,10 @@ export function isArchivedRecordCompatible(archivedRecord, item) {
   }
 
   // Kompatibilitas catatan lama (legacy) yang hanya menyimpan targetLevel
+  const isLegacyRecord = !hasOwn('tp2Level') && !hasOwn('tp3Level');
   if (recStatus === 'Target Archived') {
     if (
+      isLegacyRecord &&
       Number.isFinite(archivedRecord.targetLevel) &&
       Number.isFinite(tpNum) &&
       archivedRecord.targetLevel !== tpNum

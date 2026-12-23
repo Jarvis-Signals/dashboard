@@ -1,4 +1,4 @@
-# Daily Trading Ideas — Folk Trader (v32 Firebase Edition — ADMIN)
+# Daily Trading Ideas — Folk Trader (v32.2 Hotfix Firebase Edition — ADMIN)
 
 Konfigurasi **Cloud Firestore + Firebase Auth** sudah terhubung ke project **`dti-folk-trader-72ee9`**.
 
@@ -10,7 +10,7 @@ Konfigurasi **Cloud Firestore + Firebase Auth** sudah terhubung ke project **`dt
 - `ADMIN_MODE`: `true`
 - `SHEET_WEBAPP_URL`: `dipertahankan sementara untuk migrasi`
 - `SHEET_ID`: `dipertahankan sementara untuk migrasi`
-- Service Worker cache: `'dti-shell-v43'` (dengan `'./js/firebase-client.js'` di `CORE_ASSETS`)
+- Service Worker cache: `'dti-shell-v45'` (dengan `'./js/firebase-client.js'` di `CORE_ASSETS`)
 
 ## Checklist Sebelum Deploy
 1. Pastikan **Cloud Firestore** sudah dibuat di lokasi `asia-southeast2` (Jakarta) atau `asia-southeast1` (Singapore).
@@ -20,3 +20,17 @@ Konfigurasi **Cloud Firestore + Firebase Auth** sudah terhubung ke project **`dt
 
 ## Pengujian Lokal
 Jangan buka `index.html` lewat `file://`. Jalankan lewat server HTTP lokal, misalnya VS Code **Live Server** atau `npx serve .` di `http://localhost`.
+
+## Perbaikan v32.1 (Hotfix Multi-TP Loop & Kedip Kartu)
+- **`js/utils.js`**: Membatasi validasi *legacy* `targetLevel !== tpNum` di `isArchivedRecordCompatible()` hanya untuk catatan lama tanpa `tp2Level`/`tp3Level`, sehingga sinyal multi-TP (`TP 2`/`TP 3`) tidak lagi terus dianggap tidak cocok dan memicu infinite loop dengan listener `onSnapshot`.
+- **`js/firebase-client.js`**: Melewati penulisan ulang `{ Tab, Status, updatedAt }` ke koleksi `signals` pada `sync_hits_batch` / `sync_hit` bila status dan tab mentah di Firestore sudah sama.
+- **`js/app.js`**:
+  - Toast TP menampilkan label dan harga target akhir yang benar (mis. `TP 3 4,000`, bukan `TP 2000`) dan menggunakan format harga konsisten.
+  - Tidak memunculkan ulang toast `hit TP`/`hit SL` atau auto-sync bila status/tab di backend sudah tertutup (`Archived`/`Stoploss`).
+  - Wording toast recap menyesuaikan backend (`koleksi recap` untuk Firestore, `tab Recap` untuk Google Sheets) dan memakai nama ticker yang benar-benar tersinkron.
+  - Menghapus `loading="lazy"` + mengubah `decoding="sync"` pada logo kartu serta memoize `lastCardsMarkup` di `renderIdeas()` agar kartu/logo tidak berkedip saat snapshot tidak berubah.
+- **`css/styles.css`**: Menyembunyikan teks `alt` terpotong saat gambar logo masih dimuat (`color: transparent; font-size: 0;`).
+- **`sw.js`**: Menaikkan `CACHE_NAME` ke `dti-shell-v44` (diperbarui ke `dti-shell-v45` pada v32.2).
+
+## Pembaruan v32.2
+- **`sw.js`**: Menaikkan `CACHE_NAME` ke `dti-shell-v45` agar sinkron dengan paket User v32.2. Seluruh perbaikan v32.1 (`utils.js`, `firebase-client.js`, `app.js`, `styles.css`) tetap utuh.

@@ -595,13 +595,19 @@ export async function postFirestoreAction(payload) {
         }
         const nextStatus = normalizeSignalStatus(item.Status);
         const nextTab = normalizeClosedTab(nextStatus, item.Tab);
+        const existingRawTab = String(existing.Tab || '').trim().toLowerCase();
+        const alreadyClosedSame =
+          normalizeSignalStatus(existing.Status) === nextStatus &&
+          existingRawTab === nextTab.toLowerCase();
         const mergedForRecap = { ...existing, id: docId, Status: nextStatus, Tab: nextTab };
-        ops.push({
-          type: 'set',
-          ref: sigRef,
-          data: { Tab: nextTab, Status: nextStatus, updatedAt: Date.now() },
-          opts: { merge: true }
-        });
+        if (!alreadyClosedSame) {
+          ops.push({
+            type: 'set',
+            ref: sigRef,
+            data: { Tab: nextTab, Status: nextStatus, updatedAt: Date.now() },
+            opts: { merge: true }
+          });
+        }
         if (isClosedStatus(nextStatus)) {
           ops.push({
             type: 'set',
@@ -609,7 +615,7 @@ export async function postFirestoreAction(payload) {
             data: toRecapDoc(mergedForRecap, item)
           });
         }
-        results.push({ ok: true, id: docId, recapRow: docId });
+        results.push({ ok: true, id: docId, recapRow: docId, signalUpdated: !alreadyClosedSame });
       }
 
       if (ops.length > 0) {
