@@ -1084,6 +1084,30 @@ export function isPriceBreakingSL(price, slNum, isLong = true, requireBreakOneTi
   return isLong ? price < slNum : price > slNum;
 }
 
+export function isPriceBreakingEntry(price, entryNum, isBelowEntry = true, requireBreakOneTick = true, isIdx = true) {
+  if (!Number.isFinite(price) || !Number.isFinite(entryNum)) return false;
+  if (!requireBreakOneTick) {
+    return isBelowEntry ? price <= entryNum : price >= entryNum;
+  }
+  if (isIdx) {
+    const tick = getIdxTickSize(entryNum);
+    return isBelowEntry ? price <= entryNum - tick : price >= entryNum + tick;
+  }
+  return isBelowEntry ? price < entryNum : price > entryNum;
+}
+
+export function isPriceBreakingTP(price, tpNum, isLong = true, requireBreakOneTick = true, isIdx = true) {
+  if (!Number.isFinite(price) || !Number.isFinite(tpNum)) return false;
+  if (!requireBreakOneTick) {
+    return isLong ? price >= tpNum : price <= tpNum;
+  }
+  if (isIdx) {
+    const tick = getIdxTickSize(tpNum);
+    return isLong ? price >= tpNum + tick : price <= tpNum - tick;
+  }
+  return isLong ? price > tpNum : price < tpNum;
+}
+
 export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, buyHitsRecord = null) {
   const autoArchiveTP = config.AUTO_ARCHIVE_ON_TP !== false;
   const archiveOnFirstTP = config.ARCHIVE_ON_FIRST_TP === true;
@@ -1094,6 +1118,8 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
       ? config.AUTO_MOVE_SL_TO_STOPLOSS_TAB !== false
       : config.AUTO_MOVE_SL_TO_HISTORY_TAB !== false;
   const checkDayHighNoStart = config.CHECK_DAY_HIGH_WHEN_NO_START !== false;
+  const requireBreakOneTickEntry = config.ENTRY_REQUIRE_BREAK_ONE_TICK !== false;
+  const requireBreakOneTickTP = config.TP_REQUIRE_BREAK_ONE_TICK !== false;
   const requireBreakOneTickSL = config.SL_REQUIRE_BREAK_ONE_TICK !== false;
   const evalStartInfo = getSignalEvalStartInfo(item, quote, config);
   const startSec = evalStartInfo.startSec;
@@ -1239,9 +1265,13 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
     if (!Number.isFinite(entryNum)) return;
     const hitAtMs = getCandleBuyHitAtMs(candle);
     if (buy1 && !hitBuysMap.has('BUY1')) {
-      const hitBuy1 = isLong
-        ? Number.isFinite(candle.low) && candle.low <= buy1.price
-        : Number.isFinite(candle.high) && candle.high >= buy1.price;
+      const hitBuy1 = isPriceBreakingEntry(
+        isLong ? candle.low : candle.high,
+        buy1.price,
+        isLong,
+        requireBreakOneTickEntry,
+        isIdxSymbol
+      );
       if (hitBuy1) {
         const allowBuy1 =
           onlyBeforePrice === null ||
@@ -1256,9 +1286,13 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
     for (const b of extraBuys) {
       if (hitBuysMap.has(b.key)) continue;
       const isBelowEntry = b.price < entryNum;
-      const hit = isBelowEntry
-        ? Number.isFinite(candle.low) && candle.low <= b.price
-        : Number.isFinite(candle.high) && candle.high >= b.price;
+      const hit = isPriceBreakingEntry(
+        isBelowEntry ? candle.low : candle.high,
+        b.price,
+        isBelowEntry,
+        requireBreakOneTickEntry,
+        isIdxSymbol
+      );
       if (!hit) continue;
       if (onlyBeforePrice !== null && Number.isFinite(candle.open)) {
         const distBuy = Math.abs(candle.open - b.price);
@@ -1286,9 +1320,13 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
     for (const c of rawCandles) {
       if (!candleMatchesStart(c)) continue;
       for (const t of targets) {
-        const hit = isLong
-          ? Number.isFinite(c.high) && c.high >= t.price
-          : Number.isFinite(c.low) && c.low <= t.price;
+        const hit = isPriceBreakingTP(
+          isLong ? c.high : c.low,
+          t.price,
+          isLong,
+          requireBreakOneTickTP,
+          isIdxSymbol
+        );
         if (hit) markTargetHit(t, isLong ? c.high : c.low, c.ts * 1000);
       }
     }
@@ -1300,7 +1338,13 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
       if (Number.isFinite(quote?.dayLow) && quote.dayLow < cl) cl = quote.dayLow;
     }
     for (const t of targets) {
-      const hit = isLong ? ch >= t.price : cl <= t.price;
+      const hit = isPriceBreakingTP(
+        isLong ? ch : cl,
+        t.price,
+        isLong,
+        requireBreakOneTickTP,
+        isIdxSymbol
+      );
       if (hit) markTargetHit(t, isLong ? Math.max(currentPrice, ch) : Math.min(currentPrice, cl), liveTimestamp);
     }
   }
@@ -1569,7 +1613,7 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
       const barTP =
         autoArchiveTP &&
         Number.isFinite(finalTpNum) &&
-        (isLong ? Number.isFinite(c.high) && c.high >= finalTpNum : Number.isFinite(c.low) && c.low <= finalTpNum);
+        isPriceBreakingTP(isLong ? c.high : c.low, finalTpNum, isLong, requireBreakOneTickTP, isIdxSymbol);
       const barSL =
         autoMarkSL &&
         Number.isFinite(slNum) &&
@@ -1610,7 +1654,9 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
     }
 
     const tpHit =
-      autoArchiveTP && Number.isFinite(finalTpNum) && (isLong ? candidateHigh >= finalTpNum : candidateLow <= finalTpNum);
+      autoArchiveTP &&
+      Number.isFinite(finalTpNum) &&
+      isPriceBreakingTP(isLong ? candidateHigh : candidateLow, finalTpNum, isLong, requireBreakOneTickTP, isIdxSymbol);
     const slHit =
       autoMarkSL &&
       Number.isFinite(slNum) &&
@@ -1624,21 +1670,21 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
       const ch = useDayRange ? candidateHigh : currentPrice;
       const cl = useDayRange ? candidateLow : currentPrice;
       if (buy1 && !hitBuysMap.has('BUY1')) {
-        const hitBuy1 = isLong ? cl <= buy1.price : ch >= buy1.price;
+        const hitBuy1 = isPriceBreakingEntry(isLong ? cl : ch, buy1.price, isLong, requireBreakOneTickEntry, isIdxSymbol);
         if (hitBuy1) markBuyHit(buy1, isLong ? cl : ch, liveTimestamp);
       }
       if (!hasMultiBuy) return;
       for (const b of extraBuys) {
         if (hitBuysMap.has(b.key)) continue;
         const isBelowEntry = b.price < entryNum;
-        const hit = isBelowEntry ? cl <= b.price : ch >= b.price;
+        const hit = isPriceBreakingEntry(isBelowEntry ? cl : ch, b.price, isBelowEntry, requireBreakOneTickEntry, isIdxSymbol);
         if (hit) markBuyHit(b, isBelowEntry ? cl : ch, liveTimestamp);
       }
     };
 
     if (tpHit && slHit) {
       const liveHitSL = isPriceBreakingSL(currentPrice, slNum, isLong, requireBreakOneTickSL, isIdxSymbol);
-      const liveHitTP = isLong ? currentPrice >= finalTpNum : currentPrice <= finalTpNum;
+      const liveHitTP = isPriceBreakingTP(currentPrice, finalTpNum, isLong, requireBreakOneTickTP, isIdxSymbol);
       if (liveHitSL) {
         checkLiveBuys(true);
         return hitSLResult(slHitPrice, liveTimestamp);
