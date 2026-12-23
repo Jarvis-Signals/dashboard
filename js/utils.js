@@ -1684,6 +1684,88 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
   };
 }
 
+// ========================================================
+// Pengurutan Kartu Sinyal Aktif (Active Tab Sort)
+// ========================================================
+export const ACTIVE_SORT_MODES = ['tp_entry_near', 'near_tp', 'sheet'];
+
+/**
+ * Mengambil metrik pengurutan kartu sinyal aktif:
+ * - isHold: status Hold selalu ditaruh di bawah sinyal berjalan
+ * - hitTpCount: jumlah TP yang sudah tercapai (TP 1/2/3)
+ * - hitEntryCount: jumlah tahap Entry/Buy yang benar-benar hit (Buy 1, Buy 2, Buy 3)
+ * - hasHitEntry: penanda apakah minimal 1 tahap Entry sudah hit
+ * - distanceToTpPct: jarak % dari harga terakhir ke target TP berikutnya (semakin kecil semakin dekat)
+ */
+export function getActiveSignalSortMetrics(entry, origIdx = 0) {
+  const evalInfo = entry?.evalInfo || {};
+  const isHold = evalInfo.status === 'Hold' ? 1 : 0;
+  const hitTpCount = Array.isArray(evalInfo.hitTargets) ? evalInfo.hitTargets.length : 0;
+  const buy1Count = evalInfo.buy1Hit ? 1 : 0;
+  const extraBuyCount = Array.isArray(evalInfo.hitBuys) ? evalInfo.hitBuys.length : 0;
+  const hitEntryCount = buy1Count + extraBuyCount;
+  const hasHitEntry = hitEntryCount > 0 ? 1 : 0;
+  const distanceToTpPct = Number.isFinite(evalInfo.distanceToTpPct)
+    ? evalInfo.distanceToTpPct
+    : Number.POSITIVE_INFINITY;
+
+  return {
+    isHold,
+    hitTpCount,
+    hitEntryCount,
+    hasHitEntry,
+    distanceToTpPct,
+    origIdx
+  };
+}
+
+/**
+ * Mengurutkan kartu tab Active tanpa memutasi array sumber:
+ * - 'tp_entry_near' (default / Opsi C): Non-Hold -> TP Hit terbanyak -> Entry Hit terbanyak (Buy 3->2->1->0) -> terdekat ke TP berikutnya
+ * - 'near_tp' (Opsi B): Non-Hold -> TP Hit terbanyak -> sudah Hit Entry -> terdekat ke TP berikutnya
+ * - 'sheet': pertahankan urutan asli dari state.signals / Google Sheets
+ */
+export function sortActiveSignalEntries(entries, mode = 'tp_entry_near') {
+  if (!Array.isArray(entries) || entries.length <= 1) {
+    return Array.isArray(entries) ? [...entries] : [];
+  }
+  const safeMode = ACTIVE_SORT_MODES.includes(mode) ? mode : 'tp_entry_near';
+  if (safeMode === 'sheet') {
+    return [...entries];
+  }
+
+  return entries
+    .map((entry, origIdx) => ({ entry, metrics: getActiveSignalSortMetrics(entry, origIdx) }))
+    .sort((a, b) => {
+      const ma = a.metrics;
+      const mb = b.metrics;
+
+      // 1. Sinyal aktif berjalan selalu di atas status Hold
+      if (ma.isHold !== mb.isHold) return ma.isHold - mb.isHold;
+
+      // 2. Sudah hit TP lanjutan (mis. TP 2 -> TP 1 -> belum TP) di atas
+      if (ma.hitTpCount !== mb.hitTpCount) return mb.hitTpCount - ma.hitTpCount;
+
+      // 3. Prioritas tahap Hit Entry (Opsi C: jumlah 3->2->1->0; Opsi B: sudah hit vs belum hit)
+      if (safeMode === 'tp_entry_near') {
+        if (ma.hitEntryCount !== mb.hitEntryCount) return mb.hitEntryCount - ma.hitEntryCount;
+      } else if (ma.hasHitEntry !== mb.hasHitEntry) {
+        return mb.hasHitEntry - ma.hasHitEntry;
+      }
+
+      // 4. Jarak harga terakhir paling dekat ke target TP berikutnya (finite sebelum NaN/Infinity)
+      if (ma.distanceToTpPct !== mb.distanceToTpPct) {
+        if (!Number.isFinite(ma.distanceToTpPct)) return 1;
+        if (!Number.isFinite(mb.distanceToTpPct)) return -1;
+        return ma.distanceToTpPct - mb.distanceToTpPct;
+      }
+
+      // 5. Tie-breaker stabil: urutan asli Sheet / state.signals
+      return ma.origIdx - mb.origIdx;
+    })
+    .map((x) => x.entry);
+}
+
 export function calculateWinrateStats(evaluatedEntries = []) {
   let winCount = 0;
   let lossCount = 0;

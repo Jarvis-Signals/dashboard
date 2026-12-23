@@ -29,6 +29,8 @@ import {
   isBuyHitsRecordCompatible,
   isIntradayInterval,
   evaluateTargetStatus,
+  ACTIVE_SORT_MODES,
+  sortActiveSignalEntries,
   calculateWinrateStats,
   buildDemoChartData
 } from './utils.js';
@@ -109,6 +111,25 @@ function persistRecapSyncMap() {
   writeJSON(key, state.recapSyncMap);
 }
 
+function loadActiveSort() {
+  const key = STORAGE_KEYS.activeSort || 'dti_active_sort_yf';
+  try {
+    const saved = localStorage.getItem(key);
+    return ACTIVE_SORT_MODES.includes(saved) ? saved : 'tp_entry_near';
+  } catch {
+    return 'tp_entry_near';
+  }
+}
+
+function persistActiveSort(mode) {
+  const key = STORAGE_KEYS.activeSort || 'dti_active_sort_yf';
+  try {
+    localStorage.setItem(key, mode);
+  } catch {
+    // Abaikan jika storage diblokir
+  }
+}
+
 let recapSyncInFlight = false;
 const pendingRecapQueue = new Map();
 let recapBootstrapInFlight = false;
@@ -157,6 +178,7 @@ const state = {
   watchlist: loadWatchlist(),
   currentTab: 'Active',
   activeSubFilter: 'all',
+  activeSort: loadActiveSort(),
   editingSignalId: null,
   onlyWatchlist: false,
   demoMode: !isYahooProxyConfigured(),
@@ -199,6 +221,7 @@ const dom = {
   subCountAll: document.getElementById('subCountAll'),
   subCountOngoing: document.getElementById('subCountOngoing'),
   subCountHold: document.getElementById('subCountHold'),
+  activeSortSelect: document.getElementById('activeSortSelect'),
   addSignalTitle: document.getElementById('addSignalTitle'),
   submitSignalBtn: document.getElementById('submitSignalBtn'),
   resetOverrideBtn: document.getElementById('resetOverrideBtn'),
@@ -3852,7 +3875,12 @@ function renderIdeas() {
     return;
   }
 
-  dom.cardsContainer.innerHTML = filtered.map((entry, idx) => createCardMarkup(entry, idx)).join('');
+  const displayEntries =
+    state.currentTab === 'Active'
+      ? sortActiveSignalEntries(filtered, state.activeSort)
+      : filtered;
+
+  dom.cardsContainer.innerHTML = displayEntries.map((entry, idx) => createCardMarkup(entry, idx)).join('');
 }
 
 // ========================================================
@@ -4709,6 +4737,18 @@ function bindEvents() {
     });
     renderIdeas();
   });
+
+  // Urutan kartu sinyal aktif (tersimpan di localStorage)
+  if (dom.activeSortSelect) {
+    dom.activeSortSelect.value = state.activeSort;
+    dom.activeSortSelect.addEventListener('change', () => {
+      const chosen = dom.activeSortSelect.value;
+      state.activeSort = ACTIVE_SORT_MODES.includes(chosen) ? chosen : 'tp_entry_near';
+      dom.activeSortSelect.value = state.activeSort;
+      persistActiveSort(state.activeSort);
+      renderIdeas();
+    });
+  }
 
   // Tabs Active / Archived / Stoploss
   dom.tabButtons.forEach((tab) => {

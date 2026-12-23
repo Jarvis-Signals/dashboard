@@ -99,10 +99,20 @@
         </button>
       </nav>
 
-      <div id="activeSubfilter" class="subfilter-bar" role="group" aria-label="Filter status sinyal aktif">
-        <button type="button" class="subfilter-chip active" data-subfilter="all">Semua <span id="subCountAll">0</span></button>
-        <button type="button" class="subfilter-chip" data-subfilter="Ongoing">Ongoing <span id="subCountOngoing">0</span></button>
-        <button type="button" class="subfilter-chip" data-subfilter="Hold">Hold <span id="subCountHold">0</span></button>
+      <div id="activeSubfilter" class="subfilter-bar" role="group" aria-label="Filter dan urutan sinyal aktif">
+        <div class="subfilter-chips">
+          <button type="button" class="subfilter-chip active" data-subfilter="all">Semua <span id="subCountAll">0</span></button>
+          <button type="button" class="subfilter-chip" data-subfilter="Ongoing">Ongoing <span id="subCountOngoing">0</span></button>
+          <button type="button" class="subfilter-chip" data-subfilter="Hold">Hold <span id="subCountHold">0</span></button>
+        </div>
+        <div class="subfilter-sort">
+          <label class="subfilter-sort-label" for="activeSortSelect">Urut:</label>
+          <select id="activeSortSelect" class="subfilter-sort-select" aria-label="Urutkan kartu sinyal aktif">
+            <option value="tp_entry_near" selected>Hit &amp; Dekat TP</option>
+            <option value="near_tp">Dekat TP</option>
+            <option value="sheet">Urutan Sheet</option>
+          </select>
+        </div>
       </div>
     </div>
 
@@ -119,7 +129,7 @@
         <span class="footer-logo-wrap" aria-hidden="true">
           <img src="./assets/logo.png" alt="" class="brand-logo" width="20" height="20" />
         </span>
-        <span class="footer-credit">build by <strong>Folk Trader</strong> @2026</span>
+        <span class="footer-credit">Powered <strong>Folk Trader</strong> 2026</span>
       </div>
     </footer>
   </main>

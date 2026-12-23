@@ -60,7 +60,8 @@ export const STORAGE_KEYS = {
   signalOverrides: 'dti_signal_overrides_yf',
   quotesCache: 'dti_yahoo_quotes_cache',
   sheetCache: 'dti_sheet_signals_cache',
-  recapSyncState: 'dti_recap_sync_state_yf'
+  recapSyncState: 'dti_recap_sync_state_yf',
+  activeSort: 'dti_active_sort_yf'
 };
 
 // Chart candlestick interaktif open-source (Apache-2.0) untuk merender OHLCV Yahoo Finance
