@@ -115,9 +115,9 @@ function loadActiveSort() {
   const key = STORAGE_KEYS.activeSort || 'dti_active_sort_yf';
   try {
     const saved = localStorage.getItem(key);
-    return ACTIVE_SORT_MODES.includes(saved) ? saved : 'tp_entry_near';
+    return ACTIVE_SORT_MODES.includes(saved) ? saved : 'newest';
   } catch {
-    return 'tp_entry_near';
+    return 'newest';
   }
 }
 
@@ -4738,12 +4738,12 @@ function bindEvents() {
     renderIdeas();
   });
 
-  // Urutan kartu sinyal aktif (tersimpan di localStorage)
+  // Urutan kartu sinyal aktif berdasarkan tanggal dibuat (tersimpan di localStorage)
   if (dom.activeSortSelect) {
     dom.activeSortSelect.value = state.activeSort;
     dom.activeSortSelect.addEventListener('change', () => {
       const chosen = dom.activeSortSelect.value;
-      state.activeSort = ACTIVE_SORT_MODES.includes(chosen) ? chosen : 'tp_entry_near';
+      state.activeSort = ACTIVE_SORT_MODES.includes(chosen) ? chosen : 'newest';
       dom.activeSortSelect.value = state.activeSort;
       persistActiveSort(state.activeSort);
       renderIdeas();
