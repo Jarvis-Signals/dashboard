@@ -444,12 +444,15 @@ function renderWinratePanel(evaluatedScope) {
 
   const stats = calculateWinrateStats(evaluatedScope);
   const hasClosed = stats.totalClosed > 0;
-  const winRateLabel = hasClosed ? `${stats.winRatePct.toFixed(1)}%` : '-';
-  const lossRateLabel = hasClosed ? `${stats.lossRatePct.toFixed(1)}%` : '-';
-  const winBarWidth = hasClosed ? stats.winRatePct : 0;
-  const lossBarWidth = hasClosed ? stats.lossRatePct : 0;
+  const hasDecisive = Number.isFinite(stats.winRatePct);
+  const bepCount = Number(stats.bepCount || 0);
+  const winRateLabel = hasDecisive ? `${stats.winRatePct.toFixed(1)}%` : '-';
+  const lossRateLabel = Number.isFinite(stats.lossRatePct) ? `${stats.lossRatePct.toFixed(1)}%` : '-';
+  const winBarWidth = hasClosed ? (stats.winCount / stats.totalClosed) * 100 : 0;
+  const bepBarWidth = hasClosed ? (bepCount / stats.totalClosed) * 100 : 0;
+  const lossBarWidth = hasClosed ? (stats.lossCount / stats.totalClosed) * 100 : 0;
 
-  const headlineClass = !hasClosed
+  const headlineClass = !hasDecisive
     ? 'is-muted'
     : stats.winRatePct >= 50
       ? 'is-win'
@@ -472,7 +475,7 @@ function renderWinratePanel(evaluatedScope) {
 
   const scopeLabel = state.onlyWatchlist ? '★ Watchlist' : 'Semua Sinyal';
   const headlineSub = hasClosed
-    ? `${stats.winCount} Hit Archived • ${stats.lossCount} Stoploss (${stats.totalClosed} Closed)`
+    ? `${stats.winCount} TP • ${bepCount} BEP • ${stats.lossCount} Full SL (${stats.totalClosed} Closed)`
     : 'Belum ada sinyal closed (TP / SL)';
 
   dom.winratePanel.innerHTML = `
@@ -492,13 +495,15 @@ function renderWinratePanel(evaluatedScope) {
       </div>
 
       <div class="winrate-bar-block">
-        <div class="winrate-bar-track" role="img" aria-label="Rasio Hit Archived ${escapeHtml(winRateLabel)} dibanding Stoploss ${escapeHtml(lossRateLabel)}">
+        <div class="winrate-bar-track" role="img" aria-label="Rasio TP ${escapeHtml(winRateLabel)}, BEP ${bepCount}, dibanding Full SL ${escapeHtml(lossRateLabel)}">
           <div class="winrate-bar-seg winrate-bar-tp" style="width: ${winBarWidth.toFixed(2)}%"></div>
+          ${bepCount > 0 ? `<div class="winrate-bar-seg winrate-bar-bep" style="width: ${bepBarWidth.toFixed(2)}%"></div>` : ''}
           <div class="winrate-bar-seg winrate-bar-sl" style="width: ${lossBarWidth.toFixed(2)}%"></div>
         </div>
         <div class="winrate-bar-legend">
-          <span class="legend-item"><span class="legend-dot is-tp"></span>Hit Archived <strong>${escapeHtml(winRateLabel)}</strong></span>
-          <span class="legend-item"><span class="legend-dot is-sl"></span>Stoploss <strong>${escapeHtml(lossRateLabel)}</strong></span>
+          <span class="legend-item"><span class="legend-dot is-tp"></span>TP <strong>${escapeHtml(winRateLabel)}</strong></span>
+          ${bepCount > 0 ? `<span class="legend-item"><span class="legend-dot is-bep"></span>BEP <strong>${bepCount}</strong></span>` : ''}
+          <span class="legend-item"><span class="legend-dot is-sl"></span>Full SL <strong>${escapeHtml(lossRateLabel)}</strong></span>
         </div>
       </div>
 
@@ -509,10 +514,10 @@ function renderWinratePanel(evaluatedScope) {
           <span class="winrate-stat-sub">${stats.avgWinPct !== null ? `Avg TP ${escapeHtml(formatShortSignedPct(stats.avgWinPct))}` : 'Belum ada TP'}</span>
         </button>
 
-        <button type="button" class="winrate-stat winrate-stat--sl ${state.currentTab === 'Stoploss' ? 'is-selected' : ''}" data-goto-tab="Stoploss" title="Lihat daftar sinyal Hit Stoploss">
-          <span class="winrate-stat-label">Stoploss</span>
+        <button type="button" class="winrate-stat winrate-stat--sl ${state.currentTab === 'Stoploss' ? 'is-selected' : ''}" data-goto-tab="Stoploss" title="Lihat daftar sinyal Hit Stoploss & Closed BEP">
+          <span class="winrate-stat-label">Full SL</span>
           <span class="winrate-stat-val c-danger">${stats.lossCount} <small>(${escapeHtml(lossRateLabel)})</small></span>
-          <span class="winrate-stat-sub">${stats.avgLossPct !== null ? `Avg SL ${escapeHtml(formatShortSignedPct(stats.avgLossPct))}` : 'Belum ada SL'}</span>
+          <span class="winrate-stat-sub">${stats.avgLossPct !== null ? `Avg SL ${escapeHtml(formatShortSignedPct(stats.avgLossPct))}` : 'Belum ada SL'}${bepCount > 0 ? ` • ${bepCount} BEP` : ''}</span>
         </button>
 
         <button type="button" class="winrate-stat winrate-stat--active ${state.currentTab === 'Active' ? 'is-selected' : ''}" data-goto-tab="Active" title="Lihat sinyal aktif">
@@ -605,6 +610,20 @@ function applyAdminMode() {
 // ========================================================
 // Modals: Tambah Sinyal & Disclaimer
 // ========================================================
+function syncAutoBepAvailability() {
+  const bepEl = document.getElementById('inputAutoBEP');
+  const wrap = document.getElementById('autoBepCheckWrap');
+  const hint = document.getElementById('autoBepHint');
+  if (!bepEl) return;
+  const tp2Val = document.getElementById('inputTP2')?.value.trim() || '';
+  const tp3Val = document.getElementById('inputTP3')?.value.trim() || '';
+  const hasMultiTp = Boolean(tp2Val || tp3Val);
+  bepEl.disabled = !hasMultiTp;
+  if (!hasMultiTp) bepEl.checked = false;
+  wrap?.classList.toggle('is-disabled', !hasMultiTp);
+  if (hint) hint.hidden = hasMultiTp;
+}
+
 function setExtraTargetRowVisible(slot, visible) {
   const row = document.getElementById(`tp${slot}Row`);
   const btn = document.getElementById(`toggleTP${slot}Btn`);
@@ -616,6 +635,7 @@ function setExtraTargetRowVisible(slot, visible) {
     if (valEl) valEl.value = '';
     if (lblEl) lblEl.value = '';
   }
+  syncAutoBepAvailability();
 }
 
 function setExtraBuyRowVisible(slot, visible) {
@@ -716,6 +736,9 @@ function openAddSignalModal() {
   if (statusEl) statusEl.value = 'Ongoing';
   const lockEl = document.getElementById('inputStatusLocked');
   if (lockEl) lockEl.checked = false;
+  const autoBepEl = document.getElementById('inputAutoBEP');
+  if (autoBepEl) autoBepEl.checked = false;
+  syncAutoBepAvailability();
   const hiddenPeriodEl = document.getElementById('inputPeriod');
   if (hiddenPeriodEl) hiddenPeriodEl.dataset.periodCleared = '';
   syncPeriodInputs('');
@@ -776,6 +799,11 @@ function openEditSignalModal(item) {
   if (hasTP3) {
     setVal('inputTP3', item.TP3);
     setVal('inputTP3Label', item.TP3Label || '');
+  }
+  syncAutoBepAvailability();
+  const autoBepEl = document.getElementById('inputAutoBEP');
+  if (autoBepEl && !autoBepEl.disabled) {
+    autoBepEl.checked = Boolean(item.AutoBEP);
   }
 
   dom.addSignalModal.classList.add('open');
@@ -881,6 +909,16 @@ function applyChartSignalPriceLines(candleSeries, LWC, item, evalInfo) {
       title: 'SL'
     });
   }
+  if (evalInfo.bepActive && Number.isFinite(evalInfo.bepPrice) && evalInfo.bepPrice !== slNum) {
+    candleSeries.createPriceLine({
+      price: evalInfo.bepPrice,
+      color: '#f59e0b',
+      lineWidth: 2,
+      lineStyle: LWC.LineStyle.Dashed,
+      axisLabelVisible: true,
+      title: 'BEP'
+    });
+  }
 }
 
 function destroyChartInstance() {
@@ -981,14 +1019,28 @@ function updateChartHeaderAndLevels(item, symbol, quote, evalInfo) {
       <span class="chart-level-val c-success">${escapeHtml(formatPrice(t.price, t.raw, cur))}</span>
     </div>`).join('');
 
+  const isClosedBepChart =
+    evalInfo.status === 'Hit Stoploss' &&
+    (evalInfo.isClosedBep === true || String(evalInfo.hitReason || item?.HitReason || '').trim().toUpperCase() === 'BEP');
+  const displayStatusText = isClosedBepChart ? 'Closed BEP' : evalInfo.status;
   const statusColor =
     evalInfo.status === 'Target Archived'
       ? 'c-success'
-      : evalInfo.status === 'Hit Stoploss'
-        ? 'c-danger'
-        : evalInfo.status === 'Hold'
-          ? 'c-warning'
-          : 'c-primary';
+      : isClosedBepChart
+        ? 'c-warning'
+        : evalInfo.status === 'Hit Stoploss'
+          ? 'c-danger'
+          : evalInfo.status === 'Hold'
+            ? 'c-warning'
+            : 'c-primary';
+  const bepLevelItemHtml =
+    evalInfo.bepActive && Number.isFinite(evalInfo.bepPrice) && evalInfo.bepPrice !== slNum
+      ? `
+    <div class="chart-level-item">
+      <span class="chart-level-label">Proteksi BEP</span>
+      <span class="chart-level-val c-warning">${escapeHtml(formatPrice(evalInfo.bepPrice, '-', cur))}</span>
+    </div>`
+      : '';
 
   dom.chartLevels.innerHTML = `
     ${buyItemsHtml}
@@ -996,10 +1048,10 @@ function updateChartHeaderAndLevels(item, symbol, quote, evalInfo) {
     <div class="chart-level-item">
       <span class="chart-level-label">Stop Loss</span>
       <span class="chart-level-val c-danger">${escapeHtml(formatPrice(slNum, item.SL, cur))}</span>
-    </div>
+    </div>${bepLevelItemHtml}
     <div class="chart-level-item">
       <span class="chart-level-label">Status</span>
-      <span class="chart-level-val ${statusColor}">${escapeHtml(evalInfo.status)}</span>
+      <span class="chart-level-val ${statusColor}">${escapeHtml(displayStatusText)}</span>
     </div>
   `;
 }
@@ -1432,12 +1484,17 @@ function buildRecapHitPayload(item, evalInfo, origItem = null) {
     ? evalInfo.effectiveAvg
     : entryNum;
   const isTP = evalInfo.status === 'Target Archived';
+  const isBep = !isTP && (evalInfo.isClosedBep === true || String(evalInfo.hitReason || '').trim().toUpperCase() === 'BEP');
   const targetLevel = isTP
     ? (Number.isFinite(evalInfo.targetLevel) ? evalInfo.targetLevel : tpNum)
-    : (Number.isFinite(slNum) ? slNum : evalInfo.targetLevel);
+    : isBep
+      ? (Number.isFinite(evalInfo.targetLevel) ? evalInfo.targetLevel : effectiveAvg)
+      : (Number.isFinite(slNum) ? slNum : evalInfo.targetLevel);
   const hitTargetLabel = isTP
     ? (evalInfo.hitTargetLabel || 'TP')
-    : 'SL';
+    : isBep
+      ? 'BEP'
+      : 'SL';
   const hitPrice = Number.isFinite(evalInfo.hitPrice) ? evalInfo.hitPrice : '';
   const hitAt = Number.isFinite(evalInfo.hitAt) && evalInfo.hitAt > 0
     ? evalInfo.hitAt
@@ -1454,7 +1511,7 @@ function buildRecapHitPayload(item, evalInfo, origItem = null) {
     HitTargetLabel: hitTargetLabel,
     HitPrice: hitPrice !== '' ? String(hitPrice) : '',
     HitAt: hitAt,
-    HitReason: evalInfo.hitReason || (isTP ? 'TP' : 'SL'),
+    HitReason: isBep ? 'BEP' : (evalInfo.hitReason || (isTP ? 'TP' : 'SL')),
     matchTicker: src?.Ticker || item?.Ticker || '',
     matchYahooSymbol: src?.YahooSymbol || item?.YahooSymbol || '',
     matchEntry: src?.Entry ?? item?.Entry ?? '',
@@ -1516,9 +1573,21 @@ async function syncClosedSignalsToSheet(entries = []) {
             if (entry.item) {
               entry.item.Tab = entry.payload.Tab;
               entry.item.Status = entry.payload.Status;
+              entry.item.HitReason = entry.payload.HitReason;
+              entry.item.HitTargetLabel = entry.payload.HitTargetLabel;
+              entry.item.TargetLevel = entry.payload.TargetLevel;
+              entry.item.HitPrice = entry.payload.HitPrice;
+              entry.item.EffectiveAvg = entry.payload.EffectiveAvg;
+              entry.item.HitAt = entry.payload.HitAt || null;
               if (entry.item._sheetOrig) {
                 entry.item._sheetOrig.Tab = entry.payload.Tab;
                 entry.item._sheetOrig.Status = entry.payload.Status;
+                entry.item._sheetOrig.HitReason = entry.payload.HitReason;
+                entry.item._sheetOrig.HitTargetLabel = entry.payload.HitTargetLabel;
+                entry.item._sheetOrig.TargetLevel = entry.payload.TargetLevel;
+                entry.item._sheetOrig.HitPrice = entry.payload.HitPrice;
+                entry.item._sheetOrig.EffectiveAvg = entry.payload.EffectiveAvg;
+                entry.item._sheetOrig.HitAt = entry.payload.HitAt || null;
               }
             }
             syncedCount++;
@@ -1731,13 +1800,16 @@ function evaluateAndPersistAll(notify = true) {
         (existing.status === 'Hit Stoploss' || existing.status === 'Stop Loss') &&
         isArchivedRecordCompatible(existing, item);
       if (!sameSaved) {
+        const isBepHit =
+          evalInfo.isClosedBep === true ||
+          String(evalInfo.hitReason || '').trim().toUpperCase() === 'BEP';
         state.archivedMap[key] = {
           status: 'Hit Stoploss',
           hitPrice: evalInfo.hitPrice,
           hitAt: evalInfo.hitAt || Date.now(),
-          hitReason: 'SL',
+          hitReason: isBepHit ? 'BEP' : (evalInfo.hitReason || 'SL'),
           targetLevel: Number.isFinite(evalInfo.targetLevel) ? evalInfo.targetLevel : undefined,
-          hitTargetLabel: evalInfo.hitTargetLabel || undefined,
+          hitTargetLabel: isBepHit ? 'BEP' : (evalInfo.hitTargetLabel || undefined),
           entryLevel: Number.isFinite(entryNum) ? entryNum : null,
           buy2Level: Number.isFinite(buy2Num) ? buy2Num : null,
           buy3Level: Number.isFinite(buy3Num) ? buy3Num : null,
@@ -1752,8 +1824,13 @@ function evaluateAndPersistAll(notify = true) {
         };
         changed = true;
         if (!backendAlreadySL) {
-          const hitSlText = Number.isFinite(slNum) ? formatPrice(slNum, String(item.SL || ''), curForItem) : String(item.SL || '');
-          newlySL.push({ ticker: item.Ticker, symbol, sl: hitSlText });
+          const hitLevelNum = isBepHit
+            ? (Number.isFinite(evalInfo.targetLevel) ? evalInfo.targetLevel : evalInfo.effectiveAvg)
+            : slNum;
+          const hitSlText = Number.isFinite(hitLevelNum)
+            ? formatPrice(hitLevelNum, String(item.SL || ''), curForItem)
+            : String(item.SL || '');
+          newlySL.push({ ticker: item.Ticker, symbol, sl: hitSlText, isBep: isBepHit });
         }
       }
     }
@@ -1769,7 +1846,15 @@ function evaluateAndPersistAll(notify = true) {
       const expectedTab = evalInfo.status === 'Target Archived' ? 'Archived' : 'Stoploss';
       const origStatus = normalizeSignalStatus(origItem?.Status);
       const origTab = String(origItem?.Tab || '').trim();
-      const sheetAlreadyClosed = origStatus === evalInfo.status && origTab.toLowerCase() === expectedTab.toLowerCase();
+      const expectedReason = evalInfo.status === 'Target Archived'
+        ? 'TP'
+        : (String(evalInfo.hitReason || '').trim().toUpperCase() === 'BEP' ? 'BEP' : 'SL');
+      const origReason = String(origItem?.HitReason || '').trim().toUpperCase();
+      const sheetReasonMatches = origStatus !== 'Hit Stoploss' || expectedReason !== 'BEP' || origReason === 'BEP';
+      const sheetAlreadyClosed =
+        origStatus === evalInfo.status &&
+        origTab.toLowerCase() === expectedTab.toLowerCase() &&
+        sheetReasonMatches;
       const isJustHit =
         (evalInfo.justArchived && newlyArchived.some((x) => x.symbol === symbol && x.ticker === item.Ticker)) ||
         (evalInfo.justHitSL && newlySL.some((x) => x.symbol === symbol && x.ticker === item.Ticker));
@@ -1799,10 +1884,17 @@ function evaluateAndPersistAll(notify = true) {
     if (notify && (newlyArchived.length > 0 || newlySL.length > 0)) {
       const moveSLToStoploss = CONFIG.AUTO_MOVE_SL_TO_STOPLOSS_TAB !== false;
       let msg = '';
+      const bepHitsCount = newlySL.filter((x) => x.isBep).length;
+      const fullSlHitsCount = newlySL.length - bepHitsCount;
       if (newlyArchived.length > 0 && newlySL.length > 0) {
+        const slSummary = bepHitsCount > 0 && fullSlHitsCount === 0
+          ? `🛡️ ${bepHitsCount} Closed BEP`
+          : bepHitsCount > 0
+            ? `🛡️ ${bepHitsCount} BEP • 🛑 ${fullSlHitsCount} SL`
+            : `🛑 ${fullSlHitsCount} Hit Stoploss`;
         msg = moveSLToStoploss
-          ? `🎯 ${newlyArchived.length} Hit Archived (tab Archived) • 🛑 ${newlySL.length} Hit Stoploss (tab Stoploss)!`
-          : `🎯 ${newlyArchived.length} Target Archived • 🛑 ${newlySL.length} Hit Stoploss!`;
+          ? `🎯 ${newlyArchived.length} Hit Archived (tab Archived) • ${slSummary} (tab Stoploss)!`
+          : `🎯 ${newlyArchived.length} Target Archived • ${slSummary}!`;
       } else if (newlyArchived.length === 1) {
         const first = newlyArchived[0];
         msg = `🎯 ${first.symbol} hit ${first.tpLabel || 'TP'} ${first.tp} → dipindahkan ke tab Archived!`;
@@ -1810,9 +1902,19 @@ function evaluateAndPersistAll(notify = true) {
         msg = `🎯 ${newlyArchived.length} sinyal hit TP → dipindahkan ke tab Archived!`;
       } else if (newlySL.length === 1) {
         const first = newlySL[0];
+        msg = first.isBep
+          ? (moveSLToStoploss
+            ? `🛡️ ${first.ticker} hit proteksi BEP @ ${first.sl} → dipindahkan ke tab Stoploss (Closed BEP)!`
+            : `🛡️ ${first.ticker} hit proteksi BEP @ ${first.sl} → otomatis Closed BEP!`)
+          : (moveSLToStoploss
+            ? `🛑 ${first.symbol} hit SL ${first.sl} → dipindahkan ke tab Stoploss!`
+            : `🛑 ${first.symbol} hit SL ${first.sl} → otomatis Hit Stoploss!`);
+      } else if (bepHitsCount > 0 && fullSlHitsCount === 0) {
         msg = moveSLToStoploss
-          ? `🛑 ${first.symbol} hit SL ${first.sl} → dipindahkan ke tab Stoploss!`
-          : `🛑 ${first.symbol} hit SL ${first.sl} → otomatis Hit Stoploss!`;
+          ? `🛡️ ${bepHitsCount} sinyal hit proteksi BEP → dipindahkan ke tab Stoploss (Closed BEP)!`
+          : `🛡️ ${bepHitsCount} sinyal hit proteksi BEP → otomatis Closed BEP!`;
+      } else if (bepHitsCount > 0) {
+        msg = `🛡️ ${bepHitsCount} Closed BEP • 🛑 ${fullSlHitsCount} Hit Stoploss → tab Stoploss!`;
       } else {
         msg = moveSLToStoploss
           ? `🛑 ${newlySL.length} sinyal hit SL → dipindahkan ke tab Stoploss!`
@@ -1950,6 +2052,7 @@ function getSignalCardThemeTokens() {
     shadowColor: isLight ? 'rgba(15, 23, 42, 0.12)' : 'rgba(0, 0, 0, 0.45)',
     archivedBorder: isLight ? 'rgba(5, 150, 105, 0.45)' : 'rgba(16, 185, 129, 0.5)',
     slBorder: isLight ? 'rgba(220, 38, 38, 0.45)' : 'rgba(239, 68, 68, 0.5)',
+    bepBorder: isLight ? 'rgba(217, 119, 6, 0.45)' : 'rgba(245, 158, 11, 0.5)',
     primaryBorder: 'rgba(59, 130, 246, 0.42)',
     warningBorder: 'rgba(245, 158, 11, 0.35)'
   };
@@ -2201,11 +2304,14 @@ function buildSignalCardData(item, copiedAtMs) {
   const nextLabel = evalInfo.nextTarget?.shortLabel || 'TP';
   const progressWidth = evalInfo.progressPct !== null ? Math.round(evalInfo.progressPct) : null;
 
+  const isClosedBepCard =
+    evalInfo.status === 'Hit Stoploss' &&
+    (evalInfo.isClosedBep === true || String(evalInfo.hitReason || item?.HitReason || '').trim().toUpperCase() === 'BEP');
   const distText =
     evalInfo.status === 'Target Archived'
       ? 'Target Tercapai'
       : evalInfo.status === 'Hit Stoploss'
-        ? 'SL Tercapai'
+        ? (isClosedBepCard ? 'BEP Tercapai' : 'SL Tercapai')
         : Number.isFinite(evalInfo.distanceToTpPct)
           ? evalInfo.distanceToTpPct > 0
             ? `Ke ${nextLabel} ${evalInfo.distanceToTpPct.toFixed(1)}%`
@@ -2225,20 +2331,32 @@ function buildSignalCardData(item, copiedAtMs) {
     };
   } else if (evalInfo.status === 'Hit Stoploss') {
     const pricePart = Number.isFinite(evalInfo.hitPrice) ? ` • Hit ${formatPrice(evalInfo.hitPrice, '-', cur)}` : '';
-    const slPart = Number.isFinite(slNum) ? ` (SL ${formatPrice(slNum, '-', cur)})` : '';
+    const refNum = isClosedBepCard
+      ? (Number.isFinite(evalInfo.targetLevel) ? evalInfo.targetLevel : avgNum)
+      : slNum;
+    const slPart = Number.isFinite(refNum) ? ` (${isClosedBepCard ? 'BEP' : 'SL'} ${formatPrice(refNum, '-', cur)})` : '';
     const timePart = evalInfo.hitAt ? ` • ${formatSavedTime(evalInfo.hitAt)}` : '';
-    banner = {
-      tone: 'danger',
-      icon: 'cross',
-      text: `Hit Stoploss${pricePart}${slPart}${timePart}`
-    };
+    banner = isClosedBepCard
+      ? {
+          tone: 'warning',
+          icon: 'check',
+          text: `Closed BEP${pricePart}${slPart}${timePart}`
+        }
+      : {
+          tone: 'danger',
+          icon: 'cross',
+          text: `Hit Stoploss${pricePart}${slPart}${timePart}`
+        };
   } else if ((evalInfo.hitTargets || []).length > 0 && extraTargetsRaw.length > 0) {
     const hitNames = evalInfo.hitTargets.map((t) => t.shortLabel).join(', ');
     const avgSuffix = hasAveraged ? ` • Avg ${formatPrice(avgNum, '-', cur)}` : '';
+    const bepSuffix = evalInfo.bepActive && Number.isFinite(evalInfo.bepPrice)
+      ? ` • Proteksi BEP @ ${formatPrice(evalInfo.bepPrice, '-', cur)}`
+      : '';
     banner = {
       tone: 'success',
       icon: 'check',
-      text: `${hitNames} tercapai • Menuju ${nextLabel}${evalInfo.status === 'Hold' ? ' (Hold)' : ''}${avgSuffix}`
+      text: `${hitNames} tercapai • Menuju ${nextLabel}${evalInfo.status === 'Hold' ? ' (Hold)' : ''}${avgSuffix}${bepSuffix}`
     };
   } else if (hasAveraged) {
     const hitBuyNames = (evalInfo.hitBuys || []).map((b) => b.shortLabel).join(', ');
@@ -2286,11 +2404,13 @@ function buildSignalCardData(item, copiedAtMs) {
   const badgeTone =
     evalInfo.status === 'Target Archived'
       ? 'success'
-      : evalInfo.status === 'Hit Stoploss'
-        ? 'danger'
-        : evalInfo.status === 'Hold'
-          ? 'warning'
-          : 'primary';
+      : isClosedBepCard
+        ? 'warning'
+        : evalInfo.status === 'Hit Stoploss'
+          ? 'danger'
+          : evalInfo.status === 'Hold'
+            ? 'warning'
+            : 'primary';
 
   const { src: logoSrc, fallbackSrc: logoFallback } = resolveTickerLogo(item);
   const logoCode = resolveStockbitLogoCode(item);
@@ -2304,14 +2424,16 @@ function buildSignalCardData(item, copiedAtMs) {
     logoSrc,
     logoFallback,
     rr,
-    status: evalInfo.status,
+    status: isClosedBepCard ? 'Closed BEP' : evalInfo.status,
     badgeTone,
     cardTone:
       evalInfo.status === 'Target Archived'
         ? 'archived'
-        : evalInfo.status === 'Hit Stoploss'
-          ? 'sl'
-          : 'default',
+        : isClosedBepCard
+          ? 'bep'
+          : evalInfo.status === 'Hit Stoploss'
+            ? 'sl'
+            : 'default',
     banner,
     hasQuote,
     quoteLabel: `HARGA${quote?.isDemo ? ' (DEMO)' : ''}`,
@@ -2330,9 +2452,11 @@ function buildSignalCardData(item, copiedAtMs) {
     progressTone:
       evalInfo.status === 'Target Archived'
         ? 'success'
-        : evalInfo.status === 'Hit Stoploss'
-          ? 'danger'
-          : 'primary',
+        : isClosedBepCard
+          ? 'warning'
+          : evalInfo.status === 'Hit Stoploss'
+            ? 'danger'
+            : 'primary',
     targetMarkers: evalInfo.targetMarkers || [],
     distText,
     entryLabel: hasAveraged
@@ -2587,9 +2711,11 @@ function paintSignalCard(ctx, data, tokens, { tickerImg = null, brandImg = null,
       const fillColor =
         data.progressTone === 'success'
           ? tokens.success
-          : data.progressTone === 'danger'
-            ? tokens.danger
-            : tokens.primary;
+          : data.progressTone === 'warning'
+            ? tokens.warning
+            : data.progressTone === 'danger'
+              ? tokens.danger
+              : tokens.primary;
       ctx.fillStyle = fillColor;
       ctx.fillRect(x0 + padX, barY, (barW * pctClamped) / 100, barH);
       ctx.restore();
@@ -2855,9 +2981,11 @@ function paintSignalCard(ctx, data, tokens, { tickerImg = null, brandImg = null,
   ctx.strokeStyle =
     data.cardTone === 'archived'
       ? tokens.archivedBorder
-      : data.cardTone === 'sl'
-        ? tokens.slBorder
-        : tokens.border;
+      : data.cardTone === 'bep'
+        ? tokens.bepBorder
+        : data.cardTone === 'sl'
+          ? tokens.slBorder
+          : tokens.border;
   ctx.lineWidth = 1;
   ctx.stroke();
 
@@ -3117,18 +3245,31 @@ function buildChartPhotoData(snapshot, sharedAtMs, { showIndicators = true, ohlc
       tone: 'danger'
     });
 
+    if (evalInfo.bepActive && Number.isFinite(evalInfo.bepPrice) && evalInfo.bepPrice !== slNum) {
+      levels.push({
+        label: 'Proteksi BEP',
+        value: formatPrice(evalInfo.bepPrice, '-', cur),
+        tone: 'warning'
+      });
+    }
+
+    const isClosedBepChart =
+      evalInfo.status === 'Hit Stoploss' &&
+      (evalInfo.isClosedBep === true || String(evalInfo.hitReason || item?.HitReason || '').trim().toUpperCase() === 'BEP');
     const statusTone =
       evalInfo.status === 'Target Archived'
         ? 'success'
-        : evalInfo.status === 'Hit Stoploss'
-          ? 'danger'
-          : evalInfo.status === 'Hold'
-            ? 'warning'
-            : 'primary';
+        : isClosedBepChart
+          ? 'warning'
+          : evalInfo.status === 'Hit Stoploss'
+            ? 'danger'
+            : evalInfo.status === 'Hold'
+              ? 'warning'
+              : 'primary';
 
     levels.push({
       label: 'Status',
-      value: evalInfo.status,
+      value: isClosedBepChart ? 'Closed BEP' : evalInfo.status,
       tone: statusTone
     });
   }
@@ -4104,7 +4245,11 @@ function createCardMarkup(entry, idx) {
   const { src: logo, fallbackSrc: logoFallback } = resolveTickerLogo(item);
   const initials = item.Ticker.slice(0, 2) || '??';
   const isStarred = state.watchlist.has(symbol) || state.watchlist.has(item.Ticker);
-  const badgeClass = getStatusBadgeClass(evalInfo.status);
+  const isClosedBepCard =
+    evalInfo.status === 'Hit Stoploss' &&
+    (evalInfo.isClosedBep === true || String(evalInfo.hitReason || item?.HitReason || '').trim().toUpperCase() === 'BEP');
+  const badgeClass = isClosedBepCard ? 'badge-warning' : getStatusBadgeClass(evalInfo.status);
+  const badgeText = isClosedBepCard ? 'Closed BEP' : evalInfo.status;
   const analysisText = item.Analysis || 'Tidak ada catatan analisis tambahan.';
   const isCustom = Boolean(item.isCustom);
   const uniqueKey = escapeHtml(`${state.currentTab}-${idx}-${key}`);
@@ -4123,7 +4268,7 @@ function createCardMarkup(entry, idx) {
     (evalInfo.status === 'Target Archived'
       ? 'Target Tercapai'
       : evalInfo.status === 'Hit Stoploss'
-        ? 'SL Tercapai'
+        ? (isClosedBepCard ? 'BEP Tercapai' : 'SL Tercapai')
         : Number.isFinite(evalInfo.distanceToTpPct)
           ? evalInfo.distanceToTpPct > 0
             ? `Ke ${nextLabel} ${evalInfo.distanceToTpPct.toFixed(1)}%`
@@ -4167,8 +4312,10 @@ function createCardMarkup(entry, idx) {
         const isProfitSide = pPct >= ePct;
         const activeClass = evalInfo.status === 'Target Archived'
           ? 'is-profit'
-          : evalInfo.status === 'Hit Stoploss'
-            ? 'is-loss'
+          : isClosedBepCard
+            ? 'is-warn'
+            : evalInfo.status === 'Hit Stoploss'
+              ? 'is-loss'
             : toneClass === 'is-testing-sl' || toneClass === 'is-near-sl'
               ? 'is-loss'
               : toneClass === 'is-warn-sl'
@@ -4251,12 +4398,20 @@ function createCardMarkup(entry, idx) {
     hitBanner = `<div class="archived-banner">✓ Target Archived${escapeHtml(pricePart)}${escapeHtml(refPart)}${evalInfo.hitAt ? ` • ${escapeHtml(formatSavedTime(evalInfo.hitAt))}` : ''}</div>`;
   } else if (evalInfo.status === 'Hit Stoploss') {
     const pricePart = Number.isFinite(evalInfo.hitPrice) ? ` • Hit ${formatPrice(evalInfo.hitPrice, '-', cur)}` : '';
-    const slPart = Number.isFinite(slNum) ? ` (SL ${formatPrice(slNum, '-', cur)})` : '';
-    hitBanner = `<div class="sl-banner">✕ Hit Stoploss${escapeHtml(pricePart)}${escapeHtml(slPart)}${evalInfo.hitAt ? ` • ${escapeHtml(formatSavedTime(evalInfo.hitAt))}` : ''}</div>`;
+    const refNum = isClosedBepCard
+      ? (Number.isFinite(evalInfo.targetLevel) ? evalInfo.targetLevel : avgNum)
+      : slNum;
+    const refPart = Number.isFinite(refNum) ? ` (${isClosedBepCard ? 'BEP' : 'SL'} ${formatPrice(refNum, '-', cur)})` : '';
+    hitBanner = isClosedBepCard
+      ? `<div class="bep-banner">🛡️ Closed BEP${escapeHtml(pricePart)}${escapeHtml(refPart)}${evalInfo.hitAt ? ` • ${escapeHtml(formatSavedTime(evalInfo.hitAt))}` : ''}</div>`
+      : `<div class="sl-banner">✕ Hit Stoploss${escapeHtml(pricePart)}${escapeHtml(refPart)}${evalInfo.hitAt ? ` • ${escapeHtml(formatSavedTime(evalInfo.hitAt))}` : ''}</div>`;
   } else if ((evalInfo.hitTargets || []).length > 0 && extraTargets.length > 0) {
     const hitNames = evalInfo.hitTargets.map((t) => t.shortLabel).join(', ');
     const avgSuffix = hasAveraged ? ` • Avg ${formatPrice(avgNum, '-', cur)}` : '';
-    hitBanner = `<div class="partial-tp-banner">✓ ${escapeHtml(hitNames)} tercapai • Menuju ${escapeHtml(nextLabel)}${evalInfo.status === 'Hold' ? ' (Hold)' : ''}${escapeHtml(avgSuffix)}</div>`;
+    const bepSuffix = evalInfo.bepActive && Number.isFinite(evalInfo.bepPrice)
+      ? ` • 🛡️ Proteksi BEP @ ${formatPrice(evalInfo.bepPrice, '-', cur)}`
+      : '';
+    hitBanner = `<div class="partial-tp-banner">✓ ${escapeHtml(hitNames)} tercapai • Menuju ${escapeHtml(nextLabel)}${evalInfo.status === 'Hold' ? ' (Hold)' : ''}${escapeHtml(avgSuffix)}${escapeHtml(bepSuffix)}</div>`;
   } else if (hasAveraged) {
     const hitBuyNames = (evalInfo.hitBuys || []).map((b) => b.shortLabel).join(', ');
     hitBanner = `<div class="buy-hit-banner">✓ ${escapeHtml(hitBuyNames)} terisi • Avg aktif ${escapeHtml(formatPrice(avgNum, '-', cur))}${evalInfo.status === 'Hold' ? ' (Hold)' : ''}</div>`;
@@ -4310,9 +4465,11 @@ function createCardMarkup(entry, idx) {
   const cardStateClass =
     evalInfo.status === 'Target Archived'
       ? 'idea-card--archived'
-      : evalInfo.status === 'Hit Stoploss'
-        ? 'idea-card--sl'
-        : '';
+      : isClosedBepCard
+        ? 'idea-card--bep'
+        : evalInfo.status === 'Hit Stoploss'
+          ? 'idea-card--sl'
+          : '';
 
   const progressFillClass =
     evalInfo.status === 'Target Archived'
@@ -4406,7 +4563,7 @@ function createCardMarkup(entry, idx) {
             </svg>
             ${escapeHtml(item.Period || (item.StartDate ? `Sejak ${item.StartDate}` : '-'))}
           </span>
-          <span class="badge ${badgeClass}">${escapeHtml(evalInfo.status)}</span>
+          <span class="badge ${badgeClass}">${escapeHtml(badgeText)}</span>
         </div>
 
         <hr class="divider" />
@@ -4676,7 +4833,7 @@ function renderIdeas() {
               : state.currentTab === 'Archived'
                 ? 'Belum ada sinyal Target Archived. Saat harga menyentuh TP, sinyal akan otomatis pindah ke tab Archived.'
                 : state.currentTab === 'Stoploss'
-                  ? 'Belum ada sinyal Hit Stoploss. Saat harga menyentuh SL, sinyal akan otomatis pindah ke tab Stoploss.'
+                  ? 'Belum ada sinyal Hit Stoploss atau Closed BEP. Saat harga menyentuh SL atau proteksi BEP, sinyal akan otomatis pindah ke tab Stoploss.'
                   : isAdminMode
                     ? 'Belum ada sinyal aktif. Klik tombol <strong>+</strong> di atas untuk membuat target sinyal baru.'
                     : 'Belum ada sinyal aktif saat ini.'
@@ -4717,6 +4874,13 @@ function rebuildSignalsFromBase(baseRows) {
       StartDate: item.StartDate,
       Period: item.Period,
       Status: item.Status,
+      AutoBEP: Boolean(item.AutoBEP),
+      HitReason: item.HitReason || '',
+      HitTargetLabel: item.HitTargetLabel || '',
+      TargetLevel: item.TargetLevel || '',
+      HitPrice: item.HitPrice || '',
+      EffectiveAvg: item.EffectiveAvg || '',
+      HitAt: item.HitAt || null,
       Analysis: item.Analysis
     };
     return overrides[item.id]
@@ -5245,6 +5409,12 @@ function bindEvents() {
       persistRecapSyncMap();
       item.Tab = 'Active';
       item.Status = 'Ongoing';
+      item.HitReason = '';
+      item.HitTargetLabel = '';
+      item.TargetLevel = '';
+      item.HitPrice = '';
+      item.EffectiveAvg = '';
+      item.HitAt = null;
 
       if (isWebAppV19Ready() && !item.isCustom && wasClosedInSheet) {
         const res = await sendRemoteAction(
@@ -5263,6 +5433,12 @@ function bindEvents() {
           if (item._sheetOrig) {
             item._sheetOrig.Tab = 'Active';
             item._sheetOrig.Status = 'Ongoing';
+            item._sheetOrig.HitReason = '';
+            item._sheetOrig.HitTargetLabel = '';
+            item._sheetOrig.TargetLevel = '';
+            item._sheetOrig.HitPrice = '';
+            item._sheetOrig.EffectiveAvg = '';
+            item._sheetOrig.HitAt = null;
           }
           showToast(
             res.data?.recapAction === 'deleted'
@@ -5547,6 +5723,10 @@ function bindEvents() {
     dom.addSignalForm.querySelectorAll('.extra-tp-remove-btn').forEach((btn) => {
       btn.addEventListener('click', () => setExtraTargetRowVisible(btn.dataset.removeTp, false));
     });
+    document.getElementById('inputTP2')?.addEventListener('input', syncAutoBepAvailability);
+    document.getElementById('inputTP2')?.addEventListener('change', syncAutoBepAvailability);
+    document.getElementById('inputTP3')?.addEventListener('input', syncAutoBepAvailability);
+    document.getElementById('inputTP3')?.addEventListener('change', syncAutoBepAvailability);
 
     dom.resetOverrideBtn?.addEventListener('click', async () => {
       const editId = document.getElementById('inputEditId')?.value || '';
@@ -5587,6 +5767,7 @@ function bindEvents() {
       const sl = slRaw ? parseFloat(slRaw) : NaN;
       const status = normalizeSignalStatus(document.getElementById('inputStatus').value);
       const statusLocked = Boolean(document.getElementById('inputStatusLocked').checked);
+      const autoBepRaw = Boolean(document.getElementById('inputAutoBEP')?.checked);
       const periodStart = document.getElementById('inputPeriodStart')?.value || '';
       const periodEnd = document.getElementById('inputPeriodEnd')?.value || '';
       if (periodStart && periodEnd && periodEnd < periodStart) {
@@ -5677,6 +5858,7 @@ function bindEvents() {
         Period: period,
         Status: status,
         StatusLocked: statusLocked,
+        AutoBEP: Boolean(autoBepRaw && (Number.isFinite(tp2) || Number.isFinite(tp3))),
         LogoURL: buildStockbitLogoUrl({ Ticker: rawTicker, YahooSymbol: yahooSymbol, Market: market }),
         Analysis: analysis
       };
@@ -5694,25 +5876,36 @@ function bindEvents() {
         const finalPeriod = period || (clearPeriod ? '' : (origItem?.Period || existingItem?.Period || ''));
         const isClosedEdit = status === 'Target Archived' || status === 'Hit Stoploss';
         const sameClosedLevels =
-          prevArch &&
-          normalizeSignalStatus(prevArch.status) === status &&
-          String(prevArch.entryLevel ?? '') === String(entry) &&
-          String(prevArch.tpLevel ?? '') === String(tp) &&
-          String(prevArch.slLevel ?? '') === (Number.isFinite(sl) ? String(sl) : '');
+          (prevArch &&
+            normalizeSignalStatus(prevArch.status) === status &&
+            String(prevArch.entryLevel ?? '') === String(entry) &&
+            String(prevArch.tpLevel ?? '') === String(tp) &&
+            String(prevArch.slLevel ?? '') === (Number.isFinite(sl) ? String(sl) : '')) ||
+          (origItem &&
+            normalizeSignalStatus(origItem.Status) === status &&
+            String(parsePrice(origItem.Entry)) === String(entry) &&
+            String(parsePrice(origItem.TP)) === String(tp) &&
+            String(Number.isFinite(parsePrice(origItem.SL)) ? parsePrice(origItem.SL) : '') === (Number.isFinite(sl) ? String(sl) : ''));
         const editTargetInfo = status === 'Target Archived'
           ? pickManualFinalTarget(fields, isLong)
           : { label: 'SL', price: sl };
+        const preservedReason = prevArch?.hitReason || origItem?.HitReason || existingItem?.HitReason || '';
+        const isPreservedBep = status === 'Hit Stoploss' && String(preservedReason).trim().toUpperCase() === 'BEP';
         const recapMetaFields = isClosedEdit
           ? sameClosedLevels
             ? {
-                EffectiveAvg: Number.isFinite(prevArch.effectiveAvg) ? String(prevArch.effectiveAvg) : String(entry),
-                TargetLevel: Number.isFinite(prevArch.targetLevel)
+                EffectiveAvg: Number.isFinite(prevArch?.effectiveAvg)
+                  ? String(prevArch.effectiveAvg)
+                  : (origItem?.EffectiveAvg || existingItem?.EffectiveAvg || String(entry)),
+                TargetLevel: Number.isFinite(prevArch?.targetLevel)
                   ? String(prevArch.targetLevel)
-                  : (Number.isFinite(editTargetInfo.price) ? String(editTargetInfo.price) : ''),
-                HitTargetLabel: prevArch.hitTargetLabel || editTargetInfo.label,
-                HitPrice: Number.isFinite(prevArch.hitPrice) ? String(prevArch.hitPrice) : '',
-                HitAt: prevArch.hitAt || Date.now(),
-                HitReason: prevArch.hitReason || (status === 'Target Archived' ? 'TP' : 'SL')
+                  : (origItem?.TargetLevel || existingItem?.TargetLevel || (Number.isFinite(editTargetInfo.price) ? String(editTargetInfo.price) : '')),
+                HitTargetLabel: prevArch?.hitTargetLabel || origItem?.HitTargetLabel || existingItem?.HitTargetLabel || (isPreservedBep ? 'BEP' : editTargetInfo.label),
+                HitPrice: Number.isFinite(prevArch?.hitPrice)
+                  ? String(prevArch.hitPrice)
+                  : (origItem?.HitPrice || existingItem?.HitPrice || ''),
+                HitAt: prevArch?.hitAt || origItem?.HitAt || existingItem?.HitAt || Date.now(),
+                HitReason: preservedReason || (status === 'Target Archived' ? 'TP' : 'SL')
               }
             : {
                 EffectiveAvg: String(entry),

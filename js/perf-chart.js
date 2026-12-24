@@ -294,6 +294,12 @@ function normalizeSignalEvent(entry, lastTimelineDay) {
 
   const isWin = status === 'Target Archived';
   const isLoss = status === 'Hit Stoploss' || status === 'Stoploss Hit';
+  const isBep =
+    isLoss &&
+    (evalInfo.isClosedBep === true ||
+      String(evalInfo.hitReason || archivedRecord?.hitReason || item?.HitReason || '')
+        .trim()
+        .toUpperCase() === 'BEP');
   const isClosed = isWin || isLoss;
 
   let refPrice = NaN;
@@ -305,6 +311,8 @@ function normalizeSignalEvent(entry, lastTimelineDay) {
         : Number.isFinite(evalInfo.hitPrice)
           ? evalInfo.hitPrice
           : NaN;
+  } else if (isBep) {
+    refPrice = entryNum;
   } else if (isLoss) {
     refPrice = Number.isFinite(slNum)
       ? slNum
@@ -349,6 +357,7 @@ function normalizeSignalEvent(entry, lastTimelineDay) {
     pct,
     isClosed,
     isWin,
+    isBep,
     isLoss,
     startDay: startDay || '',
     eventDay,

@@ -819,6 +819,24 @@ export function isArchivedRecordCompatible(archivedRecord, item) {
     return true;
   }
   if (recStatus === 'Hit Stoploss' || recStatus === 'Stoploss Hit' || recStatus === 'Stop Loss') {
+    const recHitReason = String(archivedRecord.hitReason || '').trim().toUpperCase();
+    if (recHitReason === 'BEP') {
+      if (Number.isFinite(archivedRecord.targetLevel)) {
+        const curEntryNum = parsePrice(item?.Entry);
+        const candidates = [
+          archivedRecord.effectiveAvg,
+          archivedRecord.entryLevel,
+          curEntryNum
+        ].filter((v) => Number.isFinite(v) && v > 0);
+        if (
+          candidates.length > 0 &&
+          !candidates.some((lvl) => Math.abs(archivedRecord.targetLevel - lvl) <= 1e-6)
+        ) {
+          return false;
+        }
+      }
+      return true;
+    }
     if (
       Number.isFinite(archivedRecord.targetLevel) &&
       Number.isFinite(slNum) &&
@@ -1379,11 +1397,14 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
       ? ((currentPrice - slNum) / currentPrice) * 100 * (isLong ? 1 : -1)
       : NaN;
 
+  const hasMultiTp = targets.length > 1;
   const autoBepEnabled =
-    config.AUTO_BEP === true ||
-    config.AUTO_BEP_ON_TP1 === true ||
-    item?.AutoBEP === true ||
-    item?.autoBep === true;
+    hasMultiTp && (
+      config.AUTO_BEP === true ||
+      config.AUTO_BEP_ON_TP1 === true ||
+      item?.AutoBEP === true ||
+      item?.autoBep === true
+    );
 
   const fmtPctClean = (val, forceSign = true) => {
     if (!Number.isFinite(val)) return '';
@@ -1407,13 +1428,20 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
     const tp1Key = targets[0]?.key || 'TP1';
     const tp1IsHit = hitTargetsMap.has(tp1Key) || hitTargetsMap.has('TP1');
     const bepLevel = Number.isFinite(effectiveAvg) && effectiveAvg > 0 ? effectiveAvg : entryNum;
+    const forceAutoBep = extraState?.forceAutoBep === true;
     const autoBepActive = Boolean(
-      autoBepEnabled &&
-      tp1IsHit &&
-      Number.isFinite(bepLevel) &&
-      bepLevel > 0
+      forceAutoBep ||
+      (autoBepEnabled && tp1IsHit && Number.isFinite(bepLevel) && bepLevel > 0)
     );
-    const effectiveSl = autoBepActive ? bepLevel : slNum;
+    const effectiveSl =
+      forceAutoBep && Number.isFinite(extraState?.bepPrice) && extraState.bepPrice > 0
+        ? extraState.bepPrice
+        : autoBepActive
+          ? bepLevel
+          : slNum;
+    const isClosedBep =
+      extraState?.closedStatus === 'Hit Stoploss' &&
+      String(extraState?.hitReason || '').trim().toUpperCase() === 'BEP';
 
     const targetMarkers = [];
     if (Number.isFinite(effectiveAvg) && Number.isFinite(finalTpNum) && finalTpNum !== effectiveAvg) {
@@ -1593,18 +1621,19 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
         : Number.isFinite(extraState?.dotPrice)
           ? extraState.dotPrice
           : NaN;
-      const realized =
-        Number.isFinite(refExit) && Number.isFinite(effectiveAvg) && effectiveAvg > 0
+      const realized = isClosedBep
+        ? 0
+        : Number.isFinite(refExit) && Number.isFinite(effectiveAvg) && effectiveAvg > 0
           ? ((refExit - effectiveAvg) / effectiveAvg) * 100 * (isLong ? 1 : -1)
           : NaN;
-      distanceLabel = 'SL Tercapai';
+      distanceLabel = isClosedBep ? 'BEP Tercapai' : 'SL Tercapai';
       distanceMeta = {
-        mode: 'stoploss',
-        tone: 'is-sl',
-        leftText: 'SL Tercapai',
+        mode: isClosedBep ? 'bep' : 'stoploss',
+        tone: isClosedBep ? 'is-bep' : 'is-sl',
+        leftText: distanceLabel,
         rightText: Number.isFinite(realized) ? `Realisasi ${fmtPctClean(realized)}` : '',
-        leftTone: 'danger',
-        rightTone: 'danger',
+        leftTone: isClosedBep ? 'bep' : 'danger',
+        rightTone: isClosedBep ? 'bep' : 'danger',
         isTestingSl: false,
         isTestingTp: false
       };
@@ -1740,6 +1769,9 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
       distanceToTpPct,
       distanceToSlPct,
       autoBepActive,
+      bepActive: autoBepActive,
+      bepPrice: autoBepActive ? effectiveSl : NaN,
+      isClosedBep,
       effectiveSl,
       distanceToEffectiveSlPct,
       distanceToEntryPct,
@@ -1759,6 +1791,25 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
         : lockedStatus === 'Hit Stoploss'
           ? targetSLTab
           : 'Active';
+    const isLockedBep =
+      lockedStatus === 'Hit Stoploss' &&
+      String(item?.HitReason || '').trim().toUpperCase() === 'BEP';
+    const lockedAvg = parsePrice(item?.EffectiveAvg);
+    const lockedDocTarget = parsePrice(item?.TargetLevel);
+    const lockedDocHitPrice = parsePrice(item?.HitPrice);
+    const lockedDocHitAt = Number.isFinite(Number(item?.HitAt)) && Number(item.HitAt) > 0 ? Number(item.HitAt) : null;
+    const lockedTargetLevel =
+      lockedStatus === 'Target Archived'
+        ? finalTpNum
+        : isLockedBep
+          ? (Number.isFinite(lockedDocTarget) ? lockedDocTarget : Number.isFinite(lockedAvg) ? lockedAvg : entryNum)
+          : lockedStatus === 'Hit Stoploss'
+            ? slNum
+            : NaN;
+    const lockedHitPrice =
+      lockedStatus === 'Target Archived' || lockedStatus === 'Hit Stoploss'
+        ? (Number.isFinite(lockedDocHitPrice) ? lockedDocHitPrice : (Number.isFinite(currentPrice) ? currentPrice : null))
+        : null;
     return {
       status: lockedStatus,
       tab: lockedTab,
@@ -1766,22 +1817,26 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
       isStoploss: lockedStatus === 'Hit Stoploss',
       justArchived: false,
       justHitSL: false,
-      hitPrice:
-        lockedStatus === 'Target Archived' || lockedStatus === 'Hit Stoploss'
-          ? Number.isFinite(currentPrice) ? currentPrice : null
-          : null,
-      hitAt: null,
-      hitReason: 'Manual',
-      hitTargetLabel: lockedStatus === 'Target Archived' ? (finalTarget?.label || 'TP') : null,
-      targetLevel: lockedStatus === 'Target Archived' ? finalTpNum : lockedStatus === 'Hit Stoploss' ? slNum : NaN,
+      hitPrice: lockedHitPrice,
+      hitAt: isLockedBep ? lockedDocHitAt : null,
+      hitReason: isLockedBep ? 'BEP' : 'Manual',
+      hitTargetLabel: lockedStatus === 'Target Archived' ? (finalTarget?.label || 'TP') : (isLockedBep ? 'BEP' : null),
+      targetLevel: lockedTargetLevel,
       hitTargets: getHitTargetsList(lockedStatus === 'Target Archived'),
       ...buildExtras(
         lockedStatus === 'Target Archived' || lockedStatus === 'Hit Stoploss',
-        NaN,
+        isLockedBep && Number.isFinite(lockedAvg) ? lockedAvg : NaN,
         lockedStatus === 'Target Archived'
-          ? { closedStatus: 'Target Archived', dotPrice: Number.isFinite(currentPrice) ? currentPrice : finalTpNum, targetLevel: finalTpNum }
+          ? { closedStatus: 'Target Archived', dotPrice: Number.isFinite(lockedHitPrice) ? lockedHitPrice : finalTpNum, targetLevel: finalTpNum }
           : lockedStatus === 'Hit Stoploss'
-            ? { closedStatus: 'Hit Stoploss', dotPrice: Number.isFinite(currentPrice) ? currentPrice : slNum, targetLevel: slNum }
+            ? {
+                closedStatus: 'Hit Stoploss',
+                hitReason: isLockedBep ? 'BEP' : 'Manual',
+                forceAutoBep: isLockedBep,
+                bepPrice: lockedTargetLevel,
+                dotPrice: Number.isFinite(lockedHitPrice) ? lockedHitPrice : lockedTargetLevel,
+                targetLevel: lockedTargetLevel
+              }
             : {}
       )
     };
@@ -1816,6 +1871,13 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
     }
 
     if (autoMarkSL && recStatus === 'Hit Stoploss') {
+      const recReason = String(archivedRecord.hitReason || 'SL').trim().toUpperCase();
+      const isRecBep = recReason === 'BEP';
+      const recTarget = isRecBep
+        ? (Number.isFinite(archivedRecord.targetLevel) && archivedRecord.targetLevel > 0
+            ? archivedRecord.targetLevel
+            : (Number.isFinite(savedAvg) ? savedAvg : entryNum))
+        : slNum;
       return {
         status: 'Hit Stoploss',
         tab: targetSLTab,
@@ -1825,14 +1887,17 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
         justHitSL: false,
         hitPrice: archivedRecord.hitPrice,
         hitAt: archivedRecord.hitAt,
-        hitReason: archivedRecord.hitReason || 'SL',
-        hitTargetLabel: null,
-        targetLevel: slNum,
+        hitReason: isRecBep ? 'BEP' : (archivedRecord.hitReason || 'SL'),
+        hitTargetLabel: isRecBep ? 'BEP' : (archivedRecord.hitTargetLabel || 'SL'),
+        targetLevel: recTarget,
         hitTargets: getHitTargetsList(false),
         ...buildExtras(true, savedAvg, {
           closedStatus: 'Hit Stoploss',
-          dotPrice: Number.isFinite(archivedRecord.hitPrice) ? archivedRecord.hitPrice : slNum,
-          targetLevel: slNum
+          hitReason: isRecBep ? 'BEP' : 'SL',
+          forceAutoBep: isRecBep,
+          bepPrice: recTarget,
+          dotPrice: Number.isFinite(archivedRecord.hitPrice) ? archivedRecord.hitPrice : recTarget,
+          targetLevel: recTarget
         })
       };
     }
@@ -1870,6 +1935,18 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
       manualLower.includes('sl hit') ||
       manualLower.includes('hit sl')
     ) {
+      const docReason = String(item?.HitReason || '').trim().toUpperCase();
+      const isDocBep = docReason === 'BEP';
+      const docAvg = parsePrice(item?.EffectiveAvg);
+      const docTarget = parsePrice(item?.TargetLevel);
+      const docHitPrice = parsePrice(item?.HitPrice);
+      const docHitAt = Number.isFinite(Number(item?.HitAt)) && Number(item.HitAt) > 0 ? Number(item.HitAt) : null;
+      const resolvedTarget = isDocBep
+        ? (Number.isFinite(docTarget) ? docTarget : Number.isFinite(docAvg) ? docAvg : entryNum)
+        : slNum;
+      const resolvedHitPrice = Number.isFinite(docHitPrice)
+        ? docHitPrice
+        : (Number.isFinite(fallbackPrice) ? fallbackPrice : null);
       return {
         status: 'Hit Stoploss',
         tab: targetSLTab,
@@ -1877,16 +1954,19 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
         isStoploss: true,
         justArchived: false,
         justHitSL: false,
-        hitPrice: Number.isFinite(fallbackPrice) ? fallbackPrice : null,
-        hitAt: null,
-        hitReason: 'Manual',
-        hitTargetLabel: null,
-        targetLevel: slNum,
+        hitPrice: resolvedHitPrice,
+        hitAt: docHitAt,
+        hitReason: isDocBep ? 'BEP' : (item?.HitReason || 'Manual'),
+        hitTargetLabel: isDocBep ? 'BEP' : (item?.HitTargetLabel || 'SL'),
+        targetLevel: resolvedTarget,
         hitTargets: getHitTargetsList(false),
-        ...buildExtras(true, NaN, {
+        ...buildExtras(true, Number.isFinite(docAvg) ? docAvg : NaN, {
           closedStatus: 'Hit Stoploss',
-          dotPrice: Number.isFinite(fallbackPrice) ? fallbackPrice : slNum,
-          targetLevel: slNum
+          hitReason: isDocBep ? 'BEP' : (item?.HitReason || 'SL'),
+          forceAutoBep: isDocBep,
+          bepPrice: resolvedTarget,
+          dotPrice: Number.isFinite(resolvedHitPrice) ? resolvedHitPrice : resolvedTarget,
+          targetLevel: resolvedTarget
         })
       };
     }
@@ -1934,29 +2014,51 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
     })
   });
 
-  const hitSLResult = (hitPrice, hitAt) => ({
-    status: 'Hit Stoploss',
-    tab: targetSLTab,
-    isArchived: false,
-    isStoploss: true,
-    justArchived: false,
-    justHitSL: true,
-    hitPrice,
-    hitAt,
-    hitReason: 'SL',
-    hitTargetLabel: null,
-    targetLevel: slNum,
-    hitTargets: getHitTargetsList(false),
-    ...buildExtras(true, NaN, {
-      closedStatus: 'Hit Stoploss',
-      dotPrice: Number.isFinite(hitPrice) ? hitPrice : slNum,
-      targetLevel: slNum
-    })
-  });
+  const hitSLResult = (hitPrice, hitAt, { isBep = false, bepLevel = slNum } = {}) => {
+    const targetLevel = isBep && Number.isFinite(bepLevel) && bepLevel > 0 ? bepLevel : slNum;
+    return {
+      status: 'Hit Stoploss',
+      tab: targetSLTab,
+      isArchived: false,
+      isStoploss: true,
+      justArchived: false,
+      justHitSL: true,
+      hitPrice,
+      hitAt,
+      hitReason: isBep ? 'BEP' : 'SL',
+      hitTargetLabel: isBep ? 'BEP' : 'SL',
+      targetLevel,
+      hitTargets: getHitTargetsList(false),
+      ...buildExtras(true, NaN, {
+        closedStatus: 'Hit Stoploss',
+        hitReason: isBep ? 'BEP' : 'SL',
+        forceAutoBep: Boolean(isBep),
+        bepPrice: targetLevel,
+        dotPrice: Number.isFinite(hitPrice) ? hitPrice : targetLevel,
+        targetLevel
+      })
+    };
+  };
+
+  const getCurrentEffectiveAvg = () => {
+    const filledNow = buy1
+      ? [buy1, ...extraBuys.filter((b) => hitBuysMap.has(b.key)).map((b) => hitBuysMap.get(b.key))]
+      : extraBuys.filter((b) => hitBuysMap.has(b.key)).map((b) => hitBuysMap.get(b.key));
+    const avgNow = filledNow.length > 0 ? calcAveragePrice(filledNow) : entryNum;
+    return Number.isFinite(avgNow) && avgNow > 0 ? avgNow : entryNum;
+  };
+
+  const tp1Target = targets[0] || null;
+  let tp1Reached = false;
+  let tp1HitDateYmd = '';
 
   if (startSec && rawCandles.length > 0) {
     for (const c of rawCandles) {
       if (!candleMatchesStart(c)) continue;
+
+      const avgBeforeCandle = getCurrentEffectiveAvg();
+      const useBepThisCandle = Boolean(autoBepEnabled && tp1Reached && Number.isFinite(avgBeforeCandle) && avgBeforeCandle > 0);
+      const effectiveSlThisCandle = useBepThisCandle ? avgBeforeCandle : slNum;
 
       const barTP =
         autoArchiveTP &&
@@ -1964,17 +2066,17 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
         isPriceBreakingTP(isLong ? c.high : c.low, finalTpNum, isLong, requireBreakOneTickTP, isIdxSymbol);
       const barSL =
         autoMarkSL &&
-        Number.isFinite(slNum) &&
-        isPriceBreakingSL(isLong ? c.low : c.high, slNum, isLong, requireBreakOneTickSL, isIdxSymbol);
+        Number.isFinite(effectiveSlThisCandle) &&
+        isPriceBreakingSL(isLong ? c.low : c.high, effectiveSlThisCandle, isLong, requireBreakOneTickSL, isIdxSymbol);
 
       if (barTP && barSL) {
         const slCloser =
           Number.isFinite(c.open)
-            ? Math.abs(c.open - slNum) <= Math.abs(c.open - finalTpNum)
+            ? Math.abs(c.open - effectiveSlThisCandle) <= Math.abs(c.open - finalTpNum)
             : true;
         if (slCloser) {
           checkCandleBuys(c);
-          return hitSLResult(isLong ? c.low : c.high, c.ts * 1000);
+          return hitSLResult(isLong ? c.low : c.high, c.ts * 1000, { isBep: useBepThisCandle, bepLevel: effectiveSlThisCandle });
         }
         checkCandleBuys(c, finalTpNum);
         return hitTPResult(isLong ? c.high : c.low, c.ts * 1000);
@@ -1982,7 +2084,7 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
 
       if (barSL) {
         checkCandleBuys(c);
-        return hitSLResult(isLong ? c.low : c.high, c.ts * 1000);
+        return hitSLResult(isLong ? c.low : c.high, c.ts * 1000, { isBep: useBepThisCandle, bepLevel: effectiveSlThisCandle });
       }
       if (barTP) {
         checkCandleBuys(c, finalTpNum);
@@ -1990,6 +2092,16 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
       }
 
       checkCandleBuys(c);
+
+      // Aktifkan tp1Reached SETELAH pengecekan SL pada candle yang sama
+      // agar proteksi BEP berlaku mulai candle berikutnya (bebas look-ahead).
+      if (!tp1Reached && tp1Target) {
+        const hitTp1 = isPriceBreakingTP(isLong ? c.high : c.low, tp1Target.price, isLong, requireBreakOneTickTP, isIdxSymbol);
+        if (hitTp1) {
+          tp1Reached = true;
+          tp1HitDateYmd = rawCandlesIsDaily ? formatDateInOffset(c.ts, offsetSec) : '';
+        }
+      }
     }
   }
 
@@ -2001,14 +2113,23 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
       if (Number.isFinite(quote?.dayLow) && quote.dayLow < candidateLow) candidateLow = quote.dayLow;
     }
 
+    const liveAvg = getCurrentEffectiveAvg();
+    const isSameDayDailyTp1 = Boolean(
+      rawCandlesIsDaily && tp1HitDateYmd && marketDate && tp1HitDateYmd === marketDate
+    );
+    const useBepLive = Boolean(
+      autoBepEnabled && tp1Reached && !isSameDayDailyTp1 && Number.isFinite(liveAvg) && liveAvg > 0
+    );
+    const effectiveSlLive = useBepLive ? liveAvg : slNum;
+
     const tpHit =
       autoArchiveTP &&
       Number.isFinite(finalTpNum) &&
       isPriceBreakingTP(isLong ? candidateHigh : candidateLow, finalTpNum, isLong, requireBreakOneTickTP, isIdxSymbol);
     const slHit =
       autoMarkSL &&
-      Number.isFinite(slNum) &&
-      isPriceBreakingSL(isLong ? candidateLow : candidateHigh, slNum, isLong, requireBreakOneTickSL, isIdxSymbol);
+      Number.isFinite(effectiveSlLive) &&
+      isPriceBreakingSL(isLong ? candidateLow : candidateHigh, effectiveSlLive, isLong, requireBreakOneTickSL, isIdxSymbol);
 
     const tpHitPrice = isLong ? Math.max(currentPrice, candidateHigh) : Math.min(currentPrice, candidateLow);
     const slHitPrice = isLong ? Math.min(currentPrice, candidateLow) : Math.max(currentPrice, candidateHigh);
@@ -2031,18 +2152,18 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
     };
 
     if (tpHit && slHit) {
-      const liveHitSL = isPriceBreakingSL(currentPrice, slNum, isLong, requireBreakOneTickSL, isIdxSymbol);
+      const liveHitSL = isPriceBreakingSL(currentPrice, effectiveSlLive, isLong, requireBreakOneTickSL, isIdxSymbol);
       const liveHitTP = isPriceBreakingTP(currentPrice, finalTpNum, isLong, requireBreakOneTickTP, isIdxSymbol);
       if (liveHitSL) {
         checkLiveBuys(true);
-        return hitSLResult(slHitPrice, liveTimestamp);
+        return hitSLResult(slHitPrice, liveTimestamp, { isBep: useBepLive, bepLevel: effectiveSlLive });
       }
       if (liveHitTP) {
         checkLiveBuys(false);
         return hitTPResult(tpHitPrice, liveTimestamp);
       }
       checkLiveBuys(true);
-      return hitSLResult(slHitPrice, liveTimestamp);
+      return hitSLResult(slHitPrice, liveTimestamp, { isBep: useBepLive, bepLevel: effectiveSlLive });
     }
 
     if (tpHit) {
@@ -2052,7 +2173,7 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
     }
     if (slHit) {
       checkLiveBuys(true);
-      return hitSLResult(slHitPrice, liveTimestamp);
+      return hitSLResult(slHitPrice, liveTimestamp, { isBep: useBepLive, bepLevel: effectiveSlLive });
     }
 
     checkLiveBuys(canUseLiveDayRange);
@@ -2318,7 +2439,8 @@ export function getActiveSignalSortMetrics(entry, origIdx = 0) {
     statusStr === 'Hit Stoploss' ||
     statusStr === 'Stoploss Hit';
   const isBepOutcome =
-    evalInfo?.hitReason === 'BEP' ||
+    String(evalInfo?.hitReason || item?.HitReason || '').trim().toUpperCase() === 'BEP' ||
+    evalInfo?.isClosedBep === true ||
     evalInfo?.isBep === true ||
     /\bbep\b|break[\s-]?even/i.test(statusStr);
 
@@ -2416,6 +2538,7 @@ export function sortActiveSignalEntries(entries, mode = 'newest') {
 
 export function calculateWinrateStats(evaluatedEntries = []) {
   let winCount = 0;
+  let bepCount = 0;
   let lossCount = 0;
   let ongoingCount = 0;
   let holdCount = 0;
@@ -2459,12 +2582,20 @@ export function calculateWinrateStats(evaluatedEntries = []) {
         closedReturns.push(ret);
       }
     } else if (evalInfo.status === 'Hit Stoploss' || evalInfo.status === 'Stoploss Hit') {
-      lossCount++;
-      const refPrice = Number.isFinite(slNum) ? slNum : Number.isFinite(evalInfo.hitPrice) ? evalInfo.hitPrice : NaN;
-      if (Number.isFinite(entryNum) && entryNum > 0 && Number.isFinite(refPrice)) {
-        const ret = ((refPrice - entryNum) / entryNum) * 100 * dir;
-        lossReturns.push(ret);
-        closedReturns.push(ret);
+      const isBep =
+        evalInfo.isClosedBep === true ||
+        String(evalInfo.hitReason || item?.HitReason || '').trim().toUpperCase() === 'BEP';
+      if (isBep) {
+        bepCount++;
+        closedReturns.push(0);
+      } else {
+        lossCount++;
+        const refPrice = Number.isFinite(slNum) ? slNum : Number.isFinite(evalInfo.hitPrice) ? evalInfo.hitPrice : NaN;
+        if (Number.isFinite(entryNum) && entryNum > 0 && Number.isFinite(refPrice)) {
+          const ret = ((refPrice - entryNum) / entryNum) * 100 * dir;
+          lossReturns.push(ret);
+          closedReturns.push(ret);
+        }
       }
     } else if (evalInfo.status === 'Hold') {
       holdCount++;
@@ -2474,10 +2605,11 @@ export function calculateWinrateStats(evaluatedEntries = []) {
   }
 
   const activeCount = ongoingCount + holdCount;
-  const totalSignals = winCount + lossCount + activeCount;
-  const totalClosed = winCount + lossCount;
-  const winRatePct = totalClosed > 0 ? (winCount / totalClosed) * 100 : null;
-  const lossRatePct = totalClosed > 0 ? (lossCount / totalClosed) * 100 : null;
+  const totalSignals = winCount + bepCount + lossCount + activeCount;
+  const totalClosed = winCount + bepCount + lossCount;
+  const decisiveClosed = winCount + lossCount;
+  const winRatePct = decisiveClosed > 0 ? (winCount / decisiveClosed) * 100 : null;
+  const lossRatePct = decisiveClosed > 0 ? (lossCount / decisiveClosed) * 100 : null;
 
   const avg = (arr) => (arr.length > 0 ? arr.reduce((a, b) => a + b, 0) / arr.length : null);
   const avgWinPct = avg(winReturns);
@@ -2502,12 +2634,14 @@ export function calculateWinrateStats(evaluatedEntries = []) {
 
   return {
     winCount,
+    bepCount,
     lossCount,
     ongoingCount,
     holdCount,
     activeCount,
     totalSignals,
     totalClosed,
+    decisiveClosed,
     winRatePct,
     lossRatePct,
     avgWinPct,
@@ -2717,6 +2851,7 @@ const SHEET_HEADER_ALIASES = {
   period: ['period', 'periode', 'date', 'masa berlaku'],
   status: ['status', 'state'],
   statusLocked: ['statuslocked', 'status_locked', 'lock_status', 'manual_status'],
+  autoBep: ['autobep', 'auto_bep', 'auto bep', 'trailing bep', 'bep'],
   logoUrl: ['logourl', 'logo', 'logo_url', 'logo url'],
   analysis: ['analysis', 'analisis', 'note', 'catatan', 'keterangan'],
   actionUrl: ['actionurl', 'action_url', 'action url', 'buyurl', 'buy_url', 'link', 'url']
@@ -2807,6 +2942,7 @@ export function normalizeRows(rows) {
       Period: getVal(cols, SHEET_HEADER_ALIASES.period),
       Status: normalizeSignalStatus(getVal(cols, SHEET_HEADER_ALIASES.status)),
       StatusLocked: ['true', '1', 'yes', 'ya', 'lock'].includes(getVal(cols, SHEET_HEADER_ALIASES.statusLocked).toLowerCase()),
+      AutoBEP: ['true', '1', 'yes', 'ya', 'on', 'aktif'].includes(getVal(cols, SHEET_HEADER_ALIASES.autoBep).toLowerCase()),
       LogoURL: resolvedLogo,
       Analysis: getVal(cols, SHEET_HEADER_ALIASES.analysis),
       ActionURL: getVal(cols, SHEET_HEADER_ALIASES.actionUrl)

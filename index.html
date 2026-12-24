@@ -303,6 +303,14 @@
           <span>Kunci status manual (jangan ubah otomatis oleh harga TP/SL)</span>
         </label>
 
+        <label class="status-lock-check auto-bep-check" id="autoBepCheckWrap">
+          <input type="checkbox" id="inputAutoBEP" name="autoBEP" />
+          <span>Aktifkan Auto Breakeven (BEP) saat TP 1 Hit (pindahkan proteksi SL ke Avg/Entry)</span>
+        </label>
+        <small id="autoBepHint" class="form-hint" hidden>
+          Fitur AutoBEP aktif untuk sinyal multi-TP (tambahkan TP 2 atau TP 3).
+        </small>
+
         <label class="form-field">
           <span>Catatan Analisis (opsional)</span>
           <textarea id="inputAnalysis" name="analysis" rows="2" placeholder="Alasan entry, support/resistance, volume..."></textarea>

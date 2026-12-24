@@ -21,14 +21,15 @@ export const SIGNAL_CSV_COLUMNS = [
   'id', 'Tab', 'Ticker', 'YahooSymbol', 'Market',
   'Entry', 'Buy1Label', 'Buy2', 'Buy2Label', 'Buy3', 'Buy3Label',
   'TP', 'TP1Label', 'TP2', 'TP2Label', 'TP3', 'TP3Label',
-  'SL', 'StartDate', 'Period', 'Status', 'StatusLocked',
+  'SL', 'StartDate', 'Period', 'Status', 'StatusLocked', 'AutoBEP',
+  'EffectiveAvg', 'TargetLevel', 'HitTargetLabel', 'HitPrice', 'HitReason', 'HitAt',
   'LogoURL', 'Analysis', 'ActionURL', 'createdAt', 'updatedAt'
 ];
 
 export const RECAP_CSV_COLUMNS = [
   'id', 'Status', 'Ticker', 'YahooSymbol', 'Market',
   'Entry', 'Buy2', 'Buy3', 'EffectiveAvg',
-  'TP', 'TP2', 'TP3', 'SL',
+  'TP', 'TP2', 'TP3', 'SL', 'AutoBEP',
   'TargetLevel', 'HitTargetLabel', 'HitPrice', 'ReturnPct', 'HitReason',
   'StartDate', 'Period', 'HitAt', 'HitAtWIB', 'Analysis', 'updatedAt'
 ];
@@ -183,7 +184,8 @@ function normalizeClosedTab(status, tabRaw) {
   return String(tabRaw || 'Active').trim() || 'Active';
 }
 
-function computeReturnPct(entry, tp, effectiveAvg, targetLevel, status) {
+function computeReturnPct(entry, tp, effectiveAvg, targetLevel, status, hitReason = '') {
+  if (String(hitReason || '').trim().toUpperCase() === 'BEP') return 0;
   const avg = parsePrice(effectiveAvg || entry);
   const tgt = parsePrice(targetLevel);
   if (!Number.isFinite(avg) || avg <= 0 || !Number.isFinite(tgt) || tgt <= 0) return null;
@@ -229,6 +231,13 @@ function toSignalDoc(raw, existing = null) {
     Period: toStringOrEmpty(base.Period).trim(),
     Status: status,
     StatusLocked: Boolean(base.StatusLocked),
+    AutoBEP: Boolean(base.AutoBEP),
+    HitReason: isClosedStatus(status) ? toStringOrEmpty(base.HitReason).trim() : '',
+    HitTargetLabel: isClosedStatus(status) ? toStringOrEmpty(base.HitTargetLabel).trim() : '',
+    TargetLevel: isClosedStatus(status) ? toStringOrEmpty(base.TargetLevel).trim() : '',
+    HitPrice: isClosedStatus(status) ? toStringOrEmpty(base.HitPrice).trim() : '',
+    EffectiveAvg: isClosedStatus(status) ? toStringOrEmpty(base.EffectiveAvg).trim() : '',
+    HitAt: isClosedStatus(status) ? (toNumOrNull(base.HitAt) || null) : null,
     LogoURL: resolvedLogo,
     // Pertahankan teks Analysis apa adanya (termasuk newline & awalan simbol)
     Analysis: base.Analysis === null || base.Analysis === undefined ? '' : String(base.Analysis),
@@ -251,14 +260,15 @@ function toRecapDoc(sigDoc, meta = {}) {
   const entry = sigDoc.Entry || '';
   const tp = sigDoc.TP || '';
   const sl = sigDoc.SL || '';
-  const fallbackTarget = status === 'Hit Stoploss' ? sl : (sigDoc.TP3 || sigDoc.TP2 || tp);
+  const hitReason = toStringOrEmpty(meta.HitReason || (status === 'Hit Stoploss' ? 'SL' : 'TP')).trim();
+  const isBepHit = status === 'Hit Stoploss' && hitReason.toUpperCase() === 'BEP';
   const effectiveAvg = toStringOrEmpty(meta.EffectiveAvg || entry).trim() || entry;
+  const fallbackTarget = status === 'Hit Stoploss' ? (isBepHit ? effectiveAvg : sl) : (sigDoc.TP3 || sigDoc.TP2 || tp);
   const targetLevel = toStringOrEmpty(meta.TargetLevel || fallbackTarget).trim();
-  const hitTargetLabel = toStringOrEmpty(meta.HitTargetLabel || (status === 'Hit Stoploss' ? 'SL' : 'TP')).trim();
+  const hitTargetLabel = toStringOrEmpty(meta.HitTargetLabel || (isBepHit ? 'BEP' : (status === 'Hit Stoploss' ? 'SL' : 'TP'))).trim();
   const hitPrice = toStringOrEmpty(meta.HitPrice).trim();
   const hitAtMs = toNumOrNull(meta.HitAt) || null;
-  const hitReason = toStringOrEmpty(meta.HitReason || (status === 'Hit Stoploss' ? 'SL' : 'TP')).trim();
-  const retPct = computeReturnPct(entry, tp, effectiveAvg, targetLevel, status);
+  const retPct = computeReturnPct(entry, tp, effectiveAvg, targetLevel, status, hitReason);
 
   return {
     id: sigDoc.id,
@@ -274,6 +284,7 @@ function toRecapDoc(sigDoc, meta = {}) {
     TP2: sigDoc.TP2 || '',
     TP3: sigDoc.TP3 || '',
     SL: sl,
+    AutoBEP: Boolean(sigDoc.AutoBEP),
     TargetLevel: targetLevel,
     HitTargetLabel: hitTargetLabel,
     HitPrice: hitPrice,
@@ -325,6 +336,13 @@ function mapDocToAppSignal(docId, rawData) {
     Period: toStringOrEmpty(d.Period),
     Status: status,
     StatusLocked: Boolean(d.StatusLocked),
+    AutoBEP: Boolean(d.AutoBEP),
+    HitReason: toStringOrEmpty(d.HitReason).trim(),
+    HitTargetLabel: toStringOrEmpty(d.HitTargetLabel).trim(),
+    TargetLevel: toStringOrEmpty(d.TargetLevel).trim(),
+    HitPrice: toStringOrEmpty(d.HitPrice).trim(),
+    EffectiveAvg: toStringOrEmpty(d.EffectiveAvg).trim(),
+    HitAt: toNumOrNull(d.HitAt),
     LogoURL: resolvedLogo,
     Analysis: d.Analysis === null || d.Analysis === undefined ? '' : String(d.Analysis),
     ActionURL: toStringOrEmpty(d.ActionURL),
@@ -558,7 +576,17 @@ export async function postFirestoreAction(payload) {
         {
           type: 'set',
           ref: fs.doc(db, sigCol, docId),
-          data: { Tab: 'Active', Status: 'Ongoing', updatedAt: Date.now() },
+          data: {
+            Tab: 'Active',
+            Status: 'Ongoing',
+            HitReason: '',
+            HitTargetLabel: '',
+            TargetLevel: '',
+            HitPrice: '',
+            EffectiveAvg: '',
+            HitAt: null,
+            updatedAt: Date.now()
+          },
           opts: { merge: true }
         },
         { type: 'delete', ref: fs.doc(db, recapCol, docId) }
@@ -595,16 +623,46 @@ export async function postFirestoreAction(payload) {
         }
         const nextStatus = normalizeSignalStatus(item.Status);
         const nextTab = normalizeClosedTab(nextStatus, item.Tab);
+        const hitReasonVal = toStringOrEmpty(item.HitReason || (nextStatus === 'Hit Stoploss' ? 'SL' : 'TP')).trim();
+        const isBepSync = nextStatus === 'Hit Stoploss' && hitReasonVal.toUpperCase() === 'BEP';
+        const hitTargetLabelVal = toStringOrEmpty(item.HitTargetLabel || (isBepSync ? 'BEP' : (nextStatus === 'Hit Stoploss' ? 'SL' : 'TP'))).trim();
+        const targetLevelVal = toStringOrEmpty(item.TargetLevel).trim();
+        const hitPriceVal = toStringOrEmpty(item.HitPrice).trim();
+        const effectiveAvgVal = toStringOrEmpty(item.EffectiveAvg).trim();
+        const hitAtMs = toNumOrNull(item.HitAt) || null;
         const existingRawTab = String(existing.Tab || '').trim().toLowerCase();
         const alreadyClosedSame =
           normalizeSignalStatus(existing.Status) === nextStatus &&
-          existingRawTab === nextTab.toLowerCase();
-        const mergedForRecap = { ...existing, id: docId, Status: nextStatus, Tab: nextTab };
+          existingRawTab === nextTab.toLowerCase() &&
+          toStringOrEmpty(existing.HitReason).trim().toUpperCase() === hitReasonVal.toUpperCase() &&
+          toStringOrEmpty(existing.TargetLevel).trim() === targetLevelVal;
+        const mergedForRecap = {
+          ...existing,
+          id: docId,
+          Status: nextStatus,
+          Tab: nextTab,
+          HitReason: hitReasonVal,
+          HitTargetLabel: hitTargetLabelVal,
+          TargetLevel: targetLevelVal,
+          HitPrice: hitPriceVal,
+          EffectiveAvg: effectiveAvgVal,
+          HitAt: hitAtMs
+        };
         if (!alreadyClosedSame) {
           ops.push({
             type: 'set',
             ref: sigRef,
-            data: { Tab: nextTab, Status: nextStatus, updatedAt: Date.now() },
+            data: {
+              Tab: nextTab,
+              Status: nextStatus,
+              HitReason: hitReasonVal,
+              HitTargetLabel: hitTargetLabelVal,
+              TargetLevel: targetLevelVal,
+              HitPrice: hitPriceVal,
+              EffectiveAvg: effectiveAvgVal,
+              HitAt: hitAtMs,
+              updatedAt: Date.now()
+            },
             opts: { merge: true }
           });
         }
@@ -650,10 +708,17 @@ export async function postFirestoreAction(payload) {
           totalClosed++;
           closedIds.add(d.id);
           const prevRecap = existingRecapMap.get(d.id) || {};
+          const mergedMeta = { ...prevRecap };
+          for (const key of ['EffectiveAvg', 'TargetLevel', 'HitTargetLabel', 'HitPrice', 'HitReason', 'HitAt']) {
+            const val = sigData[key];
+            if (val !== undefined && val !== null && String(val).trim() !== '') {
+              mergedMeta[key] = val;
+            }
+          }
           ops.push({
             type: 'set',
             ref: fs.doc(db, recapCol, d.id),
-            data: toRecapDoc(sigDoc, { ...prevRecap, ...sigData })
+            data: toRecapDoc(sigDoc, mergedMeta)
           });
         }
       });

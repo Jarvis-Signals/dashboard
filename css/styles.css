@@ -540,6 +540,20 @@ textarea:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
+.idea-card--bep {
+  border-color: rgba(245, 158, 11, 0.48);
+}
+
+.bep-banner {
+  background: var(--warning-soft);
+  color: var(--warning);
+  font-size: 0.7rem;
+  font-weight: 600;
+  padding: 5px 12px;
+  border-bottom: 1px solid rgba(245, 158, 11, 0.3);
+  font-variant-numeric: tabular-nums;
+}
+
 .card-top {
   display: flex;
   align-items: center;
@@ -1809,8 +1823,16 @@ textarea:focus-visible {
   background: var(--success);
 }
 
+.winrate-bar-bep {
+  background: var(--warning);
+}
+
 .winrate-bar-sl {
   background: var(--danger);
+}
+
+.legend-dot.is-bep {
+  background: var(--warning);
 }
 
 .winrate-bar-legend {
@@ -2165,8 +2187,10 @@ button.winrate-stat {
 }
 
 .ladder-marker--bep {
-  width: 2.5px;
+  width: 3px;
+  height: 15px;
   background: var(--warning);
+  z-index: 2;
 }
 
 .ladder-marker--entry {
@@ -2217,7 +2241,8 @@ button.winrate-stat {
   box-shadow: 0 0 0 3px var(--success-soft);
 }
 
-.ladder-dot.is-warn-sl {
+.ladder-dot.is-warn-sl,
+.ladder-dot.is-bep {
   background: var(--warning);
   box-shadow: 0 0 0 3px var(--warning-soft);
 }
@@ -2585,6 +2610,23 @@ button.winrate-stat {
   font-size: 0.74rem;
   color: var(--text-muted);
   cursor: pointer;
+}
+
+.auto-bep-check.is-disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.auto-bep-check.is-disabled input {
+  cursor: not-allowed;
+}
+
+.form-hint {
+  display: block;
+  margin-top: -4px;
+  font-size: 0.68rem;
+  color: var(--text-muted);
+  line-height: 1.35;
 }
 
 .btn-icon-outline--edit:hover {

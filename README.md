@@ -1,4 +1,4 @@
-# Daily Trading Ideas — Folk Trader (v32.4 Firebase Edition — ADMIN)
+# Daily Trading Ideas — Folk Trader (v32.5 Firebase Edition — ADMIN)
 
 Konfigurasi **Cloud Firestore + Firebase Auth** sudah terhubung ke project **`dti-folk-trader-72ee9`**.
 
@@ -47,3 +47,12 @@ Jangan buka `index.html` lewat `file://`. Jalankan lewat server HTTP lokal, misa
 - **`js/utils.js`**: Menambahkan `autoBepActive`, `effectiveSl`, `distanceToEffectiveSlPct`, `distanceToEntryPct`, objek `ladder` (`minPrice`, `maxPrice`, `slPct`, `origSlPct`, `bepPct`, `entryPct`, `pricePct`, `tpMarkersPct`, `finalTpPct`, mendukung pembalikan sumbu untuk setup Short), serta `distanceLabel` & `distanceMeta` (termasuk status menunggu konfirmasi 1 tick BEI seperti `Uji SL (0.0%)` dan `Uji TP 1`). Sorting cerdas (`getActiveSignalSortMetrics`) kini langsung memakai nilai tersebut.
 - **`js/app.js` & `css/styles.css`**: Merender visual ladder horizontal `SL ── Harga ── Entry ── TP` lengkap dengan penanda vertikal, dot harga live, baris dua label % jarak berdampingan, dan kelas warna kondisional (merah/amber dekat SL `< 1.5%`, hijau dekat TP, biru dekat Entry, animasi pulse halus saat uji 1 tick).
 - **`sw.js`**: Menaikkan `CACHE_NAME` ke `dti-shell-v47`.
+
+
+## Pembaruan v32.5 (AutoBEP / Trailing Breakeven Multi-TP)
+- **`index.html` & `js/app.js`**: Checkbox `#inputAutoBEP` pada `#addSignalForm` (aktif otomatis saat `TP 2` atau `TP 3` diisi), banner `🛡️ Proteksi BEP @ ...` saat TP 1 tercapai, badge `Closed BEP` (amber) terpisah dari `Hit Stoploss`, dukungan `Closed BEP` & `Proteksi BEP` di chart modal, Share Card PNG, Share Chart PNG, serta pemisahan `TP • BEP • Full SL` pada Winrate Panel.
+- **`js/utils.js`**: Evaluasi candle kronologis bebas look-ahead (`tp1Reached` aktif mulai candle berikutnya setelah TP 1 hit, dan mendukung `EffectiveAvg` multi-buy), proteksi `isArchivedRecordCompatible()`, `StatusLocked`, & `buildManualResult()` untuk `hitReason === 'BEP'`, serta pemisahan `bepCount` & `decisiveClosed` di `calculateWinrateStats()`.
+- **`js/perf-chart.js`**: Sinyal `Closed BEP` dicatat `0%` pada kurva performa kumulatif.
+- **`js/firebase-client.js`**: Menyimpan & menyinkronkan `AutoBEP` beserta metadata closed (`HitReason`, `HitTargetLabel`, `TargetLevel`, `HitPrice`, `EffectiveAvg`, `HitAt`) ke dokumen `signals` & `recap` (termasuk kolom ekspor CSV dan pembersihan saat `reopen`).
+- **`css/styles.css`**: Style `.idea-card--bep`, `.bep-banner`, `.winrate-bar-bep`, `.legend-dot.is-bep`, `.ladder-dot.is-bep`, `.ladder-marker--bep` (`height: 15px`), `.auto-bep-check.is-disabled`, `.form-hint`.
+- **`sw.js`**: Menaikkan `CACHE_NAME` ke `dti-shell-v48`.
