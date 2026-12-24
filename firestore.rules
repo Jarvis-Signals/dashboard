@@ -17,6 +17,12 @@ service cloud.firestore {
       allow read, write: if isAdmin();
     }
 
+    // Koleksi Global Ideas (Crypto, Forex, Komoditas): publik read-only, Admin write
+    match /global_ideas/{ideaId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
     // Tutup semua koleksi/path lainnya
     match /{document=**} {
       allow read, write: if false;
