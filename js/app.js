@@ -36,7 +36,6 @@ import {
   formatMonthKeyShortLabel,
   DEFAULT_STALE_SIGNAL_DAYS,
   getIdxMarketStatus,
-  getIdxSessionScheduleInfo,
   getSignalWaitingDaysInfo,
   collectUniqueMonthKeys,
   calculateWinrateStats,
@@ -313,24 +312,7 @@ const dom = {
   statusStrip: document.getElementById('statusStrip'),
   statusText: document.getElementById('statusText'),
   idxMarketBadge: document.getElementById('idxMarketBadge'),
-  idxMarketLabel: document.getElementById('idxMarketLabel'),
   lastUpdated: document.getElementById('lastUpdated'),
-  marketSocketDot: document.getElementById('marketSocketDot'),
-  idxSessionModal: document.getElementById('idxSessionModal'),
-  closeIdxSessionBtn: document.getElementById('closeIdxSessionBtn'),
-  idxSessionStatusPill: document.getElementById('idxSessionStatusPill'),
-  idxSessionClockText: document.getElementById('idxSessionClockText'),
-  idxSessionDateText: document.getElementById('idxSessionDateText'),
-  idxSessionDetailText: document.getElementById('idxSessionDetailText'),
-  idxSessionCountdown: document.getElementById('idxSessionCountdown'),
-  idxScheduleDayTag: document.getElementById('idxScheduleDayTag'),
-  idxSchedS1Time: document.getElementById('idxSchedS1Time'),
-  idxSchedBreakTime: document.getElementById('idxSchedBreakTime'),
-  idxSchedS2Time: document.getElementById('idxSchedS2Time'),
-  idxScheduleList: document.getElementById('idxScheduleList'),
-  idxSessionConnText: document.getElementById('idxSessionConnText'),
-  idxSessionLastSync: document.getElementById('idxSessionLastSync'),
-  idxSessionDisclaimer: document.getElementById('idxSessionDisclaimer'),
   countActive: document.getElementById('countActive'),
   countArchived: document.getElementById('countArchived'),
   countStoploss: document.getElementById('countStoploss'),
@@ -350,7 +332,6 @@ const dom = {
   subCountHold: document.getElementById('subCountHold'),
   activeSortSelect: document.getElementById('activeSortSelect'),
   addSignalTitle: document.getElementById('addSignalTitle'),
-  addSignalSub: document.getElementById('addSignalSub'),
   submitSignalBtn: document.getElementById('submitSignalBtn'),
   auditLogPanel: document.getElementById('auditLogPanel'),
   auditLogCount: document.getElementById('auditLogCount'),
@@ -593,173 +574,21 @@ function showToast(msg, duration = 2600) {
   toastTimer = setTimeout(() => dom.toast.classList.remove('show'), duration);
 }
 
-let lastDataUpdateTs = null;
-let lastIdxBadgeMinuteKey = null;
-let liveClockTimer = null;
-
-function formatWibTimeHms(nowMs = Date.now()) {
-  const ts = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
-  const wib = new Date(ts + 7 * 3600 * 1000);
-  const hh = String(wib.getUTCHours()).padStart(2, '0');
-  const mm = String(wib.getUTCMinutes()).padStart(2, '0');
-  const ss = String(wib.getUTCSeconds()).padStart(2, '0');
-  return `${hh}:${mm}:${ss}`;
-}
-
-function getMarketSocketInfo() {
-  const isOffline = !navigator.onLine || Boolean(dom.statusStrip?.classList.contains('offline'));
-  if (isOffline) {
-    return { tone: 'offline', label: 'Offline • menampilkan data tersimpan' };
-  }
-  const hasSheetWarn = Boolean(dom.statusStrip?.classList.contains('sheet-warn'));
-  if (hasSheetWarn) {
-    return { tone: 'warn', label: 'Sinkronisasi backend terganggu (pakai cache/default)' };
-  }
-  const isDemo = Boolean(dom.statusStrip?.classList.contains('demo'));
-  if (isDemo) {
-    return { tone: 'warn', label: 'Mode Demo (proxy Yahoo Finance belum aktif)' };
-  }
-  const statusTxt = (dom.statusText?.textContent || '').trim();
-  if (statusTxt.startsWith('Memuat')) {
-    return { tone: 'connecting', label: 'Menghubungkan ke data pasar...' };
-  }
-  if (isAdminMode) {
-    const user = state.firebaseUser || getCurrentFirebaseUser();
-    if (user) {
-      return { tone: 'live', label: `Terhubung • Login Admin (${user.email || user.uid})` };
-    }
-    return { tone: 'live', label: isFirebaseBackendActive() ? 'Terhubung • Admin (Belum Login)' : 'Terhubung • Mode Admin' };
-  }
-  return { tone: 'live', label: 'Terhubung • Data Live' };
-}
-
-function syncMarketSocketDot() {
-  const info = getMarketSocketInfo();
-  if (dom.marketSocketDot) {
-    dom.marketSocketDot.className = `market-socket-dot is-${info.tone}`;
-    dom.marketSocketDot.setAttribute('aria-label', `Status koneksi: ${info.label}`);
-    dom.marketSocketDot.title = `Status koneksi: ${info.label}`;
-  }
-  if (dom.idxSessionConnText) {
-    dom.idxSessionConnText.textContent = info.label;
-  }
-}
-
 function updateIdxMarketBadge(nowMs = Date.now()) {
   if (!dom.idxMarketBadge) return;
   const status = getIdxMarketStatus(nowMs);
-  if (dom.idxMarketLabel) {
-    dom.idxMarketLabel.textContent = status.shortLabel;
-  } else {
-    dom.idxMarketBadge.textContent = status.shortLabel;
-  }
-  dom.idxMarketBadge.className = `idx-market-badge btn-session-market is-${status.tone}`;
-  const tooltip = `${status.label} (${status.dayName}, ${status.timeWib})\n${status.detail}\nKlik untuk lihat jadwal sesi BEI.`;
-  dom.idxMarketBadge.title = tooltip;
-  dom.idxMarketBadge.setAttribute('aria-label', `${status.label}. Klik untuk lihat jadwal sesi BEI.`);
+  dom.idxMarketBadge.textContent = status.shortLabel;
+  dom.idxMarketBadge.className = `idx-market-badge is-${status.tone}`;
+  dom.idxMarketBadge.title = `${status.label} (${status.dayName}, ${status.timeWib})\n${status.detail}\n${status.disclaimer}`;
   dom.idxMarketBadge.hidden = false;
 }
 
-function renderIdxSessionModal(nowMs = Date.now()) {
-  if (!dom.idxSessionModal) return;
-  const info = getIdxSessionScheduleInfo(nowMs);
-  const { status } = info;
-  if (dom.idxSessionStatusPill) {
-    dom.idxSessionStatusPill.textContent = status.shortLabel;
-    dom.idxSessionStatusPill.className = `idx-session-pill is-${status.tone}`;
-  }
-  if (dom.idxSessionClockText) dom.idxSessionClockText.textContent = info.clockWib;
-  if (dom.idxSessionDateText) dom.idxSessionDateText.textContent = info.dateLabelId;
-  if (dom.idxSessionDetailText) dom.idxSessionDetailText.textContent = status.detail;
-  if (dom.idxSessionCountdown) {
-    if (info.nextEvent) {
-      dom.idxSessionCountdown.textContent = `${info.nextEvent.label} (${info.nextEvent.atLabel}) • ${info.nextEvent.countdownText}`;
-      dom.idxSessionCountdown.hidden = false;
-    } else {
-      dom.idxSessionCountdown.hidden = true;
-    }
-  }
-  if (dom.idxScheduleDayTag) dom.idxScheduleDayTag.textContent = info.scheduleDayTag;
-  const s1Row = info.scheduleRows.find((r) => r.code === 'session-1');
-  const breakRow = info.scheduleRows.find((r) => r.code === 'break');
-  const s2Row = info.scheduleRows.find((r) => r.code === 'session-2');
-  if (dom.idxSchedS1Time && s1Row) dom.idxSchedS1Time.textContent = s1Row.time;
-  if (dom.idxSchedBreakTime && breakRow) dom.idxSchedBreakTime.textContent = breakRow.time;
-  if (dom.idxSchedS2Time && s2Row) dom.idxSchedS2Time.textContent = s2Row.time;
-  if (dom.idxScheduleList) {
-    dom.idxScheduleList.querySelectorAll('li[data-session-code]').forEach((li) => {
-      const isActive = li.dataset.sessionCode === status.code;
-      li.classList.toggle('is-active', isActive);
-      li.classList.remove('tone-open', 'tone-warn', 'tone-closed');
-      if (isActive) li.classList.add(`tone-${status.tone}`);
-    });
-  }
-  if (dom.idxSessionLastSync) {
-    dom.idxSessionLastSync.textContent = lastDataUpdateTs !== null
-      ? `${formatWibTimeHms(lastDataUpdateTs)} WIB`
-      : 'Belum ada data';
-  }
-  if (dom.idxSessionDisclaimer) dom.idxSessionDisclaimer.textContent = status.disclaimer;
-  syncMarketSocketDot();
-}
-
-function updateLiveClock(forceBadge = false) {
-  const nowMs = Date.now();
-  const hms = formatWibTimeHms(nowMs);
-  if (dom.lastUpdated) {
-    dom.lastUpdated.textContent = hms;
-    const syncLabel = lastDataUpdateTs !== null
-      ? `Update data terakhir: ${formatWibTimeHms(lastDataUpdateTs)} WIB`
-      : 'Belum ada pembaruan data';
-    dom.lastUpdated.title = `Waktu Jakarta: ${hms} WIB\n${syncLabel}`;
-    dom.lastUpdated.setAttribute('aria-label', `Jam ${hms} WIB`);
-  }
-  const minuteKey = Math.floor((nowMs + 7 * 3600 * 1000) / 60000);
-  if (forceBadge || minuteKey !== lastIdxBadgeMinuteKey) {
-    lastIdxBadgeMinuteKey = minuteKey;
-    updateIdxMarketBadge(nowMs);
-  }
-  if (dom.idxSessionModal?.classList.contains('open')) {
-    renderIdxSessionModal(nowMs);
-  }
-}
-
-function stopLiveClock() {
-  if (liveClockTimer !== null) {
-    clearInterval(liveClockTimer);
-    liveClockTimer = null;
-  }
-}
-
-function startLiveClock() {
-  stopLiveClock();
-  updateLiveClock(true);
-  liveClockTimer = setInterval(() => updateLiveClock(false), 1000);
-}
-
-function openIdxSessionModal() {
-  if (!dom.idxSessionModal) return;
-  renderIdxSessionModal(Date.now());
-  dom.idxSessionModal.hidden = false;
-  dom.idxSessionModal.classList.add('open');
-  dom.idxMarketBadge?.setAttribute('aria-expanded', 'true');
-  syncBodyScrollLock();
-  dom.closeIdxSessionBtn?.focus();
-}
-
-function closeIdxSessionModal({ returnFocus = false } = {}) {
-  if (!dom.idxSessionModal) return;
-  dom.idxSessionModal.classList.remove('open');
-  dom.idxSessionModal.hidden = true;
-  dom.idxMarketBadge?.setAttribute('aria-expanded', 'false');
-  syncBodyScrollLock();
-  if (returnFocus) dom.idxMarketBadge?.focus();
-}
-
 function updateTimestamp(ts = Date.now()) {
-  lastDataUpdateTs = Number.isFinite(Number(ts)) ? Number(ts) : Date.now();
-  updateLiveClock(true);
-  syncMarketSocketDot();
+  dom.lastUpdated.textContent = new Date(ts).toLocaleTimeString('id-ID', {
+    hour: '2-digit',
+    minute: '2-digit'
+  });
+  updateIdxMarketBadge(ts);
 }
 
 function setActiveTab(nextTab) {
@@ -1964,7 +1793,6 @@ function applyAdminMode() {
     dom.addSignalModal?.removeAttribute('hidden');
     const titleEl = document.getElementById('addSignalTitle');
     if (titleEl) titleEl.textContent = 'Tambah Sinyal Pribadi (Lokal)';
-    syncAddSignalModalCopy(true);
     if (dom.includeLocalInStatsToggle) {
       dom.includeLocalInStatsToggle.checked = readIncludeLocalInStats();
     }
@@ -1983,38 +1811,13 @@ function applyAdminMode() {
 // ========================================================
 // Modals: Tambah Sinyal & Disclaimer
 // ========================================================
-const ADD_SIGNAL_SUB_ADMIN_HTML = 'Saat Firebase aktif &amp; login Admin, sinyal tersimpan real-time di Cloud Firestore. Saat harga Yahoo Finance menyentuh <strong>Take Profit</strong>, status otomatis berubah menjadi <strong>Target Archived</strong> dan pindah ke tab <strong>Archived</strong>. Saat menyentuh <strong>Stop Loss</strong>, status berubah menjadi <strong>Hit Stoploss</strong> dan pindah ke tab <strong>Stoploss</strong>.';
-const ADD_SIGNAL_SUB_USER_LOCAL_HTML = 'Sinyal pribadi disimpan lokal di browser ini (tidak mengubah data publik). Saat harga Yahoo Finance menyentuh <strong>Take Profit</strong>, status otomatis menjadi <strong>Target Archived</strong>, dan saat menyentuh <strong>Stop Loss</strong> menjadi <strong>Hit Stoploss</strong>.';
-
-function syncAddSignalModalCopy(isUserLocalMode) {
-  if (!dom.addSignalSub) return;
-  dom.addSignalSub.innerHTML = isUserLocalMode ? ADD_SIGNAL_SUB_USER_LOCAL_HTML : ADD_SIGNAL_SUB_ADMIN_HTML;
-}
-
 function syncStatusLockUI() {
   const lockEl = document.getElementById('inputStatusLocked');
   const badgeEl = document.getElementById('statusLockBadge');
   if (!lockEl) return;
   const locked = Boolean(lockEl.checked);
-  const cardEl = lockEl.closest('.status-lock-card');
   lockEl.setAttribute('aria-checked', String(locked));
-  cardEl?.classList.toggle('is-checked', locked);
   if (badgeEl) badgeEl.textContent = locked ? 'Terkunci' : 'Otomatis';
-}
-
-function syncAutoBepBadge() {
-  const bepEl = document.getElementById('inputAutoBEP');
-  const badgeEl = document.getElementById('autoBepBadge');
-  const wrap = document.getElementById('autoBepCheckWrap');
-  if (!bepEl) return;
-  const isDisabled = Boolean(bepEl.disabled);
-  const isChecked = !isDisabled && Boolean(bepEl.checked);
-  bepEl.setAttribute('aria-disabled', String(isDisabled));
-  bepEl.setAttribute('aria-checked', String(isChecked));
-  wrap?.classList.toggle('is-checked', isChecked);
-  if (badgeEl) {
-    badgeEl.textContent = isDisabled ? 'Perlu TP 2/3' : (isChecked ? 'Aktif' : 'Nonaktif');
-  }
 }
 
 function syncAutoBepAvailability() {
@@ -2022,16 +1825,13 @@ function syncAutoBepAvailability() {
   const wrap = document.getElementById('autoBepCheckWrap');
   const hint = document.getElementById('autoBepHint');
   if (!bepEl) return;
-  const tp2Raw = document.getElementById('inputTP2')?.value.trim() || '';
-  const tp3Raw = document.getElementById('inputTP3')?.value.trim() || '';
-  const tp2Num = tp2Raw ? parseFloat(tp2Raw) : NaN;
-  const tp3Num = tp3Raw ? parseFloat(tp3Raw) : NaN;
-  const hasMultiTp = (Number.isFinite(tp2Num) && tp2Num > 0) || (Number.isFinite(tp3Num) && tp3Num > 0);
+  const tp2Val = document.getElementById('inputTP2')?.value.trim() || '';
+  const tp3Val = document.getElementById('inputTP3')?.value.trim() || '';
+  const hasMultiTp = Boolean(tp2Val || tp3Val);
   bepEl.disabled = !hasMultiTp;
   if (!hasMultiTp) bepEl.checked = false;
   wrap?.classList.toggle('is-disabled', !hasMultiTp);
   if (hint) hint.hidden = hasMultiTp;
-  syncAutoBepBadge();
 }
 
 function setExtraTargetRowVisible(slot, visible) {
@@ -2137,14 +1937,8 @@ function openAddSignalModal() {
   dom.addSignalForm?.reset();
   const editIdEl = document.getElementById('inputEditId');
   if (editIdEl) editIdEl.value = '';
-  const isUserLocalMode = canManageLocalUserSignals && !isAdminMode;
-  if (dom.addSignalTitle) {
-    dom.addSignalTitle.textContent = isUserLocalMode ? 'Tambah Sinyal Pribadi (Lokal)' : 'Buat Target Sinyal';
-  }
-  syncAddSignalModalCopy(isUserLocalMode);
-  if (dom.submitSignalBtn) {
-    dom.submitSignalBtn.textContent = isUserLocalMode ? 'Simpan Sinyal Pribadi' : 'Simpan & Pantau Harga';
-  }
+  if (dom.addSignalTitle) dom.addSignalTitle.textContent = 'Buat Target Sinyal';
+  if (dom.submitSignalBtn) dom.submitSignalBtn.textContent = 'Simpan & Pantau Harga';
   if (dom.resetOverrideBtn) dom.resetOverrideBtn.hidden = true;
   setExtraBuyRowVisible(2, false);
   setExtraBuyRowVisible(3, false);
@@ -2154,8 +1948,7 @@ function openAddSignalModal() {
   if (statusEl) statusEl.value = 'Ongoing';
   const lockEl = document.getElementById('inputStatusLocked');
   if (lockEl) lockEl.checked = false;
-  syncStatusLockUI();
-  const autoBepEl = document.getElementById('inputAutoBEP');
+  const autoBepEl = document.getElementById('inputAutoBEP'); syncStatusLockUI();
   if (autoBepEl) autoBepEl.checked = false;
   syncAutoBepAvailability();
   const hiddenPeriodEl = document.getElementById('inputPeriod');
@@ -2174,13 +1967,7 @@ function openEditSignalModal(item) {
   dom.addSignalForm?.reset();
   const editIdEl = document.getElementById('inputEditId');
   if (editIdEl) editIdEl.value = item.id || '';
-  const isUserLocalMode = canManageLocalUserSignals && !isAdminMode;
-  if (dom.addSignalTitle) {
-    dom.addSignalTitle.textContent = isUserLocalMode
-      ? `Edit Sinyal Pribadi ${item.Ticker || ''}`
-      : `Edit Sinyal ${item.Ticker || ''}`;
-  }
-  syncAddSignalModalCopy(isUserLocalMode);
+  if (dom.addSignalTitle) dom.addSignalTitle.textContent = `Edit Sinyal ${item.Ticker || ''}`;
   if (dom.submitSignalBtn) dom.submitSignalBtn.textContent = 'Simpan Perubahan';
   if (dom.resetOverrideBtn) dom.resetOverrideBtn.hidden = !item.hasOverride;
 
@@ -2201,9 +1988,8 @@ function openEditSignalModal(item) {
   setVal('inputStatus', normalizeSignalStatus(item.Status));
   const lockEl = document.getElementById('inputStatusLocked');
   if (lockEl) lockEl.checked = Boolean(item.StatusLocked);
-  syncStatusLockUI();
 
-  const hasBuy2 = Boolean(item.Buy2 && String(item.Buy2).trim() !== '');
+  const hasBuy2 = Boolean(item.Buy2 && String(item.Buy2).trim() !== ''); syncStatusLockUI();
   const hasBuy3 = Boolean(item.Buy3 && String(item.Buy3).trim() !== '');
   setExtraBuyRowVisible(2, hasBuy2);
   setExtraBuyRowVisible(3, hasBuy3);
@@ -2233,7 +2019,6 @@ function openEditSignalModal(item) {
   if (autoBepEl && !autoBepEl.disabled) {
     autoBepEl.checked = Boolean(item.AutoBEP);
   }
-  syncAutoBepBadge();
 
   renderAuditLogPanel(item);
   dom.addSignalModal.classList.add('open');
@@ -2308,7 +2093,6 @@ function openCloneSignalModal(item) {
   const editIdEl = document.getElementById('inputEditId');
   if (editIdEl) editIdEl.value = '';
   if (dom.addSignalTitle) dom.addSignalTitle.textContent = `Clone Sinyal ${item.Ticker || ''}`;
-  syncAddSignalModalCopy(false);
   if (dom.submitSignalBtn) dom.submitSignalBtn.textContent = 'Simpan Sinyal Baru';
   if (dom.resetOverrideBtn) dom.resetOverrideBtn.hidden = true;
   hideAuditLogPanel();
@@ -2331,9 +2115,8 @@ function openCloneSignalModal(item) {
   setVal('inputStatus', 'Ongoing');
   const lockEl = document.getElementById('inputStatusLocked');
   if (lockEl) lockEl.checked = false;
-  syncStatusLockUI();
 
-  const hasBuy2 = Boolean(item.Buy2 && String(item.Buy2).trim() !== '');
+  const hasBuy2 = Boolean(item.Buy2 && String(item.Buy2).trim() !== ''); syncStatusLockUI();
   const hasBuy3 = Boolean(item.Buy3 && String(item.Buy3).trim() !== '');
   setExtraBuyRowVisible(2, hasBuy2);
   setExtraBuyRowVisible(3, hasBuy3);
@@ -2363,7 +2146,6 @@ function openCloneSignalModal(item) {
   if (autoBepEl && !autoBepEl.disabled) {
     autoBepEl.checked = Boolean(item.AutoBEP);
   }
-  syncAutoBepBadge();
 
   dom.addSignalModal.classList.add('open');
   syncBodyScrollLock();
@@ -2384,8 +2166,6 @@ function closeAddSignalModal() {
   setExtraBuyRowVisible(3, false);
   setExtraTargetRowVisible(2, false);
   setExtraTargetRowVisible(3, false);
-  syncStatusLockUI();
-  syncAutoBepAvailability();
   syncBodyScrollLock();
 }
 
@@ -2929,7 +2709,6 @@ function updateFirebaseAdminUI() {
   if (dom.fbImportSignalsCsvBtn) dom.fbImportSignalsCsvBtn.disabled = !canBackupOps;
   if (dom.fbRestoreBackupJsonBtn) dom.fbRestoreBackupJsonBtn.disabled = !canBackupOps;
   if (!user) clearPendingImport();
-  syncMarketSocketDot();
 }
 
 function openFirebaseAdminModal(initialMsg = '', tone = '') {
@@ -7201,7 +6980,6 @@ async function refreshData({ notifyArchived = true, notifySheetError = false, fo
         showToast(sheetStatus.error, 3800);
       }
       updateTimestamp();
-      syncMarketSocketDot();
       renderIdeas();
       return;
     }
@@ -7310,7 +7088,6 @@ async function refreshData({ notifyArchived = true, notifySheetError = false, fo
       }
       if (sheetStatus.ok && (sheetStatus.source === 'sheet' || sheetStatus.source === 'firebase')) updateTimestamp();
     }
-    syncMarketSocketDot();
 
     renderIdeas();
     if (pendingDeepLinkTicker) {
@@ -8623,7 +8400,6 @@ function bindEvents() {
   }
 
   document.getElementById('inputStatusLocked')?.addEventListener('change', syncStatusLockUI);
-  document.getElementById('inputAutoBEP')?.addEventListener('change', syncAutoBepBadge);
   // Export / Import JSON backup sinyal pribadi (khusus user)
   if (canManageLocalUserSignals && dom.exportUserLocalJsonBtn) {
     dom.exportUserLocalJsonBtn.addEventListener('click', () => exportUserLocalSignalsJson());
@@ -8709,12 +8485,6 @@ function bindEvents() {
     if (event.target === dom.disclaimerModal) closeDisclaimerModal();
   });
 
-  dom.idxMarketBadge?.addEventListener('click', openIdxSessionModal);
-  dom.closeIdxSessionBtn?.addEventListener('click', () => closeIdxSessionModal({ returnFocus: true }));
-  dom.idxSessionModal?.addEventListener('click', (event) => {
-    if (event.target === dom.idxSessionModal) closeIdxSessionModal({ returnFocus: true });
-  });
-
   // Modal Chart
   if (dom.shareChartBtn) {
     dom.shareChartBtn.addEventListener('click', openShareChartModal);
@@ -8763,7 +8533,6 @@ function bindEvents() {
       if (dom.chartModal.classList.contains('open')) closeChartModal();
       if (dom.firebaseAdminModal?.classList.contains('open')) closeFirebaseAdminModal();
       if (dom.addSignalModal?.classList.contains('open')) closeAddSignalModal();
-      if (dom.idxSessionModal?.classList.contains('open')) closeIdxSessionModal({ returnFocus: true });
       if (dom.disclaimerModal.classList.contains('open')) closeDisclaimerModal();
     }
   });
@@ -8774,7 +8543,6 @@ function bindEvents() {
     dom.statusStrip.classList.add('offline');
     dom.statusStrip.title = '';
     dom.statusText.textContent = 'Offline • menampilkan data tersimpan';
-    syncMarketSocketDot();
   });
 
   window.addEventListener('online', () => {
@@ -8800,15 +8568,8 @@ function init() {
       console.warn('Firebase Auth init gagal:', err);
     });
   }
-  startLiveClock();
-  syncMarketSocketDot();
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') {
-      startLiveClock();
-    } else {
-      stopLiveClock();
-    }
-  });
+  updateIdxMarketBadge();
+  setInterval(() => updateIdxMarketBadge(), 30000);
   initPWA({
     showToast,
     onModalChange: syncBodyScrollLock

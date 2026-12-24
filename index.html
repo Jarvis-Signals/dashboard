@@ -49,14 +49,6 @@
               <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
             </svg>
           </button>
-          <a id="globalIdeasLinkBtn" href="./globalideas.html" class="icon-btn icon-btn--calc" title="Global Ideas (Crypto, Forex, Komoditas)" aria-label="Buka Global Ideas">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <circle cx="12" cy="12" r="10" />
-              <path d="M2 12h20" />
-              <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
-            </svg>
-            <span class="calc-link-label">Global</span>
-          </a>
           <a id="calcLinkBtn" href="./kalkulator.html" class="icon-btn icon-btn--calc" title="Kalkulator Saham" aria-label="Buka Kalkulator Saham">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <rect width="16" height="20" x="4" y="2" rx="2" />
@@ -87,37 +79,9 @@
 
       <div id="statusStrip" class="status-strip">
         <span class="status-message"><span class="dot"></span><span id="statusText">Memuat data Yahoo Finance...</span></span>
-        <span class="status-right market-barbottom">
-          <button
-            id="idxMarketBadge"
-            type="button"
-            class="idx-market-badge btn-session-market is-closed"
-            aria-haspopup="dialog"
-            aria-controls="idxSessionModal"
-            aria-expanded="false"
-            hidden
-          >
-            <svg class="idx-session-clock-icon" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <circle cx="8" cy="8" r="7" fill="currentColor"></circle>
-              <path class="idx-clock-hands" d="M8 4.5V8L10.5 9.5" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"></path>
-            </svg>
-            <span id="idxMarketLabel" class="idx-session-label">IDX Tutup</span>
-          </button>
-          <span
-            id="lastUpdated"
-            class="status-time market-clock"
-            aria-label="Waktu Indonesia Barat"
-            title="Waktu WIB • Belum ada pembaruan data"
-          >--:--:--</span>
-          <span
-            id="marketSocketDot"
-            class="market-socket-dot is-connecting"
-            role="img"
-            aria-label="Status koneksi: Menghubungkan"
-            title="Status koneksi: Menghubungkan"
-          >
-            <span class="market-socket-core"></span>
-          </span>
+        <span class="status-right">
+          <span id="idxMarketBadge" class="idx-market-badge" hidden></span>
+          <span id="lastUpdated" class="status-time">-</span>
         </span>
       </div>
 
@@ -236,7 +200,7 @@
           </svg>
         </button>
       </div>
-      <p id="addSignalSub" class="modal-sub">
+      <p class="modal-sub">
         Saat Firebase aktif &amp; login Admin, sinyal tersimpan real-time di Cloud Firestore. Saat harga Yahoo Finance menyentuh <strong>Take Profit</strong>, status otomatis berubah menjadi <strong>Target Archived</strong> dan pindah ke tab <strong>Archived</strong>. Saat menyentuh <strong>Stop Loss</strong>, status berubah menjadi <strong>Hit Stoploss</strong> dan pindah ke tab <strong>Stoploss</strong>.
       </p>
       <form id="addSignalForm" class="signal-form">
@@ -429,33 +393,13 @@
           </span>
         </label>
 
-        <label class="status-lock-card auto-bep-card is-disabled" id="autoBepCheckWrap" for="inputAutoBEP">
-          <span class="status-lock-copy">
-            <span class="status-lock-title-row">
-              <span class="status-lock-title">Auto Breakeven (BEP)</span>
-              <span class="status-lock-pill auto-bep-pill" id="autoBepBadge">Perlu TP 2/3</span>
-            </span>
-            <span class="status-lock-desc">
-              Saat TP 1 Hit, proteksi SL otomatis berpindah ke harga Avg/Entry.
-            </span>
-            <small id="autoBepHint" class="auto-bep-hint">
-              Tambahkan TP 2 atau TP 3 untuk mengaktifkan Auto BEP.
-            </small>
-          </span>
-          <span class="status-lock-control">
-            <input
-              type="checkbox"
-              id="inputAutoBEP"
-              name="autoBEP"
-              class="status-lock-switch auto-bep-switch"
-              role="switch"
-              aria-checked="false"
-              aria-disabled="true"
-              aria-describedby="autoBepBadge autoBepHint"
-              disabled
-            />
-          </span>
+        <label class="status-lock-check auto-bep-check" id="autoBepCheckWrap">
+          <input type="checkbox" id="inputAutoBEP" name="autoBEP" />
+          <span>Aktifkan Auto Breakeven (BEP) saat TP 1 Hit (pindahkan proteksi SL ke Avg/Entry)</span>
         </label>
+        <small id="autoBepHint" class="form-hint" hidden>
+          Fitur AutoBEP aktif untuk sinyal multi-TP (tambahkan TP 2 atau TP 3).
+        </small>
 
         <label class="form-field">
           <span>Catatan Analisis (opsional)</span>
@@ -484,81 +428,6 @@
         Informasi di widget ini hanya bertujuan untuk referensi dan edukasi, bukan merupakan ajakan atau perintah membeli/menjual efek tertentu. Harga dan grafik Yahoo Finance bersifat indikatif/delayed. Keputusan investasi sepenuhnya menjadi tanggung jawab masing-masing investor.
       </p>
       <button id="closeDisclaimerBtn" type="button" class="btn-buy btn-full">Mengerti</button>
-    </div>
-  </div>
-
-  <!-- Modal Jadwal & Sesi Bursa BEI (v32.22) -->
-  <div id="idxSessionModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="idxSessionModalTitle" hidden>
-    <div class="modal idx-session-modal">
-      <div class="modal-head-row">
-        <div class="idx-session-modal-heading">
-          <h3 id="idxSessionModalTitle" class="modal-title-primary">Sesi Bursa BEI</h3>
-          <span id="idxSessionStatusPill" class="idx-session-pill is-closed">IDX Tutup</span>
-        </div>
-        <button id="closeIdxSessionBtn" type="button" class="icon-btn" aria-label="Tutup jadwal bursa">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-            <path d="M18 6L6 18M6 6l12 12" />
-          </svg>
-        </button>
-      </div>
-
-      <div class="idx-session-hero">
-        <div class="idx-session-hero-clock">
-          <span id="idxSessionClockText" class="idx-session-clock-lg">--:--:--</span>
-          <span class="idx-session-tz">WIB</span>
-        </div>
-        <div id="idxSessionDateText" class="idx-session-date">-</div>
-        <div id="idxSessionDetailText" class="idx-session-detail">-</div>
-        <div id="idxSessionCountdown" class="idx-session-countdown" hidden></div>
-      </div>
-
-      <div class="idx-schedule-section">
-        <div class="idx-schedule-head">
-          <span>Jadwal Reguler</span>
-          <span id="idxScheduleDayTag" class="idx-schedule-day-tag">Senin–Kamis</span>
-        </div>
-        <ul id="idxScheduleList" class="idx-schedule-list">
-          <li data-session-code="pre-open">
-            <span class="idx-sched-name">Pre-Opening</span>
-            <span class="idx-sched-time">08:45 – 09:00</span>
-          </li>
-          <li data-session-code="session-1">
-            <span class="idx-sched-name">Sesi I</span>
-            <span id="idxSchedS1Time" class="idx-sched-time">09:00 – 12:00</span>
-          </li>
-          <li data-session-code="break">
-            <span class="idx-sched-name">Istirahat Siang</span>
-            <span id="idxSchedBreakTime" class="idx-sched-time">12:00 – 13:30</span>
-          </li>
-          <li data-session-code="session-2">
-            <span class="idx-sched-name">Sesi II</span>
-            <span id="idxSchedS2Time" class="idx-sched-time">13:30 – 15:49</span>
-          </li>
-          <li data-session-code="pre-close">
-            <span class="idx-sched-name">Pre-Closing</span>
-            <span class="idx-sched-time">15:50 – 16:00</span>
-          </li>
-          <li data-session-code="post-close">
-            <span class="idx-sched-name">Post-Trading</span>
-            <span class="idx-sched-time">16:00 – 16:15</span>
-          </li>
-        </ul>
-      </div>
-
-      <div class="idx-session-meta">
-        <div class="idx-session-meta-row">
-          <span class="idx-session-meta-label">Koneksi</span>
-          <span id="idxSessionConnText" class="idx-session-meta-val">-</span>
-        </div>
-        <div class="idx-session-meta-row">
-          <span class="idx-session-meta-label">Update data terakhir</span>
-          <span id="idxSessionLastSync" class="idx-session-meta-val">-</span>
-        </div>
-      </div>
-
-      <p id="idxSessionDisclaimer" class="idx-session-disclaimer">
-        Jadwal reguler BEI (WIB) — hari libur nasional/bursa tidak terdeteksi otomatis.
-      </p>
     </div>
   </div>
 
