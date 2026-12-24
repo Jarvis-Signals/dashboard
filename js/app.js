@@ -238,7 +238,6 @@ const state = {
   onlyWatchlist: false,
   demoMode: !isYahooProxyConfigured(),
   loading: false,
-  refreshQueued: false,
   lastRefreshAt: 0,
   sheetStatus: {
     configured: isFirebaseBackendActive() || isSheetConfigured(),
@@ -7166,10 +7165,7 @@ async function loadSignalList({ forceFetch = false } = {}) {
 }
 
 async function refreshData({ notifyArchived = true, notifySheetError = false, forceFetch = false } = {}) {
-  if (state.loading) {
-    if (forceFetch) state.refreshQueued = true;
-    return;
-  }
+  if (state.loading) return;
   state.loading = true;
   state.lastRefreshAt = Date.now();
   dom.refreshBtn.classList.add('spinning');
@@ -7330,10 +7326,6 @@ async function refreshData({ notifyArchived = true, notifySheetError = false, fo
   } finally {
     state.loading = false;
     dom.refreshBtn.classList.remove('spinning');
-    if (state.refreshQueued) {
-      state.refreshQueued = false;
-      void refreshData({ notifyArchived: false, forceFetch: true });
-    }
   }
 }
 
@@ -8335,7 +8327,6 @@ function bindEvents() {
           closeAddSignalModal();
           renderIdeas();
           showToast(`Sinyal pribadi ${fields.Ticker} diperbarui`);
-          await refreshData({ notifyArchived: false, forceFetch: true });
           return;
         }
         const newLocalSignal = {
@@ -8479,7 +8470,7 @@ function bindEvents() {
         } else {
           showToast(`Sinyal ${fields.Ticker} diperbarui (${status})`);
         }
-        await refreshData({ notifyArchived: false, forceFetch: true });
+        await refreshData({ notifyArchived: false });
         return;
       }
 
