@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="description" content="Mapping Idea oleh Folk Trader — analisa & pemetaan chart IDX, Crypto, Forex, dan Komoditas." />
+  <meta name="theme-color" content="#111827" id="themeColorMeta" />
+  <meta name="color-scheme" content="dark light" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/png" href="./assets/logo.png" />
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+  <title>Mapping Idea — Folk Trader</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./css/styles.css" />
+  <link rel="stylesheet" href="./css/mapping-idea.css" />
+  <script type="module" src="./js/mapping-idea.js"></script>
+</head>
+<body>
+  <main class="widget" aria-label="Mapping Idea Widget">
+    <div class="widget-top">
+      <header class="widget-header">
+        <div class="header-logo-wrap">
+          <img src="./assets/logo.png" alt="Logo Folk Trader" class="brand-logo" width="30" height="30" />
+        </div>
+        <h1 class="header-title">Mapping Idea</h1>
+        <div class="header-actions">
+          <a href="./index.html" class="icon-btn icon-btn--calc" title="Kembali ke Saham" aria-label="Kembali ke Saham">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M19 12H5M12 19l-7-7 7-7" />
+            </svg>
+            <span class="calc-link-label">Saham</span>
+          </a>
+          <button id="miAdminAuthBtn" type="button" class="icon-btn icon-btn--fb admin-only" title="Login Admin Firebase" aria-label="Login Admin Firebase" hidden>
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <ellipse cx="12" cy="5" rx="8" ry="3" />
+              <path d="M4 5v6c0 1.66 3.58 3 8 3s8-1.34 8-3V5" />
+              <path d="M4 11v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6" />
+            </svg>
+            <span class="fb-auth-dot" aria-hidden="true"></span>
+          </button>
+          <button id="miOpenComposerBtn" type="button" class="icon-btn icon-btn--accent admin-only" title="Publikasikan Ide Baru" aria-label="Publikasikan Ide Baru" hidden>
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+              <path d="M12 5v14M5 12h14" />
+            </svg>
+          </button>
+          <button id="themeBtn" type="button" class="icon-btn" title="Ganti Tema Gelap/Terang" aria-label="Ganti Tema">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="4"></circle>
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <div id="statusStrip" class="status-strip">
+        <span class="status-message"><span class="dot"></span><span id="statusText">Memuat Mapping Idea...</span></span>
+      </div>
+
+      <div class="mi-hero">
+        <div class="mi-hero-text">
+          <h2 class="mi-hero-title">Mapping Idea</h2>
+          <p class="mi-hero-sub">Pemetaan chart IDX, Crypto, Forex &amp; Komoditas</p>
+        </div>
+        <span class="mi-hero-count"><span class="mi-hero-count-dot" aria-hidden="true"></span><span id="miCountText">0 Ide</span></span>
+      </div>
+
+      <section class="mi-toolbar" aria-label="Filter Mapping Idea">
+        <div class="mi-filter-row">
+          <div class="mi-chips" role="tablist" aria-label="Kategori Pasar Global">
+            <button type="button" class="mi-chip is-active" data-cat="All">Semua</button>
+            <button type="button" class="mi-chip" data-cat="IDX">IDX</button>
+            <button type="button" class="mi-chip" data-cat="Crypto">Crypto</button>
+            <button type="button" class="mi-chip" data-cat="Forex">Forex</button>
+            <button type="button" class="mi-chip" data-cat="Komoditas">Komoditas</button>
+          </div>
+          <div class="mi-controls-right">
+            <div class="mi-search-wrap">
+              <input id="miSearchInput" type="search" class="mi-search-input" placeholder="Cari pair / judul..." aria-label="Cari Mapping Idea" />
+            </div>
+            <select id="miBiasSelect" class="mi-bias-select" aria-label="Filter bias">
+              <option value="All">Semua Bias</option>
+              <option value="Bullish">Bullish</option>
+              <option value="Bearish">Bearish</option>
+              <option value="Neutral">Neutral</option>
+            </select>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <section id="miFeed" class="mi-feed" aria-live="polite"></section>
+  </main>
+
+  <!-- Modal Composer: Publikasikan Ide (inspirasi TradingView) -->
+  <div id="miComposerModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="miComposerTitle" hidden>
+    <div class="modal mi-composer-modal">
+      <div class="mi-composer-head">
+        <h3 id="miComposerTitle" class="mi-composer-title">Publikasikan Ide</h3>
+        <button id="miCloseComposerBtn" type="button" class="icon-btn" aria-label="Tutup">
+          <svg viewBox="0 0 14 14" width="14" height="14" aria-hidden="true">
+            <path stroke="currentColor" stroke-width="1.6" d="m1.5 1.5 11 11m0-11-11 11" stroke-linecap="round"></path>
+          </svg>
+        </button>
+      </div>
+      <form id="miComposerForm">
+        <div class="mi-composer-body">
+          <input
+            id="miTitleInput"
+            type="text"
+            class="mi-title-input"
+            maxlength="64"
+            placeholder="Berikan judul pada ide Anda yang lebih dari sekadar kode ticker"
+            required
+          />
+
+          <div class="mi-meta-grid">
+            <label class="mi-field">
+              <span>Kategori</span>
+              <select id="miCategoryInput">
+                <option value="IDX">IDX (Saham)</option>
+                <option value="Crypto">Crypto</option>
+                <option value="Forex">Forex</option>
+                <option value="Komoditas">Komoditas</option>
+              </select>
+            </label>
+            <label class="mi-field">
+              <span>Ticker / Pair</span>
+              <input id="miTickerInput" type="text" maxlength="20" placeholder="BBCA, BTC/USD, XAU/USD" />
+            </label>
+            <label class="mi-field">
+              <span>Bias</span>
+              <select id="miBiasInput">
+                <option value="Bullish">Bullish</option>
+                <option value="Bearish">Bearish</option>
+                <option value="Neutral">Neutral</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="mi-editor-box">
+            <div id="miEditorToolbar" class="mi-editor-toolbar" role="toolbar" aria-label="Format deskripsi">
+              <button type="button" class="mi-tb-btn" data-fmt="bold" title="Tebal" aria-label="Tebal">
+                <svg viewBox="0 0 28 28" fill="none"><path fill="currentColor" d="M14.719 5A4.28 4.28 0 0 1 19 9.281a4.7 4.7 0 0 1-1.298 3.248A5.7 5.7 0 0 1 21 17.697 5.303 5.303 0 0 1 15.697 23H8V5zM10 21h5.697A3.303 3.303 0 0 0 19 17.697 3.7 3.7 0 0 0 15.303 14H10zm0-9h4.281A2.72 2.72 0 0 0 17 9.281 2.28 2.28 0 0 0 14.719 7H10z"/></svg>
+              </button>
+              <button type="button" class="mi-tb-btn" data-fmt="italic" title="Cetak Miring" aria-label="Cetak Miring">
+                <svg viewBox="0 0 28 28" fill="none"><path fill="currentColor" d="M23 6h-6.094L12.91 22H19v1H6v-1h5.879l3.996-16H10V5h13z"/></svg>
+              </button>
+              <button type="button" class="mi-tb-btn" data-fmt="strike" title="Dicoret" aria-label="Dicoret">
+                <svg viewBox="0 0 28 28" fill="none"><path fill="currentColor" d="M14.924 14.428c2.746.293 5.072 2.105 5.072 4.512 0 1.313-.708 2.464-1.778 3.269s-2.525 1.288-4.112 1.288c-2.867 0-5.417-1.61-5.833-3.917l.985-.178c.298 1.654 2.259 3.095 4.848 3.095 1.39 0 2.63-.425 3.511-1.088.88-.662 1.38-1.54 1.38-2.469-.001-1.683-1.697-3.253-4.18-3.518zm-1.218-9.932c2.675 0 5.011 1.64 5.389 3.925l-.987.163c-.276-1.675-2.075-3.088-4.402-3.088-2.549 0-4.44 1.68-4.44 3.557 0 1.693 1.53 3.22 3.711 3.508H22v1h-9.052v.004l-.034-.003H6v-1h4.233c-1.187-.822-1.967-2.067-1.967-3.51 0-2.603 2.532-4.556 5.44-4.556"/></svg>
+              </button>
+              <button type="button" class="mi-tb-btn" data-fmt="code" title="Kode" aria-label="Kode">
+                <svg viewBox="0 0 28 28" fill="none"><path fill="currentColor" d="M17.47 6.36 11.464 22l-.933-.36L16.537 6zM8.587 9.65l-5.115 4.843 5.108 4.65-.673.74L2.4 14.87l-.4-.361.392-.37 5.506-5.214zm17.022 4.488.39.37-.398.362-5.507 5.013-.673-.74 5.109-4.65-5.116-4.843.688-.726z"/></svg>
+              </button>
+              <button type="button" class="mi-tb-btn" data-fmt="ol" title="Daftar Berurutan" aria-label="Daftar Berurutan">
+                <svg viewBox="0 0 28 28" fill="none"><path fill="currentColor" d="M6.788 17a1.87 1.87 0 0 1 1.33.607c.298.335.47.692.53 1.056.058.362-.001.7-.11.99-.214.566-.638 1.007-.882 1.245l-.005.003-1.157 1.1H9v1H5.241a.501.501 0 0 1-.344-.862l2.066-1.962c.229-.223.509-.534.639-.877a.9.9 0 0 0 .058-.479c-.024-.15-.1-.333-.282-.54-.27-.273-.608-.324-.933-.225-.346.106-.63.37-.733.659l-.168.472-.941-.337.168-.471c.221-.62.77-1.093 1.382-1.28.203-.062.418-.104.635-.099M23 21H11v-1h12zm0-7H11v-1h12zM7.006 4.001a.5.5 0 0 1 .495.5v4.5h1.5v1h-4V9h1.5V5.222l-.868.328-.469.177-.352-.937.467-.176 1.545-.582A.5.5 0 0 1 7.006 4M23 7H11V6h12z"/></svg>
+              </button>
+              <button type="button" class="mi-tb-btn" data-fmt="ul" title="Daftar Bullet" aria-label="Daftar Bullet">
+                <svg viewBox="0 0 28 28" fill="none"><path fill="currentColor" d="M6 19.501a1 1 0 1 1 0 2 1 1 0 0 1 0-2m17 1.5H11v-1h12zm-17-8.5a1 1 0 1 1 0 2 1 1 0 0 1 0-2m17 1.5H11v-1h12zM5.995 5.5a1 1 0 1 1-.002 2.002A1 1 0 0 1 5.995 5.5M23 7.001H11v-1h12z"/></svg>
+              </button>
+              <button type="button" class="mi-tb-btn" data-fmt="quote" title="Blockquote" aria-label="Blockquote">
+                <svg viewBox="0 0 28 28" fill="none"><path fill="currentColor" d="M6 22H5V5h1zm14-1H9v-1h11zm4-7H9v-1h15zm-4-7H9V6h11z"/></svg>
+              </button>
+              <button type="button" class="mi-tb-btn" data-fmt="link" title="Tautan" aria-label="Tautan">
+                <svg viewBox="0 0 28 28" fill="none"><path fill="currentColor" d="M9.554 12.508 6.23 15.83a4.2 4.2 0 0 0 5.939 5.94l3.323-3.324.707.707-3.323 3.324a5.2 5.2 0 1 1-7.353-7.354l3.323-3.322zm7.754-1.108L11.4 17.308l-.707-.707 5.908-5.908zm-2.184-5.876a5.2 5.2 0 0 1 7.353 7.353L19.155 16.2l-.707-.707 3.323-3.322a4.2 4.2 0 0 0-5.939-5.94l-3.323 3.324-.707-.707z"/></svg>
+              </button>
+              <button type="button" class="mi-tb-btn" data-fmt="image" title="Unggah Foto Chart" aria-label="Unggah Foto Chart">
+                <svg viewBox="0 0 28 28" fill="none"><path fill="currentColor" d="M20 4a4 4 0 0 1 4 4v12a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4zM8 5C6.62 5 5 6.62 5 8v12c0 1.38 1.62 3 3 3h12c1.38 0 3-1.62 3-3V8c0-1.38-1.62-3-3-3zm7.87 10.007 3.43-3.38.703.715-4.105 4.043-3.766-3.4-3.43 3.387-.706-.713 4.105-4.054z"/></svg>
+              </button>
+              <button type="button" class="mi-tb-btn" data-fmt="symbol" title="Simbol" aria-label="Simbol">
+                <svg viewBox="0 0 28 28" fill="none"><path fill="currentColor" d="M15 3v3h2a4 4 0 0 1 4 4h-1a3 3 0 0 0-3-3h-2v6.5h1.75a4.25 4.25 0 0 1 0 8.5H15v3h-1v-3h-2a4 4 0 0 1-4-4h1a3 3 0 0 0 3 3h2v-6.5h-1.75a4.25 4.25 0 0 1 0-8.5H14V3zm0 18h1.75a3.25 3.25 0 0 0 0-6.5H15zM12.25 7a3.25 3.25 0 0 0 0 6.5H14V7z"/></svg>
+              </button>
+            </div>
+            <textarea
+              id="miDescInput"
+              class="mi-textarea"
+              maxlength="20000"
+              placeholder="Jelaskan kepada kami apa yang Anda lihat, mengapa itu penting, dan apa yang Anda harapkan selanjutnya."
+              required
+            ></textarea>
+          </div>
+
+          <input id="miImageInput" type="file" accept="image/*" hidden />
+          <div id="miDropzone" class="mi-dropzone" role="button" tabindex="0">
+            <div class="mi-dropzone-text">
+              <strong>Unggah / Paste / Seret Foto Chart</strong><br />
+              Otomatis dikompres ke WebP/JPEG (~80–180 KB) untuk penyimpanan gratis Firestore.
+            </div>
+          </div>
+          <div id="miPreviewWrap" class="mi-preview-wrap" hidden>
+            <img id="miPreviewImg" alt="Preview gambar chart" />
+            <div class="mi-preview-bar">
+              <span id="miPreviewMeta">-</span>
+              <button id="miRemoveImgBtn" type="button" class="mi-action-btn mi-action-btn--danger">Hapus Foto</button>
+            </div>
+          </div>
+
+          <details class="mi-levels-details">
+            <summary>Level Trading Opsional (Entry / TP / SL)</summary>
+            <div class="mi-meta-grid">
+              <label class="mi-field">
+                <span>Entry</span>
+                <input id="miEntryInput" type="text" placeholder="mis. 96500" />
+              </label>
+              <label class="mi-field">
+                <span>Take Profit</span>
+                <input id="miTpInput" type="text" placeholder="mis. 102000" />
+              </label>
+              <label class="mi-field">
+                <span>Stop Loss</span>
+                <input id="miSlInput" type="text" placeholder="mis. 94000" />
+              </label>
+            </div>
+          </details>
+        </div>
+
+        <div class="mi-composer-foot">
+          <button id="miCancelComposerBtn" type="button" class="btn-retry">Batal</button>
+          <button id="miPublishBtn" type="submit" class="mi-publish-btn">Publikasikan</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Lightbox Zoom Foto -->
+  <div id="miLightboxModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Zoom Foto Chart" hidden>
+    <div class="modal mi-lightbox-modal">
+      <img id="miLightboxImg" alt="Chart Zoom" />
+      <div id="miLightboxCap" class="mi-lightbox-cap"></div>
+    </div>
+  </div>
+
+  <!-- Modal Login Admin Firebase (khusus build admin) -->
+  <div id="miAuthModal" class="modal-backdrop admin-only" role="dialog" aria-modal="true" aria-labelledby="miAuthTitle" hidden>
+    <div class="modal">
+      <div class="modal-head-row">
+        <h3 id="miAuthTitle" class="modal-title-primary">Admin Mapping Idea</h3>
+        <button id="miCloseAuthBtn" type="button" class="icon-btn" aria-label="Tutup">
+          <svg viewBox="0 0 14 14" width="14" height="14" aria-hidden="true">
+            <path stroke="currentColor" stroke-width="1.6" d="m1.5 1.5 11 11m0-11-11 11" stroke-linecap="round"></path>
+          </svg>
+        </button>
+      </div>
+      <p id="miAuthStateText">-</p>
+      <form id="miAuthForm" class="signal-form">
+        <label class="form-field">
+          <span>Email Admin</span>
+          <input id="miAuthEmail" type="email" required autocomplete="username" />
+        </label>
+        <label class="form-field">
+          <span>Password</span>
+          <input id="miAuthPassword" type="password" required autocomplete="current-password" />
+        </label>
+        <button type="submit" class="btn-buy btn-full">Login Admin</button>
+      </form>
+      <button id="miAuthLogoutBtn" type="button" class="btn-retry btn-full" hidden>Logout</button>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
