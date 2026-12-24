@@ -1733,9 +1733,134 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
 }
 
 // ========================================================
-// Pengurutan Kartu Sinyal (Active / Archived / Stoploss — Tanggal Dibuat)
+// Pengurutan Cerdas & Filter Bulan (Active / Archived / Stoploss)
 // ========================================================
-export const ACTIVE_SORT_MODES = ['newest', 'oldest'];
+export const ACTIVE_SORT_MODES = [
+  'newest',
+  'oldest',
+  'nearest_entry',
+  'nearest_tp',
+  'nearest_sl',
+  'highest_rr',
+  'highest_pnl'
+];
+
+const MONTH_NAMES_ID = [
+  'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+  'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
+];
+
+function parseRRNumeric(rrStr) {
+  if (typeof rrStr === 'number') return Number.isFinite(rrStr) ? rrStr : null;
+  if (typeof rrStr !== 'string' || !rrStr) return null;
+  const m = rrStr.match(/1:(\d+(?:\.\d+)?)/);
+  if (!m) return null;
+  const val = Number(m[1]);
+  return Number.isFinite(val) ? val : null;
+}
+
+function compareNullableMetric(a, b, dir = 'asc') {
+  const aOk = Number.isFinite(a);
+  const bOk = Number.isFinite(b);
+  if (!aOk && !bOk) return 0;
+  if (!aOk) return 1;
+  if (!bOk) return -1;
+  return dir === 'asc' ? a - b : b - a;
+}
+
+function parseTimestampToMonthKeyWIB(rawValue) {
+  if (rawValue === null || rawValue === undefined || rawValue === '') return '';
+
+  if (typeof rawValue?.toDate === 'function') {
+    const d = rawValue.toDate();
+    if (d instanceof Date && Number.isFinite(d.getTime())) {
+      const ymd = getWibDateYmd(d.getTime());
+      return /^\d{4}-\d{2}-\d{2}$/.test(ymd) ? ymd.slice(0, 7) : '';
+    }
+  }
+
+  if (rawValue instanceof Date && Number.isFinite(rawValue.getTime())) {
+    const ymd = getWibDateYmd(rawValue.getTime());
+    return /^\d{4}-\d{2}-\d{2}$/.test(ymd) ? ymd.slice(0, 7) : '';
+  }
+
+  if (typeof rawValue === 'number' && Number.isFinite(rawValue) && rawValue > 0) {
+    const ms = rawValue < 1e12 ? rawValue * 1000 : rawValue;
+    const ymd = getWibDateYmd(ms);
+    return /^\d{4}-\d{2}-\d{2}$/.test(ymd) ? ymd.slice(0, 7) : '';
+  }
+
+  if (typeof rawValue === 'object' && ('seconds' in rawValue || '_seconds' in rawValue)) {
+    const sec = Number(rawValue.seconds ?? rawValue._seconds);
+    if (Number.isFinite(sec) && sec > 0) {
+      const ymd = getWibDateYmd(sec * 1000);
+      return /^\d{4}-\d{2}-\d{2}$/.test(ymd) ? ymd.slice(0, 7) : '';
+    }
+  }
+
+  if (typeof rawValue === 'string') {
+    const trimmed = rawValue.trim();
+    if (!trimmed) return '';
+    const details = parseStartDateDetails(trimmed);
+    if (details?.dateYmd) return details.dateYmd.slice(0, 7);
+    const parsed = Date.parse(trimmed);
+    if (Number.isFinite(parsed)) {
+      const ymd = getWibDateYmd(parsed);
+      return /^\d{4}-\d{2}-\d{2}$/.test(ymd) ? ymd.slice(0, 7) : '';
+    }
+  }
+
+  return '';
+}
+
+/**
+ * Ekstrak kunci bulan 'YYYY-MM' (zona waktu WIB +07:00):
+ * 1. `hitAt` (untuk sinyal closed)
+ * 2. `StartDate`
+ * 3. Tanggal awal `Period`
+ * Mengembalikan '' bila tidak ada tanggal yang valid.
+ */
+export function getSignalMonthKeyWIB(entry) {
+  const item = entry?.item || entry;
+  const evalInfo = entry?.evalInfo;
+  const statusStr = String(evalInfo?.status || item?.Status || '');
+  const tabStr = String(evalInfo?.tab || item?.Tab || '').trim().toLowerCase();
+  const isClosed =
+    evalInfo?.isArchived === true ||
+    evalInfo?.isStoploss === true ||
+    tabStr === 'archived' ||
+    tabStr === 'stoploss' ||
+    /archived|achieved|stoploss|stop loss|cutloss|cut loss|hit sl|sl hit/i.test(statusStr);
+
+  if (isClosed) {
+    const fromHit = parseTimestampToMonthKeyWIB(evalInfo?.hitAt ?? item?.hitAt);
+    if (fromHit) return fromHit;
+  }
+
+  const startDetails = parseStartDateDetails(item?.StartDate);
+  if (startDetails?.dateYmd) return startDetails.dateYmd.slice(0, 7);
+
+  const periodDetails = extractPeriodStartDateDetails(item?.Period);
+  if (periodDetails?.dateYmd) return periodDetails.dateYmd.slice(0, 7);
+
+  return '';
+}
+
+export function formatMonthKeyLabel(monthKey) {
+  const m = String(monthKey || '').match(/^(\d{4})-(\d{2})$/);
+  if (!m) return monthKey || 'Semua Bulan';
+  const idx = Number(m[2]) - 1;
+  return `${MONTH_NAMES_ID[idx] || m[2]} ${m[1]}`;
+}
+
+export function collectUniqueMonthKeys(entries = []) {
+  const keys = new Set();
+  for (const entry of entries) {
+    const key = getSignalMonthKeyWIB(entry);
+    if (key) keys.add(key);
+  }
+  return Array.from(keys).sort((a, b) => b.localeCompare(a));
+}
 
 /**
  * Mengambil timestamp (ms) tanggal dibuatnya sinyal:
@@ -1760,17 +1885,141 @@ export function getSignalCreatedTimestampMs(item) {
 }
 
 export function getActiveSignalSortMetrics(entry, origIdx = 0) {
-  const createdMs = getSignalCreatedTimestampMs(entry?.item);
+  const item = entry?.item;
+  const evalInfo = entry?.evalInfo;
+  const quote = entry?.quote;
+
+  const createdMs = getSignalCreatedTimestampMs(item);
+  const currentPrice = Number.isFinite(quote?.price) ? quote.price : NaN;
+  const rawEntry = parsePrice(item?.Entry);
+  const effectiveAvg =
+    Number.isFinite(evalInfo?.effectiveAvg) && evalInfo.effectiveAvg > 0
+      ? evalInfo.effectiveAvg
+      : rawEntry;
+  const rawTpNum = parsePrice(item?.TP);
+  const finalTpNum =
+    Number.isFinite(evalInfo?.finalTarget?.price)
+      ? evalInfo.finalTarget.price
+      : rawTpNum;
+  const rawSlNum = parsePrice(item?.SL);
+
+  const isBepStopActive = Boolean(evalInfo?.autoBepActive || evalInfo?.isBepActive);
+  const explicitEffectiveSl =
+    Number.isFinite(evalInfo?.effectiveSl) && evalInfo.effectiveSl > 0
+      ? evalInfo.effectiveSl
+      : Number.isFinite(evalInfo?.effectiveSlNum) && evalInfo.effectiveSlNum > 0
+        ? evalInfo.effectiveSlNum
+        : isBepStopActive && Number.isFinite(effectiveAvg) && effectiveAvg > 0
+          ? effectiveAvg
+          : NaN;
+  const hasEffectiveSlOverride = Number.isFinite(explicitEffectiveSl);
+  const effectiveSlNum = hasEffectiveSlOverride ? explicitEffectiveSl : rawSlNum;
+
+  const isLong =
+    typeof evalInfo?.isLong === 'boolean'
+      ? evalInfo.isLong
+      : Number.isFinite(rawEntry) && Number.isFinite(rawTpNum)
+        ? rawTpNum >= rawEntry
+        : true;
+  const dir = isLong ? 1 : -1;
+
+  // 1. Jarak ke Entry (% absolut; sinyal tanpa harga ditaruh di bawah)
+  const distToEntryPct =
+    Number.isFinite(currentPrice) && Number.isFinite(effectiveAvg) && effectiveAvg > 0
+      ? Math.abs((currentPrice - effectiveAvg) / effectiveAvg) * 100
+      : null;
+
+  // 2. Jarak ke TP berikutnya yang belum hit (% absolut, ascending)
+  let distToTpPct = null;
+  if (Number.isFinite(evalInfo?.distanceToTpPct)) {
+    distToTpPct = Math.abs(evalInfo.distanceToTpPct);
+  } else {
+    const refTp = Number.isFinite(evalInfo?.nextTarget?.price)
+      ? evalInfo.nextTarget.price
+      : finalTpNum;
+    if (Number.isFinite(currentPrice) && currentPrice > 0 && Number.isFinite(refTp)) {
+      distToTpPct = Math.abs((refTp - currentPrice) / currentPrice) * 100;
+    }
+  }
+
+  // 3. Jarak ke SL efektif (% absolut, ascending; gunakan SL efektif bila Auto BEP aktif)
+  let distToSlPct = null;
+  if (hasEffectiveSlOverride && Number.isFinite(currentPrice) && currentPrice > 0) {
+    distToSlPct = Math.abs((currentPrice - effectiveSlNum) / currentPrice) * 100;
+  } else if (Number.isFinite(evalInfo?.distanceToSlPct)) {
+    distToSlPct = Math.abs(evalInfo.distanceToSlPct);
+  }
+
+  // 4. R:R tertinggi (descending; validasi arah via calcRR)
+  const rrText =
+    Number.isFinite(effectiveAvg) && Number.isFinite(finalTpNum) && Number.isFinite(effectiveSlNum)
+      ? calcRR(effectiveAvg, finalTpNum, effectiveSlNum)
+      : '';
+  const rrParsed = parseRRNumeric(rrText);
+  const rrRatio =
+    rrParsed !== null && Math.abs(effectiveAvg - effectiveSlNum) > 0
+      ? Math.abs(finalTpNum - effectiveAvg) / Math.abs(effectiveAvg - effectiveSlNum)
+      : rrParsed;
+
+  // 5. % Floating (Active) / % Realized (Closed) terbesar (descending; BEP = 0%)
+  const statusStr = String(evalInfo?.status || '');
+  const isArchived = evalInfo?.tab === 'Archived' || statusStr === 'Target Archived';
+  const isStoploss =
+    evalInfo?.tab === 'Stoploss' ||
+    statusStr === 'Hit Stoploss' ||
+    statusStr === 'Stoploss Hit';
+  const isBepOutcome =
+    evalInfo?.hitReason === 'BEP' ||
+    evalInfo?.isBep === true ||
+    /\bbep\b|break[\s-]?even/i.test(statusStr);
+
+  let pnlPct = null;
+  if (isBepOutcome) {
+    pnlPct = 0;
+  } else if (isArchived) {
+    const refPrice = Number.isFinite(evalInfo?.targetLevel)
+      ? evalInfo.targetLevel
+      : Number.isFinite(rawTpNum)
+        ? rawTpNum
+        : Number.isFinite(evalInfo?.hitPrice)
+          ? evalInfo.hitPrice
+          : NaN;
+    if (Number.isFinite(effectiveAvg) && effectiveAvg > 0 && Number.isFinite(refPrice)) {
+      pnlPct = ((refPrice - effectiveAvg) / effectiveAvg) * 100 * dir;
+    }
+  } else if (isStoploss) {
+    const refPrice = Number.isFinite(effectiveSlNum)
+      ? effectiveSlNum
+      : Number.isFinite(evalInfo?.hitPrice)
+        ? evalInfo.hitPrice
+        : NaN;
+    if (Number.isFinite(effectiveAvg) && effectiveAvg > 0 && Number.isFinite(refPrice)) {
+      pnlPct = ((refPrice - effectiveAvg) / effectiveAvg) * 100 * dir;
+    }
+  } else if (Number.isFinite(evalInfo?.pnlPct)) {
+    pnlPct = evalInfo.pnlPct;
+  }
+
   return {
     createdMs: Number.isFinite(createdMs) ? createdMs : null,
+    distToEntryPct,
+    distToTpPct,
+    distToSlPct,
+    rrRatio: Number.isFinite(rrRatio) ? rrRatio : null,
+    pnlPct: Number.isFinite(pnlPct) ? pnlPct : null,
     origIdx
   };
 }
 
 /**
- * Mengurutkan kartu tab Active, Archived, dan Stoploss murni berdasarkan tanggal dibuat tanpa memutasi array sumber:
- * - 'newest' (default): terbaru di atas; sinyal tanpa tanggal di bawah
- * - 'oldest': terlama di atas; sinyal tanpa tanggal di bawah
+ * Mengurutkan kartu sinyal (Active, Archived, Stoploss) tanpa memutasi array sumber:
+ * - 'newest' (default): terbaru di atas; tanpa tanggal di bawah
+ * - 'oldest': terlama di atas; tanpa tanggal di bawah
+ * - 'nearest_entry': jarak % absolut ke Entry terkecil di atas
+ * - 'nearest_tp': jarak % absolut ke next TP terkecil di atas
+ * - 'nearest_sl': jarak % absolut ke SL efektif terkecil di atas
+ * - 'highest_rr': rasio R:R tertinggi di atas
+ * - 'highest_pnl': % floating / realized return terbesar di atas
  * Tie-breaker stabil mengikuti urutan asli `state.signals` / Google Sheets.
  */
 export function sortActiveSignalEntries(entries, mode = 'newest') {
@@ -1782,16 +2031,36 @@ export function sortActiveSignalEntries(entries, mode = 'newest') {
   return entries
     .map((entry, origIdx) => ({ entry, metrics: getActiveSignalSortMetrics(entry, origIdx) }))
     .sort((a, b) => {
-      const ta = a.metrics.createdMs;
-      const tb = b.metrics.createdMs;
+      const ma = a.metrics;
+      const mb = b.metrics;
+      let cmp = 0;
 
-      if (ta !== tb) {
-        if (ta === null) return 1;
-        if (tb === null) return -1;
-        return safeMode === 'oldest' ? ta - tb : tb - ta;
+      switch (safeMode) {
+        case 'oldest':
+          cmp = compareNullableMetric(ma.createdMs, mb.createdMs, 'asc');
+          break;
+        case 'nearest_entry':
+          cmp = compareNullableMetric(ma.distToEntryPct, mb.distToEntryPct, 'asc');
+          break;
+        case 'nearest_tp':
+          cmp = compareNullableMetric(ma.distToTpPct, mb.distToTpPct, 'asc');
+          break;
+        case 'nearest_sl':
+          cmp = compareNullableMetric(ma.distToSlPct, mb.distToSlPct, 'asc');
+          break;
+        case 'highest_rr':
+          cmp = compareNullableMetric(ma.rrRatio, mb.rrRatio, 'desc');
+          break;
+        case 'highest_pnl':
+          cmp = compareNullableMetric(ma.pnlPct, mb.pnlPct, 'desc');
+          break;
+        case 'newest':
+        default:
+          cmp = compareNullableMetric(ma.createdMs, mb.createdMs, 'desc');
+          break;
       }
 
-      return a.metrics.origIdx - b.metrics.origIdx;
+      return cmp !== 0 ? cmp : ma.origIdx - mb.origIdx;
     })
     .map((x) => x.entry);
 }

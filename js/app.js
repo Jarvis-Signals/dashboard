@@ -31,6 +31,9 @@ import {
   evaluateTargetStatus,
   ACTIVE_SORT_MODES,
   sortActiveSignalEntries,
+  getSignalMonthKeyWIB,
+  formatMonthKeyLabel,
+  collectUniqueMonthKeys,
   calculateWinrateStats,
   buildDemoChartData
 } from './utils.js';
@@ -216,6 +219,8 @@ const state = {
   currentTab: 'Active',
   activeSubFilter: 'all',
   activeSort: loadActiveSort(),
+  searchQuery: '',
+  monthFilter: 'all',
   shareChartIndicators: loadShareChartIndicators(),
   editingSignalId: null,
   onlyWatchlist: false,
@@ -282,6 +287,10 @@ const dom = {
   countStoploss: document.getElementById('countStoploss'),
   activeSubfilter: document.getElementById('activeSubfilter'),
   activeStatusChips: document.getElementById('activeStatusChips'),
+  tickerSearchInput: document.getElementById('tickerSearchInput'),
+  clearTickerSearchBtn: document.getElementById('clearTickerSearchBtn'),
+  monthFilterWrap: document.getElementById('monthFilterWrap'),
+  monthFilterSelect: document.getElementById('monthFilterSelect'),
   subCountAll: document.getElementById('subCountAll'),
   subCountOngoing: document.getElementById('subCountOngoing'),
   subCountHold: document.getElementById('subCountHold'),
@@ -321,6 +330,7 @@ const dom = {
 
 const isAdminMode = Boolean(CONFIG.ADMIN_MODE);
 let toastTimer = null;
+let searchDebounceTimer = null;
 let copyPopoverEl = null;
 let copyPopoverTrigger = null;
 let copyPopoverIdx = -1;
@@ -378,6 +388,7 @@ function setActiveTab(nextTab) {
   dom.tabButtons.forEach((t) => t.classList.toggle('active', t.dataset.tab === nextTab));
   if (dom.activeSubfilter) dom.activeSubfilter.hidden = false;
   if (dom.activeStatusChips) dom.activeStatusChips.hidden = nextTab !== 'Active';
+  if (dom.monthFilterWrap) dom.monthFilterWrap.hidden = nextTab === 'Active';
   renderIdeas();
 }
 
@@ -4392,11 +4403,63 @@ function createCardMarkup(entry, idx) {
   `;
 }
 
+function syncMonthFilterOptions(entries) {
+  if (!dom.monthFilterSelect) return 'all';
+  const monthKeys = collectUniqueMonthKeys(entries);
+  const validValue =
+    state.monthFilter !== 'all' && monthKeys.includes(state.monthFilter)
+      ? state.monthFilter
+      : 'all';
+
+  const optionsKey = monthKeys.join(',');
+  if (dom.monthFilterSelect.dataset.optionsKey !== optionsKey) {
+    const frag = document.createDocumentFragment();
+    const allOpt = document.createElement('option');
+    allOpt.value = 'all';
+    allOpt.textContent = 'Semua Bulan';
+    frag.appendChild(allOpt);
+
+    for (const key of monthKeys) {
+      const opt = document.createElement('option');
+      opt.value = key;
+      opt.textContent = formatMonthKeyLabel(key);
+      frag.appendChild(opt);
+    }
+
+    dom.monthFilterSelect.innerHTML = '';
+    dom.monthFilterSelect.appendChild(frag);
+    dom.monthFilterSelect.dataset.optionsKey = optionsKey;
+  }
+
+  dom.monthFilterSelect.value = validValue;
+  return validValue;
+}
+
+function resetQuickFilters() {
+  if (searchDebounceTimer) {
+    clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = null;
+  }
+  state.searchQuery = '';
+  state.monthFilter = 'all';
+  if (state.currentTab === 'Active') {
+    state.activeSubFilter = 'all';
+    dom.activeSubfilter?.querySelectorAll('.subfilter-chip').forEach((el) => {
+      el.classList.toggle('active', el.dataset.subfilter === 'all');
+    });
+  }
+  if (dom.tickerSearchInput) dom.tickerSearchInput.value = '';
+  if (dom.clearTickerSearchBtn) dom.clearTickerSearchBtn.hidden = true;
+  if (dom.monthFilterSelect) dom.monthFilterSelect.value = 'all';
+  renderIdeas();
+}
+
 function renderIdeas() {
   closeCopyPopover();
   const evaluatedAll = state.signals.map((item) => getEvaluation(item));
   updateCounts(evaluatedAll);
 
+  // Scope watchlist dipakai untuk Winrate, Grafik Performa & sub-count tab Active
   const scopeEntries = state.onlyWatchlist
     ? evaluatedAll.filter(
         ({ item, symbol }) => state.watchlist.has(symbol) || state.watchlist.has(item.Ticker)
@@ -4412,33 +4475,103 @@ function renderIdeas() {
   if (dom.subCountAll) dom.subCountAll.textContent = activeScope.length;
   if (dom.subCountOngoing) dom.subCountOngoing.textContent = ongoingInScope;
   if (dom.subCountHold) dom.subCountHold.textContent = holdInScope;
-  if (dom.activeSubfilter) dom.activeSubfilter.hidden = false;
-  if (dom.activeStatusChips) dom.activeStatusChips.hidden = state.currentTab !== 'Active';
 
-  const filtered = scopeEntries.filter(({ evalInfo }) => {
+  const isClosedTab = state.currentTab === 'Archived' || state.currentTab === 'Stoploss';
+  if (dom.activeSubfilter) dom.activeSubfilter.hidden = false;
+  if (dom.activeStatusChips) dom.activeStatusChips.hidden = isClosedTab;
+  if (dom.monthFilterWrap) dom.monthFilterWrap.hidden = !isClosedTab;
+  if (dom.clearTickerSearchBtn) {
+    dom.clearTickerSearchBtn.hidden = state.searchQuery.trim().length === 0;
+  }
+
+  // 1. Filter Tab
+  const tabEntries = evaluatedAll.filter(({ evalInfo }) => {
     if (state.currentTab === 'Archived') return evalInfo.tab === 'Archived';
     if (state.currentTab === 'Stoploss') return evalInfo.tab === 'Stoploss';
-    if (evalInfo.tab === 'Archived' || evalInfo.tab === 'Stoploss') return false;
-    if (state.activeSubFilter === 'Hold') return evalInfo.status === 'Hold';
-    if (state.activeSubFilter === 'Ongoing') return evalInfo.status !== 'Hold';
-    return true;
+    return evalInfo.tab !== 'Archived' && evalInfo.tab !== 'Stoploss';
   });
 
+  // 2. Filter Watchlist
+  const tabWatchlistEntries = state.onlyWatchlist
+    ? tabEntries.filter(
+        ({ item, symbol }) => state.watchlist.has(symbol) || state.watchlist.has(item.Ticker)
+      )
+    : tabEntries;
+
+  // 3. Subfilter Status (khusus Active)
+  let filtered = isClosedTab
+    ? tabWatchlistEntries
+    : tabWatchlistEntries.filter(({ evalInfo }) => {
+        if (state.activeSubFilter === 'Hold') return evalInfo.status === 'Hold';
+        if (state.activeSubFilter === 'Ongoing') return evalInfo.status !== 'Hold';
+        return true;
+      });
+
+  // 4. Filter Bulan (khusus Archived / Stoploss) — opsi dihitung dari tabWatchlistEntries
+  if (isClosedTab) {
+    state.monthFilter = syncMonthFilterOptions(tabWatchlistEntries);
+    if (state.monthFilter !== 'all') {
+      filtered = filtered.filter((entry) => getSignalMonthKeyWIB(entry) === state.monthFilter);
+    }
+  } else {
+    state.monthFilter = 'all';
+  }
+
+  // 5. Filter Substring pada Ticker & YahooSymbol (case-insensitive, trim spasi)
+  const trimmedQuery = state.searchQuery.trim();
+  const normalizedQuery = trimmedQuery.toLowerCase();
+  if (normalizedQuery) {
+    filtered = filtered.filter(({ item, symbol }) => {
+      const ticker = String(item?.Ticker || '').toLowerCase();
+      const yahoo = String(item?.YahooSymbol || '').toLowerCase();
+      const resolved = String(symbol || '').toLowerCase();
+      return (
+        ticker.includes(normalizedQuery) ||
+        yahoo.includes(normalizedQuery) ||
+        resolved.includes(normalizedQuery)
+      );
+    });
+  }
+
   if (filtered.length === 0) {
-    const emptyMarkup = `
-      <div class="state-box">
-        <div>${
-          state.onlyWatchlist
-            ? 'Belum ada emiten di Watchlist tab ini.'
-            : state.currentTab === 'Archived'
-              ? 'Belum ada sinyal Target Archived. Saat harga menyentuh TP, sinyal akan otomatis pindah ke tab Archived.'
-              : state.currentTab === 'Stoploss'
-                ? 'Belum ada sinyal Hit Stoploss. Saat harga menyentuh SL, sinyal akan otomatis pindah ke tab Stoploss.'
-                : isAdminMode
-                  ? 'Belum ada sinyal aktif. Klik tombol <strong>+</strong> di atas untuk membuat target sinyal baru.'
-                  : 'Belum ada sinyal aktif saat ini.'
-        }</div>
-      </div>`;
+    const hasActiveFilter =
+      Boolean(normalizedQuery) ||
+      (isClosedTab && state.monthFilter !== 'all') ||
+      (!isClosedTab && state.activeSubFilter !== 'all');
+
+    let emptyMarkup = '';
+    if (tabWatchlistEntries.length > 0 && hasActiveFilter) {
+      const monthLabel =
+        isClosedTab && state.monthFilter !== 'all' ? formatMonthKeyLabel(state.monthFilter) : '';
+      const detail = normalizedQuery
+        ? `Tidak ada sinyal yang cocok dengan "<strong>${escapeHtml(trimmedQuery)}</strong>"${monthLabel ? ` pada bulan ${escapeHtml(monthLabel)}` : ''}.`
+        : monthLabel
+          ? `Tidak ada sinyal pada bulan <strong>${escapeHtml(monthLabel)}</strong>.`
+          : `Tidak ada sinyal dengan status <strong>${escapeHtml(state.activeSubFilter)}</strong>.`;
+
+      emptyMarkup = `
+        <div class="state-box">
+          <div class="state-box-title">Hasil pencarian / filter tidak ditemukan</div>
+          <div class="state-box-sub">${detail}</div>
+          <button type="button" class="btn-retry reset-filter-btn" data-action="reset-filters">Reset Filter</button>
+        </div>`;
+    } else {
+      emptyMarkup = `
+        <div class="state-box">
+          <div>${
+            state.onlyWatchlist
+              ? 'Belum ada emiten di Watchlist tab ini.'
+              : state.currentTab === 'Archived'
+                ? 'Belum ada sinyal Target Archived. Saat harga menyentuh TP, sinyal akan otomatis pindah ke tab Archived.'
+                : state.currentTab === 'Stoploss'
+                  ? 'Belum ada sinyal Hit Stoploss. Saat harga menyentuh SL, sinyal akan otomatis pindah ke tab Stoploss.'
+                  : isAdminMode
+                    ? 'Belum ada sinyal aktif. Klik tombol <strong>+</strong> di atas untuk membuat target sinyal baru.'
+                    : 'Belum ada sinyal aktif saat ini.'
+          }</div>
+        </div>`;
+    }
+
     if (emptyMarkup !== lastCardsMarkup) {
       dom.cardsContainer.innerHTML = emptyMarkup;
       lastCardsMarkup = emptyMarkup;
@@ -4446,6 +4579,7 @@ function renderIdeas() {
     return;
   }
 
+  // 6. Sorting Cerdas
   const displayEntries = sortActiveSignalEntries(filtered, state.activeSort);
   const nextMarkup = displayEntries.map((entry, idx) => createCardMarkup(entry, idx)).join('');
   if (nextMarkup !== lastCardsMarkup) {
@@ -4895,6 +5029,11 @@ function bindEvents() {
     const btn = event.target.closest('button[data-action]');
     if (!btn) return;
     const action = btn.dataset.action;
+
+    if (action === 'reset-filters') {
+      resetQuickFilters();
+      return;
+    }
 
     if (action === 'toggle') {
       const panel = btn.closest('.idea-card')?.querySelector('.analysis-panel');
@@ -5627,7 +5766,61 @@ function bindEvents() {
     renderIdeas();
   });
 
-  // Urutan kartu sinyal (Active, Archived, Stoploss) berdasarkan tanggal dibuat (tersimpan di localStorage)
+  // Pencarian cepat Ticker / YahooSymbol (debounce ringan 150ms)
+  if (dom.tickerSearchInput) {
+    dom.tickerSearchInput.addEventListener('input', () => {
+      const value = dom.tickerSearchInput.value;
+      state.searchQuery = value;
+      if (dom.clearTickerSearchBtn) {
+        dom.clearTickerSearchBtn.hidden = value.trim().length === 0;
+      }
+      if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = setTimeout(() => {
+        searchDebounceTimer = null;
+        renderIdeas();
+      }, 150);
+    });
+
+    dom.tickerSearchInput.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && dom.tickerSearchInput.value) {
+        event.preventDefault();
+        if (searchDebounceTimer) {
+          clearTimeout(searchDebounceTimer);
+          searchDebounceTimer = null;
+        }
+        state.searchQuery = '';
+        dom.tickerSearchInput.value = '';
+        if (dom.clearTickerSearchBtn) dom.clearTickerSearchBtn.hidden = true;
+        renderIdeas();
+      }
+    });
+  }
+
+  if (dom.clearTickerSearchBtn) {
+    dom.clearTickerSearchBtn.addEventListener('click', () => {
+      if (searchDebounceTimer) {
+        clearTimeout(searchDebounceTimer);
+        searchDebounceTimer = null;
+      }
+      state.searchQuery = '';
+      if (dom.tickerSearchInput) {
+        dom.tickerSearchInput.value = '';
+        dom.tickerSearchInput.focus();
+      }
+      dom.clearTickerSearchBtn.hidden = true;
+      renderIdeas();
+    });
+  }
+
+  // Filter bulan dinamis (khusus tab Archived / Stoploss; tidak dipersistensi di localStorage)
+  if (dom.monthFilterSelect) {
+    dom.monthFilterSelect.addEventListener('change', () => {
+      state.monthFilter = dom.monthFilterSelect.value || 'all';
+      renderIdeas();
+    });
+  }
+
+  // Urutan kartu sinyal cerdas (Active, Archived, Stoploss — tersimpan di localStorage)
   if (dom.activeSortSelect) {
     dom.activeSortSelect.value = state.activeSort;
     dom.activeSortSelect.addEventListener('change', () => {

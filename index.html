@@ -107,18 +107,54 @@
         </button>
       </nav>
 
-      <div id="activeSubfilter" class="subfilter-bar" role="group" aria-label="Filter status dan urutan tanggal dibuat">
+      <div id="activeSubfilter" class="subfilter-bar" role="group" aria-label="Filter status, pencarian ticker, bulan, dan urutan sinyal">
         <div id="activeStatusChips" class="subfilter-chips">
           <button type="button" class="subfilter-chip active" data-subfilter="all">Semua <span id="subCountAll">0</span></button>
           <button type="button" class="subfilter-chip" data-subfilter="Ongoing">Ongoing <span id="subCountOngoing">0</span></button>
           <button type="button" class="subfilter-chip" data-subfilter="Hold">Hold <span id="subCountHold">0</span></button>
         </div>
-        <div class="subfilter-sort">
-          <label class="subfilter-sort-label" for="activeSortSelect">Urut:</label>
-          <select id="activeSortSelect" class="subfilter-sort-select" aria-label="Urutkan kartu sinyal berdasarkan tanggal dibuat" title="Urutkan berdasarkan tanggal sinyal dibuat">
-            <option value="newest" selected>Terbaru</option>
-            <option value="oldest">Terlama</option>
-          </select>
+        <div class="subfilter-controls">
+          <div class="ticker-search-wrap">
+            <svg class="ticker-search-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="8" />
+              <path d="m21 21-4.3-4.3" />
+            </svg>
+            <input
+              type="search"
+              id="tickerSearchInput"
+              class="ticker-search-input"
+              placeholder="Cari ticker / simbol..."
+              autocomplete="off"
+              spellcheck="false"
+              aria-label="Cari ticker atau simbol Yahoo Finance"
+            />
+            <button
+              type="button"
+              id="clearTickerSearchBtn"
+              class="ticker-search-clear"
+              aria-label="Hapus pencarian ticker"
+              title="Hapus pencarian"
+              hidden
+            >✕</button>
+          </div>
+          <div id="monthFilterWrap" class="subfilter-month" hidden>
+            <label class="subfilter-sort-label" for="monthFilterSelect">Bulan:</label>
+            <select id="monthFilterSelect" class="subfilter-sort-select" aria-label="Filter bulan sinyal closed" title="Filter berdasarkan bulan hit/sinyal">
+              <option value="all">Semua Bulan</option>
+            </select>
+          </div>
+          <div class="subfilter-sort">
+            <label class="subfilter-sort-label" for="activeSortSelect">Urut:</label>
+            <select id="activeSortSelect" class="subfilter-sort-select" aria-label="Urutkan kartu sinyal" title="Urutkan daftar sinyal">
+              <option value="newest" selected>Terbaru</option>
+              <option value="oldest">Terlama</option>
+              <option value="nearest_entry">Paling dekat ke Entry</option>
+              <option value="nearest_tp">Paling dekat ke TP</option>
+              <option value="nearest_sl">Paling dekat ke SL</option>
+              <option value="highest_rr">R:R tertinggi</option>
+              <option value="highest_pnl">% Floating / Realized terbesar</option>
+            </select>
+          </div>
         </div>
       </div>
     </div>

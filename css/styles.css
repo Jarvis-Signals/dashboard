@@ -2107,11 +2107,141 @@ button.winrate-stat {
   flex-wrap: wrap;
 }
 
+.subfilter-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex: 1 1 260px;
+  justify-content: flex-end;
+}
+
+.ticker-search-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: 1 1 140px;
+  min-width: 132px;
+  max-width: 240px;
+}
+
+.ticker-search-icon {
+  position: absolute;
+  left: 9px;
+  color: var(--text-muted);
+  pointer-events: none;
+  flex-shrink: 0;
+}
+
+.ticker-search-input {
+  width: 100%;
+  border: 1px solid var(--border);
+  background: var(--bg-card-inner);
+  color: var(--text-main);
+  font-family: inherit;
+  font-size: 0.72rem;
+  font-weight: 500;
+  padding: 4px 24px 4px 27px;
+  border-radius: 99px;
+  line-height: 1.3;
+  outline: none;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.ticker-search-input::placeholder {
+  color: var(--text-muted);
+  opacity: 0.85;
+}
+
+.ticker-search-input:focus {
+  border-color: var(--primary);
+  background: var(--bg-card);
+}
+
+.ticker-search-input::-webkit-search-cancel-button,
+.ticker-search-input::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+  display: none;
+}
+
+.ticker-search-clear {
+  position: absolute;
+  right: 5px;
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.66rem;
+  line-height: 1;
+  border-radius: 99px;
+  cursor: pointer;
+  padding: 0;
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+.ticker-search-clear:hover {
+  color: var(--text-main);
+  background: var(--bg-hover);
+}
+
+.subfilter-month {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
 .subfilter-sort {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  margin-left: auto;
+}
+
+.subfilter-sort-select {
+  max-width: 190px;
+}
+
+.state-box-title {
+  color: var(--text-main);
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.state-box-sub {
+  color: var(--text-muted);
+  font-size: 0.79rem;
+  max-width: 340px;
+  line-height: 1.45;
+}
+
+.reset-filter-btn {
+  min-height: 34px;
+  padding: 6px 14px;
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+
+@media (max-width: 639px) {
+  .subfilter-controls {
+    width: 100%;
+    flex: 1 1 100%;
+    margin-left: 0;
+    justify-content: space-between;
+  }
+
+  .ticker-search-wrap {
+    max-width: none;
+    flex: 1 1 100%;
+  }
+
+  .subfilter-sort-select {
+    max-width: 165px;
+  }
 }
 
 .subfilter-sort-label {
