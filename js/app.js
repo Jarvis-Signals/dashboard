@@ -332,6 +332,7 @@ const dom = {
   subCountHold: document.getElementById('subCountHold'),
   activeSortSelect: document.getElementById('activeSortSelect'),
   addSignalTitle: document.getElementById('addSignalTitle'),
+  addSignalSub: document.getElementById('addSignalSub'),
   submitSignalBtn: document.getElementById('submitSignalBtn'),
   auditLogPanel: document.getElementById('auditLogPanel'),
   auditLogCount: document.getElementById('auditLogCount'),
@@ -1793,6 +1794,7 @@ function applyAdminMode() {
     dom.addSignalModal?.removeAttribute('hidden');
     const titleEl = document.getElementById('addSignalTitle');
     if (titleEl) titleEl.textContent = 'Tambah Sinyal Pribadi (Lokal)';
+    syncAddSignalModalCopy(true);
     if (dom.includeLocalInStatsToggle) {
       dom.includeLocalInStatsToggle.checked = readIncludeLocalInStats();
     }
@@ -1811,13 +1813,38 @@ function applyAdminMode() {
 // ========================================================
 // Modals: Tambah Sinyal & Disclaimer
 // ========================================================
+const ADD_SIGNAL_SUB_ADMIN_HTML = 'Saat Firebase aktif &amp; login Admin, sinyal tersimpan real-time di Cloud Firestore. Saat harga Yahoo Finance menyentuh <strong>Take Profit</strong>, status otomatis berubah menjadi <strong>Target Archived</strong> dan pindah ke tab <strong>Archived</strong>. Saat menyentuh <strong>Stop Loss</strong>, status berubah menjadi <strong>Hit Stoploss</strong> dan pindah ke tab <strong>Stoploss</strong>.';
+const ADD_SIGNAL_SUB_USER_LOCAL_HTML = 'Sinyal pribadi disimpan lokal di browser ini (tidak mengubah data publik). Saat harga Yahoo Finance menyentuh <strong>Take Profit</strong>, status otomatis menjadi <strong>Target Archived</strong>, dan saat menyentuh <strong>Stop Loss</strong> menjadi <strong>Hit Stoploss</strong>.';
+
+function syncAddSignalModalCopy(isUserLocalMode) {
+  if (!dom.addSignalSub) return;
+  dom.addSignalSub.innerHTML = isUserLocalMode ? ADD_SIGNAL_SUB_USER_LOCAL_HTML : ADD_SIGNAL_SUB_ADMIN_HTML;
+}
+
 function syncStatusLockUI() {
   const lockEl = document.getElementById('inputStatusLocked');
   const badgeEl = document.getElementById('statusLockBadge');
-  if (!lockEl) return; syncStatusLockUI();
+  if (!lockEl) return;
   const locked = Boolean(lockEl.checked);
+  const cardEl = lockEl.closest('.status-lock-card');
   lockEl.setAttribute('aria-checked', String(locked));
+  cardEl?.classList.toggle('is-checked', locked);
   if (badgeEl) badgeEl.textContent = locked ? 'Terkunci' : 'Otomatis';
+}
+
+function syncAutoBepBadge() {
+  const bepEl = document.getElementById('inputAutoBEP');
+  const badgeEl = document.getElementById('autoBepBadge');
+  const wrap = document.getElementById('autoBepCheckWrap');
+  if (!bepEl) return;
+  const isDisabled = Boolean(bepEl.disabled);
+  const isChecked = !isDisabled && Boolean(bepEl.checked);
+  bepEl.setAttribute('aria-disabled', String(isDisabled));
+  bepEl.setAttribute('aria-checked', String(isChecked));
+  wrap?.classList.toggle('is-checked', isChecked);
+  if (badgeEl) {
+    badgeEl.textContent = isDisabled ? 'Perlu TP 2/3' : (isChecked ? 'Aktif' : 'Nonaktif');
+  }
 }
 
 function syncAutoBepAvailability() {
@@ -1825,13 +1852,16 @@ function syncAutoBepAvailability() {
   const wrap = document.getElementById('autoBepCheckWrap');
   const hint = document.getElementById('autoBepHint');
   if (!bepEl) return;
-  const tp2Val = document.getElementById('inputTP2')?.value.trim() || '';
-  const tp3Val = document.getElementById('inputTP3')?.value.trim() || '';
-  const hasMultiTp = Boolean(tp2Val || tp3Val);
+  const tp2Raw = document.getElementById('inputTP2')?.value.trim() || '';
+  const tp3Raw = document.getElementById('inputTP3')?.value.trim() || '';
+  const tp2Num = tp2Raw ? parseFloat(tp2Raw) : NaN;
+  const tp3Num = tp3Raw ? parseFloat(tp3Raw) : NaN;
+  const hasMultiTp = (Number.isFinite(tp2Num) && tp2Num > 0) || (Number.isFinite(tp3Num) && tp3Num > 0);
   bepEl.disabled = !hasMultiTp;
   if (!hasMultiTp) bepEl.checked = false;
   wrap?.classList.toggle('is-disabled', !hasMultiTp);
   if (hint) hint.hidden = hasMultiTp;
+  syncAutoBepBadge();
 }
 
 function setExtraTargetRowVisible(slot, visible) {
@@ -1937,8 +1967,14 @@ function openAddSignalModal() {
   dom.addSignalForm?.reset();
   const editIdEl = document.getElementById('inputEditId');
   if (editIdEl) editIdEl.value = '';
-  if (dom.addSignalTitle) dom.addSignalTitle.textContent = 'Buat Target Sinyal';
-  if (dom.submitSignalBtn) dom.submitSignalBtn.textContent = 'Simpan & Pantau Harga';
+  const isUserLocalMode = canManageLocalUserSignals && !isAdminMode;
+  if (dom.addSignalTitle) {
+    dom.addSignalTitle.textContent = isUserLocalMode ? 'Tambah Sinyal Pribadi (Lokal)' : 'Buat Target Sinyal';
+  }
+  syncAddSignalModalCopy(isUserLocalMode);
+  if (dom.submitSignalBtn) {
+    dom.submitSignalBtn.textContent = isUserLocalMode ? 'Simpan Sinyal Pribadi' : 'Simpan & Pantau Harga';
+  }
   if (dom.resetOverrideBtn) dom.resetOverrideBtn.hidden = true;
   setExtraBuyRowVisible(2, false);
   setExtraBuyRowVisible(3, false);
@@ -1948,7 +1984,8 @@ function openAddSignalModal() {
   if (statusEl) statusEl.value = 'Ongoing';
   const lockEl = document.getElementById('inputStatusLocked');
   if (lockEl) lockEl.checked = false;
-  const autoBepEl = document.getElementById('inputAutoBEP'); syncStatusLockUI();
+  syncStatusLockUI();
+  const autoBepEl = document.getElementById('inputAutoBEP');
   if (autoBepEl) autoBepEl.checked = false;
   syncAutoBepAvailability();
   const hiddenPeriodEl = document.getElementById('inputPeriod');
@@ -1967,7 +2004,13 @@ function openEditSignalModal(item) {
   dom.addSignalForm?.reset();
   const editIdEl = document.getElementById('inputEditId');
   if (editIdEl) editIdEl.value = item.id || '';
-  if (dom.addSignalTitle) dom.addSignalTitle.textContent = `Edit Sinyal ${item.Ticker || ''}`;
+  const isUserLocalMode = canManageLocalUserSignals && !isAdminMode;
+  if (dom.addSignalTitle) {
+    dom.addSignalTitle.textContent = isUserLocalMode
+      ? `Edit Sinyal Pribadi ${item.Ticker || ''}`
+      : `Edit Sinyal ${item.Ticker || ''}`;
+  }
+  syncAddSignalModalCopy(isUserLocalMode);
   if (dom.submitSignalBtn) dom.submitSignalBtn.textContent = 'Simpan Perubahan';
   if (dom.resetOverrideBtn) dom.resetOverrideBtn.hidden = !item.hasOverride;
 
@@ -1988,8 +2031,9 @@ function openEditSignalModal(item) {
   setVal('inputStatus', normalizeSignalStatus(item.Status));
   const lockEl = document.getElementById('inputStatusLocked');
   if (lockEl) lockEl.checked = Boolean(item.StatusLocked);
+  syncStatusLockUI();
 
-  const hasBuy2 = Boolean(item.Buy2 && String(item.Buy2).trim() !== ''); syncStatusLockUI();
+  const hasBuy2 = Boolean(item.Buy2 && String(item.Buy2).trim() !== '');
   const hasBuy3 = Boolean(item.Buy3 && String(item.Buy3).trim() !== '');
   setExtraBuyRowVisible(2, hasBuy2);
   setExtraBuyRowVisible(3, hasBuy3);
@@ -2019,6 +2063,7 @@ function openEditSignalModal(item) {
   if (autoBepEl && !autoBepEl.disabled) {
     autoBepEl.checked = Boolean(item.AutoBEP);
   }
+  syncAutoBepBadge();
 
   renderAuditLogPanel(item);
   dom.addSignalModal.classList.add('open');
@@ -2093,6 +2138,7 @@ function openCloneSignalModal(item) {
   const editIdEl = document.getElementById('inputEditId');
   if (editIdEl) editIdEl.value = '';
   if (dom.addSignalTitle) dom.addSignalTitle.textContent = `Clone Sinyal ${item.Ticker || ''}`;
+  syncAddSignalModalCopy(false);
   if (dom.submitSignalBtn) dom.submitSignalBtn.textContent = 'Simpan Sinyal Baru';
   if (dom.resetOverrideBtn) dom.resetOverrideBtn.hidden = true;
   hideAuditLogPanel();
@@ -2115,8 +2161,9 @@ function openCloneSignalModal(item) {
   setVal('inputStatus', 'Ongoing');
   const lockEl = document.getElementById('inputStatusLocked');
   if (lockEl) lockEl.checked = false;
+  syncStatusLockUI();
 
-  const hasBuy2 = Boolean(item.Buy2 && String(item.Buy2).trim() !== ''); syncStatusLockUI();
+  const hasBuy2 = Boolean(item.Buy2 && String(item.Buy2).trim() !== '');
   const hasBuy3 = Boolean(item.Buy3 && String(item.Buy3).trim() !== '');
   setExtraBuyRowVisible(2, hasBuy2);
   setExtraBuyRowVisible(3, hasBuy3);
@@ -2146,6 +2193,7 @@ function openCloneSignalModal(item) {
   if (autoBepEl && !autoBepEl.disabled) {
     autoBepEl.checked = Boolean(item.AutoBEP);
   }
+  syncAutoBepBadge();
 
   dom.addSignalModal.classList.add('open');
   syncBodyScrollLock();
@@ -2166,6 +2214,8 @@ function closeAddSignalModal() {
   setExtraBuyRowVisible(3, false);
   setExtraTargetRowVisible(2, false);
   setExtraTargetRowVisible(3, false);
+  syncStatusLockUI();
+  syncAutoBepAvailability();
   syncBodyScrollLock();
 }
 
@@ -8400,6 +8450,7 @@ function bindEvents() {
   }
 
   document.getElementById('inputStatusLocked')?.addEventListener('change', syncStatusLockUI);
+  document.getElementById('inputAutoBEP')?.addEventListener('change', syncAutoBepBadge);
   // Export / Import JSON backup sinyal pribadi (khusus user)
   if (canManageLocalUserSignals && dom.exportUserLocalJsonBtn) {
     dom.exportUserLocalJsonBtn.addEventListener('click', () => exportUserLocalSignalsJson());

@@ -200,7 +200,7 @@
           </svg>
         </button>
       </div>
-      <p class="modal-sub">
+      <p id="addSignalSub" class="modal-sub">
         Saat Firebase aktif &amp; login Admin, sinyal tersimpan real-time di Cloud Firestore. Saat harga Yahoo Finance menyentuh <strong>Take Profit</strong>, status otomatis berubah menjadi <strong>Target Archived</strong> dan pindah ke tab <strong>Archived</strong>. Saat menyentuh <strong>Stop Loss</strong>, status berubah menjadi <strong>Hit Stoploss</strong> dan pindah ke tab <strong>Stoploss</strong>.
       </p>
       <form id="addSignalForm" class="signal-form">
@@ -393,13 +393,33 @@
           </span>
         </label>
 
-        <label class="status-lock-check auto-bep-check" id="autoBepCheckWrap">
-          <input type="checkbox" id="inputAutoBEP" name="autoBEP" />
-          <span>Aktifkan Auto Breakeven (BEP) saat TP 1 Hit (pindahkan proteksi SL ke Avg/Entry)</span>
+        <label class="status-lock-card auto-bep-card is-disabled" id="autoBepCheckWrap" for="inputAutoBEP">
+          <span class="status-lock-copy">
+            <span class="status-lock-title-row">
+              <span class="status-lock-title">Auto Breakeven (BEP)</span>
+              <span class="status-lock-pill auto-bep-pill" id="autoBepBadge">Perlu TP 2/3</span>
+            </span>
+            <span class="status-lock-desc">
+              Saat TP 1 Hit, proteksi SL otomatis berpindah ke harga Avg/Entry.
+            </span>
+            <small id="autoBepHint" class="auto-bep-hint">
+              Tambahkan TP 2 atau TP 3 untuk mengaktifkan Auto BEP.
+            </small>
+          </span>
+          <span class="status-lock-control">
+            <input
+              type="checkbox"
+              id="inputAutoBEP"
+              name="autoBEP"
+              class="status-lock-switch auto-bep-switch"
+              role="switch"
+              aria-checked="false"
+              aria-disabled="true"
+              aria-describedby="autoBepBadge autoBepHint"
+              disabled
+            />
+          </span>
         </label>
-        <small id="autoBepHint" class="form-hint" hidden>
-          Fitur AutoBEP aktif untuk sinyal multi-TP (tambahkan TP 2 atau TP 3).
-        </small>
 
         <label class="form-field">
           <span>Catatan Analisis (opsional)</span>

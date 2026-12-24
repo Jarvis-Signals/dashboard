@@ -7515,7 +7515,8 @@ button.winrate-stat:focus-visible {
   background: var(--bg-hover);
 }
 
-.status-lock-card:has(.status-lock-switch:checked) {
+.status-lock-card:not(.auto-bep-card):has(.status-lock-switch:checked),
+.status-lock-card:not(.auto-bep-card).is-checked {
   border-color: rgba(245, 158, 11, 0.55);
   background: var(--warning-soft);
 }
@@ -7550,7 +7551,8 @@ button.winrate-stat:focus-visible {
   border: 1px solid var(--border);
 }
 
-.status-lock-card:has(.status-lock-switch:checked) .status-lock-pill {
+.status-lock-card:not(.auto-bep-card):has(.status-lock-switch:checked) .status-lock-pill,
+.status-lock-card:not(.auto-bep-card).is-checked .status-lock-pill {
   color: var(--warning);
   border-color: rgba(245, 158, 11, 0.45);
   background: rgba(245, 158, 11, 0.14);
@@ -7604,7 +7606,8 @@ button.winrate-stat:focus-visible {
   outline-offset: 2px;
 }
 
-[data-theme="light"] .status-lock-card:has(.status-lock-switch:checked) {
+[data-theme="light"] .status-lock-card:not(.auto-bep-card):has(.status-lock-switch:checked),
+[data-theme="light"] .status-lock-card:not(.auto-bep-card).is-checked {
   background: rgba(245, 158, 11, 0.08);
 }
 
@@ -7612,6 +7615,83 @@ button.winrate-stat:focus-visible {
   .status-lock-card,
   .status-lock-switch,
   .status-lock-switch::after {
+    transition: none;
+  }
+}
+
+/* =========================================================
+   v32.21: Revamp Auto BEP Switch Card (3 state)
+   ========================================================= */
+.auto-bep-card.is-disabled {
+  border-style: dashed;
+  opacity: 0.72;
+  cursor: not-allowed;
+}
+
+.auto-bep-card.is-disabled:hover {
+  border-color: var(--border);
+  background: var(--bg-card-inner);
+}
+
+.status-lock-card.auto-bep-card:not(.is-disabled):has(.auto-bep-switch:checked),
+.status-lock-card.auto-bep-card:not(.is-disabled).is-checked {
+  border-color: rgba(16, 185, 129, 0.55);
+  background: var(--success-soft);
+}
+
+.status-lock-card.auto-bep-card:not(.is-disabled):has(.auto-bep-switch:checked) .auto-bep-pill,
+.status-lock-card.auto-bep-card:not(.is-disabled).is-checked .auto-bep-pill {
+  color: var(--success);
+  border-color: rgba(16, 185, 129, 0.45);
+  background: rgba(16, 185, 129, 0.14);
+}
+
+.auto-bep-switch:checked {
+  background: var(--success);
+  border-color: var(--success);
+}
+
+.auto-bep-switch:checked::after {
+  transform: translateX(18px);
+  background: #0b0f19;
+}
+
+.auto-bep-switch:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.auto-bep-switch:disabled::after {
+  background: var(--text-muted);
+}
+
+.auto-bep-hint {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.66rem;
+  font-weight: 600;
+  color: var(--warning);
+  line-height: 1.3;
+}
+
+[data-theme="light"] .auto-bep-hint {
+  color: #b45309;
+}
+
+[data-theme="light"] .status-lock-card.auto-bep-card:not(.is-disabled):has(.auto-bep-switch:checked),
+[data-theme="light"] .status-lock-card.auto-bep-card:not(.is-disabled).is-checked {
+  background: rgba(16, 185, 129, 0.08);
+}
+
+[data-theme="light"] .status-lock-card.auto-bep-card:not(.is-disabled):has(.auto-bep-switch:checked) .auto-bep-pill,
+[data-theme="light"] .status-lock-card.auto-bep-card:not(.is-disabled).is-checked .auto-bep-pill {
+  color: #047857;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .auto-bep-card,
+  .auto-bep-switch,
+  .auto-bep-switch::after {
     transition: none;
   }
 }
