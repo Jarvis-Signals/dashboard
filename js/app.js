@@ -4119,7 +4119,8 @@ function createCardMarkup(entry, idx) {
   const nextLabel = evalInfo.nextTarget?.shortLabel || 'TP';
 
   const distText =
-    evalInfo.status === 'Target Archived'
+    evalInfo.distanceLabel ||
+    (evalInfo.status === 'Target Archived'
       ? 'Target Tercapai'
       : evalInfo.status === 'Hit Stoploss'
         ? 'SL Tercapai'
@@ -4127,11 +4128,120 @@ function createCardMarkup(entry, idx) {
           ? evalInfo.distanceToTpPct > 0
             ? `Ke ${nextLabel} ${evalInfo.distanceToTpPct.toFixed(1)}%`
             : `Di atas ${nextLabel}`
-          : '';
+          : '');
 
   const progressMarkersHtml = (evalInfo.targetMarkers || [])
     .map((m) => `<span class="tp-progress-marker" style="left: ${m.pct.toFixed(1)}%" title="${escapeHtml(m.label)}"></span>`)
     .join('');
+
+  const buildPriceLadderHtml = () => {
+    const lad = evalInfo.ladder;
+    if (!lad) return '';
+    const meta = evalInfo.distanceMeta || {};
+    const toneClass = meta.tone || 'is-neutral';
+
+    const zones = [];
+    const ePct = lad.entryPct;
+    const sPct = lad.slPct;
+    const fPct = lad.finalTpPct;
+    const pPct = lad.pricePct;
+
+    if (Number.isFinite(sPct) && Number.isFinite(ePct)) {
+      const lo = Math.min(sPct, ePct);
+      const w = Math.abs(ePct - sPct);
+      if (w > 0) {
+        zones.push(`<span class="ladder-zone ladder-zone--risk" style="left: ${lo.toFixed(2)}%; width: ${w.toFixed(2)}%"></span>`);
+      }
+    }
+    if (Number.isFinite(ePct) && Number.isFinite(fPct)) {
+      const lo = Math.min(ePct, fPct);
+      const w = Math.abs(fPct - ePct);
+      if (w > 0) {
+        zones.push(`<span class="ladder-zone ladder-zone--reward" style="left: ${lo.toFixed(2)}%; width: ${w.toFixed(2)}%"></span>`);
+      }
+    }
+    if (Number.isFinite(ePct) && Number.isFinite(pPct)) {
+      const lo = Math.min(ePct, pPct);
+      const w = Math.abs(pPct - ePct);
+      if (w > 0.2) {
+        const isProfitSide = pPct >= ePct;
+        const activeClass = evalInfo.status === 'Target Archived'
+          ? 'is-profit'
+          : evalInfo.status === 'Hit Stoploss'
+            ? 'is-loss'
+            : toneClass === 'is-testing-sl' || toneClass === 'is-near-sl'
+              ? 'is-loss'
+              : toneClass === 'is-warn-sl'
+                ? 'is-warn'
+                : isProfitSide
+                  ? 'is-profit'
+                  : 'is-loss';
+        zones.push(`<span class="ladder-zone ladder-zone--active ${activeClass}" style="left: ${lo.toFixed(2)}%; width: ${w.toFixed(2)}%"></span>`);
+      }
+    }
+
+    const ticks = [];
+    if (lad.autoBepActive && Number.isFinite(lad.origSlPct) && Number.isFinite(lad.origSl)) {
+      ticks.push(
+        `<span class="ladder-marker ladder-marker--orig-sl" style="left: ${lad.origSlPct.toFixed(2)}%" title="${escapeHtml(`SL Awal: ${formatPrice(lad.origSl, '-', cur)}`)}"></span>`
+      );
+    }
+    if (Number.isFinite(sPct) && Number.isFinite(lad.effectiveSl)) {
+      const slMarkerClass = lad.autoBepActive ? 'ladder-marker--bep' : 'ladder-marker--sl';
+      const slTitle = `${lad.autoBepActive ? 'BEP' : 'SL'}: ${formatPrice(lad.effectiveSl, '-', cur)}`;
+      ticks.push(
+        `<span class="ladder-marker ${slMarkerClass}" style="left: ${sPct.toFixed(2)}%" title="${escapeHtml(slTitle)}"></span>`
+      );
+    }
+    if (Number.isFinite(ePct) && Number.isFinite(lad.entryPrice)) {
+      const eTitle = `${hasAveraged ? 'Avg' : 'Entry'}: ${formatPrice(lad.entryPrice, '-', cur)}`;
+      ticks.push(
+        `<span class="ladder-marker ladder-marker--entry" style="left: ${ePct.toFixed(2)}%" title="${escapeHtml(eTitle)}"></span>`
+      );
+    }
+    for (const tm of (lad.tpMarkersPct || [])) {
+      if (!Number.isFinite(tm.pct)) continue;
+      const cls = ['ladder-marker', 'ladder-marker--tp'];
+      if (tm.isHit) cls.push('is-hit');
+      if (tm.isNext) cls.push('is-next');
+      ticks.push(
+        `<span class="${cls.join(' ')}" style="left: ${tm.pct.toFixed(2)}%" title="${escapeHtml(`${tm.label}: ${formatPrice(tm.price, '-', cur)}${tm.isHit ? ' (Hit)' : ''}`)}"></span>`
+      );
+    }
+
+    const dotHtml =
+      Number.isFinite(pPct) && Number.isFinite(lad.livePrice)
+        ? `<span class="ladder-dot ${toneClass}" style="left: ${pPct.toFixed(2)}%" title="${escapeHtml(`Harga: ${formatPrice(lad.livePrice, '-', cur)}`)}"></span>`
+        : '';
+
+    const leftText = meta.leftText || '';
+    const rightText = meta.rightText || '';
+    const leftTone = meta.leftTone || 'muted';
+    const rightTone = meta.rightTone || 'muted';
+    const ariaSummary = [leftText, rightText].filter(Boolean).join(' | ') || distText || 'Rentang SL-Entry-TP';
+
+    return `
+      <div class="price-ladder-wrap ${toneClass}" role="img" aria-label="${escapeHtml(`Posisi harga terhadap SL, Entry, TP: ${ariaSummary}`)}">
+        <div class="price-ladder-track-wrap">
+          <div class="price-ladder-track">
+            ${zones.join('')}
+            ${ticks.join('')}
+            ${dotHtml}
+          </div>
+        </div>
+        ${
+          leftText || rightText
+            ? `<div class="price-ladder-labels">
+                <span class="ladder-dist ladder-dist--${escapeHtml(leftTone)}">${escapeHtml(leftText)}</span>
+                <span class="ladder-dist ladder-dist--${escapeHtml(rightTone)}">${escapeHtml(rightText)}</span>
+              </div>`
+            : distText
+              ? `<div class="price-ladder-labels"><span class="ladder-dist ladder-dist--muted">${escapeHtml(distText)}</span></div>`
+              : ''
+        }
+      </div>`;
+  };
+  const priceLadderHtml = buildPriceLadderHtml();
 
   let hitBanner = '';
   if (evalInfo.status === 'Target Archived') {
@@ -4244,14 +4354,16 @@ function createCardMarkup(entry, idx) {
           ${hasQuote && Number.isFinite(quote.volume) && quote.volume > 0 ? `<span>Vol ${escapeHtml(formatVolume(quote.volume))}</span>` : ''}
         </div>
         ${
-          progressWidth !== null
-            ? `<div class="tp-progress-wrap">
-                <div class="tp-progress-bar">
-                  <div class="tp-progress-fill ${progressFillClass}" style="width: ${progressWidth}%"></div>${progressMarkersHtml}
-                </div>
-                <span class="tp-progress-text">${escapeHtml(distText)}</span>
-              </div>`
-            : ''
+          priceLadderHtml
+            ? priceLadderHtml
+            : progressWidth !== null
+              ? `<div class="tp-progress-wrap">
+                  <div class="tp-progress-bar">
+                    <div class="tp-progress-fill ${progressFillClass}" style="width: ${progressWidth}%"></div>${progressMarkersHtml}
+                  </div>
+                  <span class="tp-progress-text">${escapeHtml(distText)}</span>
+                </div>`
+              : ''
         }
       </div>
 

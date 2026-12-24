@@ -1379,14 +1379,41 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
       ? ((currentPrice - slNum) / currentPrice) * 100 * (isLong ? 1 : -1)
       : NaN;
 
-  const buildExtras = (forceFullProgress = false, overrideEffectiveAvg = NaN) => {
+  const autoBepEnabled =
+    config.AUTO_BEP === true ||
+    config.AUTO_BEP_ON_TP1 === true ||
+    item?.AutoBEP === true ||
+    item?.autoBep === true;
+
+  const fmtPctClean = (val, forceSign = true) => {
+    if (!Number.isFinite(val)) return '';
+    const rounded = Math.abs(val) < 0.05 ? 0 : val;
+    const sign = forceSign
+      ? (rounded > 0 ? '+' : rounded < 0 ? '-' : '')
+      : (rounded < 0 ? '-' : '');
+    return `${sign}${Math.abs(rounded).toFixed(1)}%`;
+  };
+
+  const buildExtras = (forceFullProgress = false, overrideEffectiveAvg = NaN, extraState = {}) => {
     const buy1Record = hitBuysMap.get('BUY1') || null;
+    const buy1Hit = Boolean(buy1Record);
     const hitBuys = extraBuys.filter((b) => hitBuysMap.has(b.key)).map((b) => hitBuysMap.get(b.key));
     const filledBuys = buy1 ? [buy1, ...hitBuys] : [...hitBuys];
     const computedAvg = filledBuys.length > 0 ? calcAveragePrice(filledBuys) : (Number.isFinite(entryNum) ? entryNum : NaN);
     const effectiveAvg = Number.isFinite(overrideEffectiveAvg) && overrideEffectiveAvg > 0
       ? overrideEffectiveAvg
       : computedAvg;
+
+    const tp1Key = targets[0]?.key || 'TP1';
+    const tp1IsHit = hitTargetsMap.has(tp1Key) || hitTargetsMap.has('TP1');
+    const bepLevel = Number.isFinite(effectiveAvg) && effectiveAvg > 0 ? effectiveAvg : entryNum;
+    const autoBepActive = Boolean(
+      autoBepEnabled &&
+      tp1IsHit &&
+      Number.isFinite(bepLevel) &&
+      bepLevel > 0
+    );
+    const effectiveSl = autoBepActive ? bepLevel : slNum;
 
     const targetMarkers = [];
     if (Number.isFinite(effectiveAvg) && Number.isFinite(finalTpNum) && finalTpNum !== effectiveAvg) {
@@ -1415,6 +1442,284 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
         ? ((currentPrice - effectiveAvg) / effectiveAvg) * 100 * (isLong ? 1 : -1)
         : NaN;
 
+    const distanceToEffectiveSlPct =
+      Number.isFinite(currentPrice) && Number.isFinite(effectiveSl) && currentPrice > 0
+        ? ((currentPrice - effectiveSl) / currentPrice) * 100 * (isLong ? 1 : -1)
+        : NaN;
+
+    const distanceToEntryPct =
+      Number.isFinite(currentPrice) && Number.isFinite(effectiveAvg) && effectiveAvg > 0
+        ? ((currentPrice - effectiveAvg) / effectiveAvg) * 100 * (isLong ? 1 : -1)
+        : NaN;
+
+    const closedStatus = extraState?.closedStatus || null;
+    const isClosedState = closedStatus === 'Target Archived' || closedStatus === 'Hit Stoploss';
+    const ladderPrice = isClosedState && Number.isFinite(extraState?.dotPrice)
+      ? extraState.dotPrice
+      : currentPrice;
+
+    // Ladder visual SL ── Harga ── Entry ── TP (untuk Short dibalik agar SL tetap di kiri & TP di kanan)
+    let ladder = null;
+    const pricePoints = [];
+    if (Number.isFinite(effectiveSl) && effectiveSl > 0) pricePoints.push(effectiveSl);
+    if (autoBepActive && Number.isFinite(slNum) && slNum > 0) pricePoints.push(slNum);
+    if (Number.isFinite(effectiveAvg) && effectiveAvg > 0) pricePoints.push(effectiveAvg);
+    for (const t of targets) {
+      if (Number.isFinite(t.price) && t.price > 0) pricePoints.push(t.price);
+    }
+    if (Number.isFinite(ladderPrice) && ladderPrice > 0) pricePoints.push(ladderPrice);
+
+    if (pricePoints.length >= 2) {
+      const minPrice = Math.min(...pricePoints);
+      const maxPrice = Math.max(...pricePoints);
+      const span = maxPrice - minPrice;
+      if (span > 0) {
+        const toPct = (val) => {
+          if (!Number.isFinite(val)) return null;
+          const rawRatio = isLong
+            ? (val - minPrice) / span
+            : (maxPrice - val) / span;
+          return Math.max(0, Math.min(100, rawRatio * 100));
+        };
+
+        const tpMarkersPct = targets
+          .filter((t) => Number.isFinite(t.price) && t.price > 0)
+          .map((t) => ({
+            key: t.key,
+            label: t.shortLabel || t.label || t.key,
+            price: t.price,
+            pct: toPct(t.price),
+            isHit: closedStatus === 'Target Archived' || hitTargetsMap.has(t.key),
+            isNext: !isClosedState && Boolean(nextTarget && nextTarget.key === t.key),
+            isFinal: Boolean(finalTarget && finalTarget.key === t.key)
+          }));
+
+        ladder = {
+          minPrice,
+          maxPrice,
+          isLong,
+          slPct: toPct(effectiveSl),
+          origSlPct: Number.isFinite(slNum) && slNum > 0 ? toPct(slNum) : null,
+          bepPct: autoBepActive ? toPct(effectiveSl) : null,
+          entryPct: toPct(effectiveAvg),
+          pricePct: Number.isFinite(ladderPrice) && ladderPrice > 0 ? toPct(ladderPrice) : null,
+          tpMarkersPct,
+          finalTpPct: Number.isFinite(finalTpNum) && finalTpNum > 0 ? toPct(finalTpNum) : null,
+          effectiveSl,
+          origSl: slNum,
+          entryPrice: effectiveAvg,
+          livePrice: Number.isFinite(ladderPrice) && ladderPrice > 0 ? ladderPrice : null,
+          autoBepActive
+        };
+      }
+    }
+
+    // Deteksi uji level menunggu konfirmasi 1 tick (BEI atau strict break)
+    const slLabel = autoBepActive ? 'BEP' : 'SL';
+    const nextTpLabel = nextTarget?.shortLabel || 'TP';
+
+    const isTestingSl = Boolean(
+      !isClosedState &&
+      isLiveAllowed &&
+      Number.isFinite(currentPrice) &&
+      Number.isFinite(effectiveSl) &&
+      requireBreakOneTickSL &&
+      (isLong ? currentPrice <= effectiveSl : currentPrice >= effectiveSl) &&
+      !isPriceBreakingSL(currentPrice, effectiveSl, isLong, requireBreakOneTickSL, isIdxSymbol)
+    );
+
+    const isTestingTp = Boolean(
+      !isClosedState &&
+      isLiveAllowed &&
+      Number.isFinite(currentPrice) &&
+      Number.isFinite(refTpForDist) &&
+      requireBreakOneTickTP &&
+      (isLong ? currentPrice >= refTpForDist : currentPrice <= refTpForDist) &&
+      !isPriceBreakingTP(currentPrice, refTpForDist, isLong, requireBreakOneTickTP, isIdxSymbol)
+    );
+
+    const slMovePct = Number.isFinite(distanceToEffectiveSlPct)
+      ? -distanceToEffectiveSlPct
+      : NaN;
+    const formatSlDistText = () => {
+      if (!Number.isFinite(slMovePct)) return '';
+      const cleaned = Math.abs(slMovePct) < 0.05 ? 0 : slMovePct;
+      const sign = cleaned > 0 ? '+' : cleaned < 0 ? '-' : '';
+      return `${sign}${Math.abs(cleaned).toFixed(1)}% ke ${slLabel}`;
+    };
+    const formatTpDistText = () => {
+      if (!Number.isFinite(distanceToTpPct)) return '';
+      if (distanceToTpPct < -0.05) return `Di atas ${nextTpLabel}`;
+      const cleaned = Math.abs(distanceToTpPct) < 0.05 ? 0 : distanceToTpPct;
+      return `${cleaned > 0 ? '+' : ''}${cleaned.toFixed(1)}% ke ${nextTpLabel}`;
+    };
+
+    let distanceLabel = '';
+    let distanceMeta = {
+      mode: 'none',
+      tone: 'is-neutral',
+      leftText: '',
+      rightText: '',
+      leftTone: 'muted',
+      rightTone: 'muted',
+      isTestingSl: false,
+      isTestingTp: false
+    };
+
+    if (closedStatus === 'Target Archived') {
+      const refExit = Number.isFinite(extraState?.targetLevel)
+        ? extraState.targetLevel
+        : Number.isFinite(finalTpNum)
+          ? finalTpNum
+          : ladderPrice;
+      const realized =
+        Number.isFinite(refExit) && Number.isFinite(effectiveAvg) && effectiveAvg > 0
+          ? ((refExit - effectiveAvg) / effectiveAvg) * 100 * (isLong ? 1 : -1)
+          : NaN;
+      distanceLabel = 'Target Tercapai';
+      distanceMeta = {
+        mode: 'archived',
+        tone: 'is-hit',
+        leftText: Number.isFinite(realized) ? `Realisasi ${fmtPctClean(realized)}` : '',
+        rightText: 'Target Tercapai',
+        leftTone: 'success',
+        rightTone: 'success',
+        isTestingSl: false,
+        isTestingTp: false
+      };
+    } else if (closedStatus === 'Hit Stoploss') {
+      const refExit = Number.isFinite(effectiveSl)
+        ? effectiveSl
+        : Number.isFinite(extraState?.dotPrice)
+          ? extraState.dotPrice
+          : NaN;
+      const realized =
+        Number.isFinite(refExit) && Number.isFinite(effectiveAvg) && effectiveAvg > 0
+          ? ((refExit - effectiveAvg) / effectiveAvg) * 100 * (isLong ? 1 : -1)
+          : NaN;
+      distanceLabel = 'SL Tercapai';
+      distanceMeta = {
+        mode: 'stoploss',
+        tone: 'is-sl',
+        leftText: 'SL Tercapai',
+        rightText: Number.isFinite(realized) ? `Realisasi ${fmtPctClean(realized)}` : '',
+        leftTone: 'danger',
+        rightTone: 'danger',
+        isTestingSl: false,
+        isTestingTp: false
+      };
+    } else if (Number.isFinite(currentPrice)) {
+      if (isTestingSl) {
+        const slPctTxt = fmtPctClean(distanceToEffectiveSlPct, false);
+        distanceLabel = `Uji ${slLabel} (${slPctTxt})`;
+        const rightText = Number.isFinite(distanceToTpPct) ? formatTpDistText() : '';
+        distanceMeta = {
+          mode: 'testing_sl',
+          tone: 'is-testing-sl',
+          leftText: distanceLabel,
+          rightText,
+          leftTone: 'danger',
+          rightTone: Number.isFinite(distanceToTpPct) && distanceToTpPct < 1.5 ? 'success' : 'muted',
+          isTestingSl: true,
+          isTestingTp: false
+        };
+      } else if (isTestingTp) {
+        distanceLabel = `Uji ${nextTpLabel}`;
+        const leftText = Number.isFinite(distanceToEffectiveSlPct) ? formatSlDistText() : '';
+        const leftTone = Number.isFinite(distanceToEffectiveSlPct)
+          ? (distanceToEffectiveSlPct < 1.0 ? 'danger' : distanceToEffectiveSlPct < 1.5 ? 'warning' : (autoBepActive ? 'bep' : 'muted'))
+          : 'muted';
+        distanceMeta = {
+          mode: 'testing_tp',
+          tone: 'is-testing-tp',
+          leftText,
+          rightText: distanceLabel,
+          leftTone,
+          rightTone: 'success',
+          isTestingSl: false,
+          isTestingTp: true
+        };
+      } else if (!buy1Hit && Number.isFinite(distanceToEntryPct) && Math.abs(distanceToEntryPct) >= 0.05) {
+        const entryText = `${fmtPctClean(distanceToEntryPct)} ke Entry`;
+        const entryNear = Math.abs(distanceToEntryPct) < 1.5;
+        const slNearDanger = Number.isFinite(distanceToEffectiveSlPct) && distanceToEffectiveSlPct < 1.0;
+        const slNearWarn = Number.isFinite(distanceToEffectiveSlPct) && distanceToEffectiveSlPct >= 1.0 && distanceToEffectiveSlPct < 1.5;
+        const tpNear = Number.isFinite(distanceToTpPct) && distanceToTpPct < 1.5;
+        const isBelowEntrySide = distanceToEntryPct < 0;
+
+        const leftText = isBelowEntrySide && Number.isFinite(distanceToEffectiveSlPct)
+          ? formatSlDistText()
+          : entryText;
+        const rightText = isBelowEntrySide
+          ? entryText
+          : (slNearDanger || slNearWarn ? formatSlDistText() : formatTpDistText());
+
+        const leftTone = isBelowEntrySide && Number.isFinite(distanceToEffectiveSlPct)
+          ? (slNearDanger ? 'danger' : slNearWarn ? 'warning' : (autoBepActive ? 'bep' : 'muted'))
+          : (entryNear ? 'entry' : 'muted');
+        const rightTone = isBelowEntrySide
+          ? (entryNear ? 'entry' : 'muted')
+          : (slNearDanger ? 'danger' : slNearWarn ? 'warning' : (tpNear ? 'success' : 'muted'));
+
+        const tone = slNearDanger
+          ? 'is-near-sl'
+          : slNearWarn
+            ? 'is-warn-sl'
+            : entryNear
+              ? 'is-near-entry'
+              : tpNear
+                ? 'is-near-tp'
+                : 'is-neutral';
+
+        distanceLabel = entryText;
+        distanceMeta = {
+          mode: 'waiting_entry',
+          tone,
+          leftText,
+          rightText,
+          leftTone,
+          rightTone,
+          isTestingSl: false,
+          isTestingTp: false
+        };
+      } else {
+        const leftText = formatSlDistText();
+        const rightText = formatTpDistText();
+        const slNearDanger = Number.isFinite(distanceToEffectiveSlPct) && distanceToEffectiveSlPct < 1.0;
+        const slNearWarn = Number.isFinite(distanceToEffectiveSlPct) && distanceToEffectiveSlPct >= 1.0 && distanceToEffectiveSlPct < 1.5;
+        const tpNear = Number.isFinite(distanceToTpPct) && distanceToTpPct < 1.5;
+        const entryNear = Number.isFinite(distanceToEntryPct) && Math.abs(distanceToEntryPct) < 1.5;
+
+        const leftTone = slNearDanger
+          ? 'danger'
+          : slNearWarn
+            ? 'warning'
+            : (autoBepActive ? 'bep' : 'muted');
+        const rightTone = tpNear ? 'success' : 'muted';
+        const tone = slNearDanger
+          ? 'is-near-sl'
+          : slNearWarn
+            ? 'is-warn-sl'
+            : tpNear
+              ? 'is-near-tp'
+              : entryNear
+                ? 'is-near-entry'
+                : 'is-neutral';
+
+        distanceLabel = [rightText, leftText].filter(Boolean).join(' • ');
+        distanceMeta = {
+          mode: 'active',
+          tone,
+          leftText,
+          rightText,
+          leftTone,
+          rightTone,
+          isTestingSl: false,
+          isTestingTp: false
+        };
+      }
+    }
+
     return {
       targets,
       finalTarget,
@@ -1422,7 +1727,7 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
       targetMarkers,
       buys,
       hasMultiBuy,
-      buy1Hit: Boolean(buy1Record),
+      buy1Hit,
       buy1HitAt: buy1Record?.hitAt || null,
       buy1HitPrice: buy1Record?.hitPrice ?? null,
       hitBuys,
@@ -1433,7 +1738,16 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
       progressPct,
       pnlPct,
       distanceToTpPct,
-      distanceToSlPct
+      distanceToSlPct,
+      autoBepActive,
+      effectiveSl,
+      distanceToEffectiveSlPct,
+      distanceToEntryPct,
+      ladder,
+      distanceLabel,
+      distanceMeta,
+      isTestingSl,
+      isTestingTp
     };
   };
 
@@ -1461,7 +1775,15 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
       hitTargetLabel: lockedStatus === 'Target Archived' ? (finalTarget?.label || 'TP') : null,
       targetLevel: lockedStatus === 'Target Archived' ? finalTpNum : lockedStatus === 'Hit Stoploss' ? slNum : NaN,
       hitTargets: getHitTargetsList(lockedStatus === 'Target Archived'),
-      ...buildExtras(lockedStatus === 'Target Archived' || lockedStatus === 'Hit Stoploss')
+      ...buildExtras(
+        lockedStatus === 'Target Archived' || lockedStatus === 'Hit Stoploss',
+        NaN,
+        lockedStatus === 'Target Archived'
+          ? { closedStatus: 'Target Archived', dotPrice: Number.isFinite(currentPrice) ? currentPrice : finalTpNum, targetLevel: finalTpNum }
+          : lockedStatus === 'Hit Stoploss'
+            ? { closedStatus: 'Hit Stoploss', dotPrice: Number.isFinite(currentPrice) ? currentPrice : slNum, targetLevel: slNum }
+            : {}
+      )
     };
   }
 
@@ -1485,7 +1807,11 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
         hitTargetLabel: archivedRecord.hitTargetLabel || finalTarget?.label || 'TP',
         targetLevel: Number.isFinite(archivedRecord.targetLevel) ? archivedRecord.targetLevel : finalTpNum,
         hitTargets: getHitTargetsList(true),
-        ...buildExtras(true, savedAvg)
+        ...buildExtras(true, savedAvg, {
+          closedStatus: 'Target Archived',
+          dotPrice: Number.isFinite(archivedRecord.hitPrice) ? archivedRecord.hitPrice : finalTpNum,
+          targetLevel: Number.isFinite(archivedRecord.targetLevel) ? archivedRecord.targetLevel : finalTpNum
+        })
       };
     }
 
@@ -1503,7 +1829,11 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
         hitTargetLabel: null,
         targetLevel: slNum,
         hitTargets: getHitTargetsList(false),
-        ...buildExtras(true, savedAvg)
+        ...buildExtras(true, savedAvg, {
+          closedStatus: 'Hit Stoploss',
+          dotPrice: Number.isFinite(archivedRecord.hitPrice) ? archivedRecord.hitPrice : slNum,
+          targetLevel: slNum
+        })
       };
     }
   }
@@ -1524,7 +1854,11 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
         hitTargetLabel: finalTarget?.label || 'TP',
         targetLevel: finalTpNum,
         hitTargets: getHitTargetsList(true),
-        ...buildExtras(true)
+        ...buildExtras(true, NaN, {
+          closedStatus: 'Target Archived',
+          dotPrice: Number.isFinite(fallbackPrice) ? fallbackPrice : finalTpNum,
+          targetLevel: finalTpNum
+        })
       };
     }
     if (
@@ -1549,7 +1883,11 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
         hitTargetLabel: null,
         targetLevel: slNum,
         hitTargets: getHitTargetsList(false),
-        ...buildExtras(true)
+        ...buildExtras(true, NaN, {
+          closedStatus: 'Hit Stoploss',
+          dotPrice: Number.isFinite(fallbackPrice) ? fallbackPrice : slNum,
+          targetLevel: slNum
+        })
       };
     }
     return null;
@@ -1589,7 +1927,11 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
     hitTargetLabel: finalTarget?.label || 'TP',
     targetLevel: finalTpNum,
     hitTargets: getHitTargetsList(true),
-    ...buildExtras(true)
+    ...buildExtras(true, NaN, {
+      closedStatus: 'Target Archived',
+      dotPrice: Number.isFinite(hitPrice) ? hitPrice : finalTpNum,
+      targetLevel: finalTpNum
+    })
   });
 
   const hitSLResult = (hitPrice, hitAt) => ({
@@ -1605,7 +1947,11 @@ export function evaluateTargetStatus(item, quote, archivedRecord, config = {}, b
     hitTargetLabel: null,
     targetLevel: slNum,
     hitTargets: getHitTargetsList(false),
-    ...buildExtras(true)
+    ...buildExtras(true, NaN, {
+      closedStatus: 'Hit Stoploss',
+      dotPrice: Number.isFinite(hitPrice) ? hitPrice : slNum,
+      targetLevel: slNum
+    })
   });
 
   if (startSec && rawCandles.length > 0) {
@@ -1924,8 +2270,9 @@ export function getActiveSignalSortMetrics(entry, origIdx = 0) {
   const dir = isLong ? 1 : -1;
 
   // 1. Jarak ke Entry (% absolut; sinyal tanpa harga ditaruh di bawah)
-  const distToEntryPct =
-    Number.isFinite(currentPrice) && Number.isFinite(effectiveAvg) && effectiveAvg > 0
+  const distToEntryPct = Number.isFinite(evalInfo?.distanceToEntryPct)
+    ? Math.abs(evalInfo.distanceToEntryPct)
+    : Number.isFinite(currentPrice) && Number.isFinite(effectiveAvg) && effectiveAvg > 0
       ? Math.abs((currentPrice - effectiveAvg) / effectiveAvg) * 100
       : null;
 
@@ -1944,7 +2291,9 @@ export function getActiveSignalSortMetrics(entry, origIdx = 0) {
 
   // 3. Jarak ke SL efektif (% absolut, ascending; gunakan SL efektif bila Auto BEP aktif)
   let distToSlPct = null;
-  if (hasEffectiveSlOverride && Number.isFinite(currentPrice) && currentPrice > 0) {
+  if (Number.isFinite(evalInfo?.distanceToEffectiveSlPct)) {
+    distToSlPct = Math.abs(evalInfo.distanceToEffectiveSlPct);
+  } else if (hasEffectiveSlOverride && Number.isFinite(currentPrice) && currentPrice > 0) {
     distToSlPct = Math.abs((currentPrice - effectiveSlNum) / currentPrice) * 100;
   } else if (Number.isFinite(evalInfo?.distanceToSlPct)) {
     distToSlPct = Math.abs(evalInfo.distanceToSlPct);

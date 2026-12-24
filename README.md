@@ -1,4 +1,4 @@
-# Daily Trading Ideas — Folk Trader (v32.3 Firebase Edition — ADMIN)
+# Daily Trading Ideas — Folk Trader (v32.4 Firebase Edition — ADMIN)
 
 Konfigurasi **Cloud Firestore + Firebase Auth** sudah terhubung ke project **`dti-folk-trader-72ee9`**.
 
@@ -36,9 +36,14 @@ Jangan buka `index.html` lewat `file://`. Jalankan lewat server HTTP lokal, misa
 - **`sw.js`**: Menaikkan `CACHE_NAME` ke `dti-shell-v45` agar sinkron dengan paket User v32.2. Seluruh perbaikan v32.1 (`utils.js`, `firebase-client.js`, `app.js`, `styles.css`) tetap utuh.
 
 
-## Pembaruan v32.3
+## Pembaruan v32.4
 - **`index.html`**: Menambahkan input pencarian ticker (`#tickerSearchInput` + `#clearTickerSearchBtn`), filter bulan dinamis (`#monthFilterSelect` khusus tab `Archived`/`Stoploss`), dan 5 opsi baru pada `#activeSortSelect` (`nearest_entry`, `nearest_tp`, `nearest_sl`, `highest_rr`, `highest_pnl`).
 - **`js/utils.js`**: Memperluas `ACTIVE_SORT_MODES` (7 mode), memperbarui `getActiveSignalSortMetrics` & `sortActiveSignalEntries`, serta menambahkan helper `getSignalMonthKeyWIB`, `formatMonthKeyLabel`, dan `collectUniqueMonthKeys` (zona waktu WIB +07:00).
 - **`js/app.js`**: Menambahkan `searchQuery` & `monthFilter` pada state, pipeline filter berurutan (tab → watchlist → status Active → bulan Archived/Stoploss → substring `Ticker`/`YahooSymbol`), debounce 150ms, tampilan kosong kontekstual, dan tombol `Reset Filter`.
 - **`css/styles.css`**: Styling responsif dark/light theme untuk search bar, filter bulan, dan empty state.
 - **`sw.js`**: Menaikkan `CACHE_NAME` ke `dti-shell-v46`.
+
+## Pembaruan v32.4
+- **`js/utils.js`**: Menambahkan `autoBepActive`, `effectiveSl`, `distanceToEffectiveSlPct`, `distanceToEntryPct`, objek `ladder` (`minPrice`, `maxPrice`, `slPct`, `origSlPct`, `bepPct`, `entryPct`, `pricePct`, `tpMarkersPct`, `finalTpPct`, mendukung pembalikan sumbu untuk setup Short), serta `distanceLabel` & `distanceMeta` (termasuk status menunggu konfirmasi 1 tick BEI seperti `Uji SL (0.0%)` dan `Uji TP 1`). Sorting cerdas (`getActiveSignalSortMetrics`) kini langsung memakai nilai tersebut.
+- **`js/app.js` & `css/styles.css`**: Merender visual ladder horizontal `SL ── Harga ── Entry ── TP` lengkap dengan penanda vertikal, dot harga live, baris dua label % jarak berdampingan, dan kelas warna kondisional (merah/amber dekat SL `< 1.5%`, hijau dekat TP, biru dekat Entry, animasi pulse halus saat uji 1 tick).
+- **`sw.js`**: Menaikkan `CACHE_NAME` ke `dti-shell-v47`.

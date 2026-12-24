@@ -2091,6 +2091,227 @@ button.winrate-stat {
   transform: translateX(-50%);
 }
 
+/* Price Ladder SL ── Harga ── Entry ── TP */
+.price-ladder-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 4px;
+}
+
+.price-ladder-track-wrap {
+  padding: 4px 5px;
+}
+
+.price-ladder-track {
+  position: relative;
+  height: 6px;
+  border-radius: 99px;
+  background: var(--bg-hover);
+  overflow: visible;
+}
+
+.ladder-zone {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 99px;
+  pointer-events: none;
+}
+
+.ladder-zone--risk {
+  background: var(--danger-soft);
+}
+
+.ladder-zone--reward {
+  background: var(--success-soft);
+}
+
+.ladder-zone--active.is-profit {
+  background: var(--success);
+  opacity: 0.72;
+}
+
+.ladder-zone--active.is-loss {
+  background: var(--danger);
+  opacity: 0.78;
+}
+
+.ladder-zone--active.is-warn {
+  background: var(--warning);
+  opacity: 0.78;
+}
+
+.ladder-marker {
+  position: absolute;
+  top: 50%;
+  width: 2px;
+  height: 11px;
+  border-radius: 1px;
+  transform: translate(-50%, -50%);
+  box-shadow: 0 0 0 1px var(--bg-card-inner);
+  z-index: 2;
+}
+
+.ladder-marker--orig-sl {
+  background: var(--danger);
+  opacity: 0.35;
+  height: 9px;
+}
+
+.ladder-marker--sl {
+  width: 2.5px;
+  background: var(--danger);
+}
+
+.ladder-marker--bep {
+  width: 2.5px;
+  background: var(--warning);
+}
+
+.ladder-marker--entry {
+  width: 2.5px;
+  height: 13px;
+  background: var(--primary);
+  z-index: 3;
+}
+
+.ladder-marker--tp {
+  background: var(--success);
+  opacity: 0.75;
+}
+
+.ladder-marker--tp.is-next {
+  width: 2.5px;
+  opacity: 1;
+}
+
+.ladder-marker--tp.is-hit {
+  width: 2.5px;
+  opacity: 1;
+  box-shadow: 0 0 0 1px var(--bg-card-inner), 0 0 0 3px var(--success-soft);
+}
+
+.ladder-dot {
+  position: absolute;
+  top: 50%;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: var(--primary);
+  border: 2px solid var(--bg-card-inner);
+  box-shadow: 0 0 0 1px var(--primary);
+  z-index: 4;
+  transition: left 0.25s ease, background-color 0.2s ease;
+}
+
+.ladder-dot.is-near-entry {
+  background: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-soft);
+}
+
+.ladder-dot.is-near-tp,
+.ladder-dot.is-hit {
+  background: var(--success);
+  box-shadow: 0 0 0 3px var(--success-soft);
+}
+
+.ladder-dot.is-warn-sl {
+  background: var(--warning);
+  box-shadow: 0 0 0 3px var(--warning-soft);
+}
+
+.ladder-dot.is-near-sl,
+.ladder-dot.is-sl {
+  background: var(--danger);
+  box-shadow: 0 0 0 3px var(--danger-soft);
+}
+
+.ladder-dot.is-testing-sl {
+  background: var(--danger);
+  animation: ladderPulseDanger 1.5s ease-in-out infinite;
+}
+
+.ladder-dot.is-testing-tp {
+  background: var(--success);
+  animation: ladderPulseSuccess 1.5s ease-in-out infinite;
+}
+
+@keyframes ladderPulseDanger {
+  0%, 100% { box-shadow: 0 0 0 2px var(--danger-soft); }
+  50% { box-shadow: 0 0 0 5px var(--danger-soft); }
+}
+
+@keyframes ladderPulseSuccess {
+  0%, 100% { box-shadow: 0 0 0 2px var(--success-soft); }
+  50% { box-shadow: 0 0 0 5px var(--success-soft); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ladder-dot.is-testing-sl,
+  .ladder-dot.is-testing-tp {
+    animation: none;
+  }
+}
+
+.price-ladder-labels {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.66rem;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+}
+
+.ladder-dist {
+  font-weight: 500;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ladder-dist--muted {
+  color: var(--text-muted);
+}
+
+.ladder-dist--danger {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.ladder-dist--warning,
+.ladder-dist--bep {
+  color: var(--warning);
+  font-weight: 600;
+}
+
+.ladder-dist--success {
+  color: var(--success);
+  font-weight: 600;
+}
+
+.ladder-dist--entry {
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.price-ladder-wrap.is-testing-sl .ladder-dist--danger,
+.price-ladder-wrap.is-testing-tp .ladder-dist--success {
+  padding: 1px 6px;
+  border-radius: 99px;
+}
+
+.price-ladder-wrap.is-testing-sl .ladder-dist--danger {
+  background: var(--danger-soft);
+}
+
+.price-ladder-wrap.is-testing-tp .ladder-dist--success {
+  background: var(--success-soft);
+}
+
 .subfilter-bar {
   display: flex;
   align-items: center;
