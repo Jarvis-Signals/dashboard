@@ -13,8 +13,8 @@ const RANGES = [
 ];
 
 const SERIES_META = [
-  { key: 'signal', label: 'Signal', color: '#f59e0b' },
-  { key: 'ihsg', label: 'IHSG', color: '#64748b' },
+  { key: 'signal', label: 'Signal', color: 'var(--perf-signal, #f59e0b)' },
+  { key: 'ihsg', label: 'IHSG', color: 'var(--perf-ihsg, #94a3b8)' },
 ];
 
 const IHSG_SYMBOL = '^JKSE';
@@ -40,11 +40,11 @@ function saveMinimizedPref(minimized) {
 }
 
 const SVG_W = 640;
-const SVG_H = 196;
+const SVG_H = 212;
 const PAD_L = 50;
-const PAD_R = 14;
-const PAD_T = 14;
-const PAD_B = 24;
+const PAD_R = 18;
+const PAD_T = 18;
+const PAD_B = 28;
 
 const state = {
   range: '1M',
@@ -476,6 +476,48 @@ function computeSeries(evaluatedScope, timeline) {
   };
 }
 
+function computeNiceTicks(rawMin, rawMax) {
+  let lo = rawMin;
+  let hi = rawMax;
+  if (Math.abs(hi - lo) < 0.8) {
+    lo -= 1;
+    hi += 1;
+  }
+  const span = hi - lo;
+  const targetMin = lo - span * 0.1;
+  const targetMax = hi + span * 0.12;
+  const candidates = [0.5, 1, 2, 2.5, 5, 10, 15, 20, 25, 30, 40, 50, 75, 100, 150, 200, 250, 500];
+  const rough = (targetMax - targetMin) / 4;
+  let step = candidates.find((c) => c >= rough) ?? Math.ceil(rough / 100) * 100;
+
+  let niceMin = Math.floor(targetMin / step) * step;
+  let niceMax = Math.ceil(targetMax / step) * step;
+  let ticks = [];
+  for (let v = niceMin; v <= niceMax + step * 0.001 && ticks.length < 8; v += step) {
+    ticks.push(Math.round(v * 1000) / 1000);
+  }
+  if (ticks.length > 5) {
+    const idx = candidates.indexOf(step);
+    if (idx !== -1 && idx + 1 < candidates.length) {
+      step = candidates[idx + 1];
+      niceMin = Math.floor(targetMin / step) * step;
+      niceMax = Math.ceil(targetMax / step) * step;
+      ticks = [];
+      for (let v = niceMin; v <= niceMax + step * 0.001 && ticks.length < 8; v += step) {
+        ticks.push(Math.round(v * 1000) / 1000);
+      }
+    }
+  }
+  const tickDigits = step < 1 || step % 1 !== 0 ? 1 : 0;
+  return { minV: niceMin, maxV: niceMax, yTicks: ticks, tickDigits };
+}
+
+function formatAxisTick(val, digits = 0) {
+  if (!Number.isFinite(val)) return '-';
+  if (Math.abs(val) < 0.005) return '0%';
+  return `${val > 0 ? '+' : ''}${val.toFixed(digits)}%`;
+}
+
 function buildGeom(timeline, series) {
   const plotW = SVG_W - PAD_L - PAD_R;
   const plotH = SVG_H - PAD_T - PAD_B;
@@ -486,21 +528,15 @@ function buildGeom(timeline, series) {
   const allVals = activeArrays.flat().filter(Number.isFinite);
   if (!allVals.length) allVals.push(-1, 1);
 
-  let minV = Math.min(...allVals, 0);
-  let maxV = Math.max(...allVals, 0);
-  if (Math.abs(maxV - minV) < 0.8) {
-    minV -= 1;
-    maxV += 1;
-  }
-  const padV = (maxV - minV) * 0.14;
-  minV -= padV;
-  maxV += padV;
+  const rawMin = Math.min(...allVals, 0);
+  const rawMax = Math.max(...allVals, 0);
+  const { minV, maxV, yTicks, tickDigits } = computeNiceTicks(rawMin, rawMax);
 
   const n = timeline.length;
   const xAt = (i) => PAD_L + (n > 1 ? (i / (n - 1)) * plotW : plotW / 2);
   const yAt = (v) => PAD_T + (1 - (v - minV) / (maxV - minV)) * plotH;
 
-  return { minV, maxV, xAt, yAt };
+  return { minV, maxV, yTicks, tickDigits, xAt, yAt };
 }
 
 function buildSmoothSvgPath(pts) {
@@ -553,36 +589,49 @@ function buildSmoothSvgPath(pts) {
 }
 
 function buildSvgMarkup(timeline, series, geom) {
-  const { minV, maxV, xAt, yAt } = geom;
+  const { minV, maxV, yTicks, tickDigits, xAt, yAt } = geom;
   const n = timeline.length;
-  const yTicks = [minV, (minV + maxV) / 2, maxV];
+  const ticks = Array.isArray(yTicks) && yTicks.length ? yTicks : [minV, (minV + maxV) / 2, maxV];
+  const hasZeroTick = ticks.some((v) => Math.abs(v) < 0.005);
 
-  const gridLines = yTicks
+  const gridLines = ticks
     .map((v) => {
       const y = yAt(v).toFixed(1);
+      const isZero = Math.abs(v) < 0.005;
       return `
-        <line x1="${PAD_L}" y1="${y}" x2="${SVG_W - PAD_R}" y2="${y}" class="perf-grid-line" />
-        <text x="${PAD_L - 6}" y="${Number(y) + 3.5}" text-anchor="end" class="perf-axis-label">${formatSignedPct(v, 1)}</text>
+        <line x1="${PAD_L}" y1="${y}" x2="${SVG_W - PAD_R}" y2="${y}" class="${isZero ? 'perf-zero-line' : 'perf-grid-line'}" />
+        <text x="${PAD_L - 8}" y="${(Number(y) + 3.5).toFixed(1)}" text-anchor="end" class="perf-axis-label ${isZero ? 'is-zero' : ''}">${formatAxisTick(v, tickDigits)}</text>
       `;
     })
     .join('');
 
   const zeroY = yAt(0);
   const zeroLine =
-    minV < 0 && maxV > 0
+    !hasZeroTick && minV < 0 && maxV > 0
       ? `<line x1="${PAD_L}" y1="${zeroY.toFixed(1)}" x2="${SVG_W - PAD_R}" y2="${zeroY.toFixed(1)}" class="perf-zero-line" />`
       : '';
 
-  const areaMarkup = (() => {
+  const baseY = yAt(Math.max(minV, Math.min(maxV, 0))).toFixed(1);
+
+  const ihsgAreaMarkup = (() => {
+    if (!state.visible.ihsg) return '';
+    const vals = series.ihsg || [];
+    if (vals.length < 2) return '';
+    const pts = vals.map((v, i) => ({ x: xAt(i), y: yAt(v) }));
+    const topPath = buildSmoothSvgPath(pts);
+    const areaD = `${topPath} L ${xAt(n - 1).toFixed(1)} ${baseY} L ${xAt(0).toFixed(1)} ${baseY} Z`;
+    return `<path d="${areaD}" class="perf-ihsg-area" fill="url(#perfGradIhsg)" />`;
+  })();
+
+  const signalAreaMarkup = (() => {
     if (!state.visible.signal) return '';
     const vals = series.signal || [];
     if (vals.length < 2) return '';
     const topPath = vals
       .map((v, i) => `${i === 0 ? 'M' : 'L'} ${xAt(i).toFixed(1)} ${yAt(v).toFixed(1)}`)
       .join(' ');
-    const baseY = yAt(Math.max(minV, Math.min(maxV, 0))).toFixed(1);
     const areaD = `${topPath} L ${xAt(n - 1).toFixed(1)} ${baseY} L ${xAt(0).toFixed(1)} ${baseY} Z`;
-    return `<path d="${areaD}" class="perf-signal-area" />`;
+    return `<path d="${areaD}" class="perf-signal-area" fill="url(#perfGradSignal)" />`;
   })();
 
   const paths = SERIES_META
@@ -594,29 +643,66 @@ function buildSvgMarkup(timeline, series, geom) {
       const d = m.key === 'ihsg'
         ? buildSmoothSvgPath(pts)
         : pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
-      const width = m.key === 'signal' ? '2.4' : '2';
-      return `<path d="${d}" fill="none" stroke="${m.color}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" />`;
+      const width = m.key === 'signal' ? '2.5' : '2';
+      return `<path d="${d}" class="perf-series-line perf-series-line--${m.key}" fill="none" stroke="${m.color}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" />`;
     })
     .join('');
 
-  const xStartLabel = formatDayShort(timeline[0]?.day);
-  const xEndLabel = formatDayShort(timeline[n - 1]?.day);
+  const lastIdx = n - 1;
+  const endMarkers = SERIES_META
+    .filter((m) => state.visible[m.key] && (series[m.key] || []).length)
+    .map((m) => {
+      const ex = xAt(lastIdx).toFixed(1);
+      const ey = yAt(series[m.key][lastIdx] ?? 0).toFixed(1);
+      const rCore = m.key === 'signal' ? '3.5' : '3';
+      return `
+        <circle cx="${ex}" cy="${ey}" r="7" class="perf-end-halo perf-end-halo--${m.key}" />
+        <circle cx="${ex}" cy="${ey}" r="${rCore}" fill="${m.color}" class="perf-dot" stroke-width="1.8" />
+      `;
+    })
+    .join('');
+
+  const xLabels = [];
+  xLabels.push(`<text x="${PAD_L}" y="${SVG_H - 7}" text-anchor="start" class="perf-axis-label">${escapeHtml(formatDayShort(timeline[0]?.day))}</text>`);
+  if (n >= 5) {
+    const midIdx = Math.floor(lastIdx / 2);
+    xLabels.push(`<text x="${xAt(midIdx).toFixed(1)}" y="${SVG_H - 7}" text-anchor="middle" class="perf-axis-label">${escapeHtml(formatDayShort(timeline[midIdx]?.day))}</text>`);
+  }
+  xLabels.push(`<text x="${SVG_W - PAD_R}" y="${SVG_H - 7}" text-anchor="end" class="perf-axis-label">${escapeHtml(formatDayShort(timeline[lastIdx]?.day))}</text>`);
 
   return `
     <svg class="perf-svg" viewBox="0 0 ${SVG_W} ${SVG_H}" role="img" aria-label="Grafik perbandingan Cumulative Signal vs IHSG">
+      <defs>
+        <linearGradient id="perfGradSignal" x1="0" y1="${PAD_T}" x2="0" y2="${SVG_H - PAD_B}" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" class="perf-grad-signal-top" />
+          <stop offset="100%" class="perf-grad-signal-bot" />
+        </linearGradient>
+        <linearGradient id="perfGradIhsg" x1="0" y1="${PAD_T}" x2="0" y2="${SVG_H - PAD_B}" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" class="perf-grad-ihsg-top" />
+          <stop offset="100%" class="perf-grad-ihsg-bot" />
+        </linearGradient>
+      </defs>
       ${gridLines}
       ${zeroLine}
-      ${areaMarkup}
+      ${ihsgAreaMarkup}
+      ${signalAreaMarkup}
       ${paths}
+      <g class="perf-end-markers" data-perf-end-markers>
+        ${endMarkers}
+      </g>
       <g data-perf-hover hidden>
         <line data-perf-crosshair x1="0" y1="${PAD_T}" x2="0" y2="${SVG_H - PAD_B}" class="perf-crosshair" />
-        <circle data-perf-dot="signal" r="4" fill="#f59e0b" class="perf-dot" stroke-width="1.4" />
-        <circle data-perf-dot="ihsg" r="3.6" fill="#64748b" class="perf-dot" stroke-width="1.4" />
+        <circle data-perf-dot="signal" r="4.5" fill="var(--perf-signal, #f59e0b)" class="perf-dot" stroke-width="2" />
+        <circle data-perf-dot="ihsg" r="4" fill="var(--perf-ihsg, #94a3b8)" class="perf-dot" stroke-width="2" />
       </g>
-      <text x="${PAD_L}" y="${SVG_H - 6}" text-anchor="start" class="perf-axis-label">${escapeHtml(xStartLabel)}</text>
-      <text x="${SVG_W - PAD_R}" y="${SVG_H - 6}" text-anchor="end" class="perf-axis-label">${escapeHtml(xEndLabel)}</text>
+      ${xLabels.join('')}
     </svg>
   `;
+}
+
+function getSignedValTone(val) {
+  if (!Number.isFinite(val) || Math.abs(val) < 0.005) return 'is-flat';
+  return val > 0 ? 'is-pos' : 'is-neg';
 }
 
 function updateHoverReadout(container) {
@@ -633,10 +719,18 @@ function updateHoverReadout(container) {
   const alpha = sigVal - ihsgVal;
 
   const sigEl = container.querySelector('[data-perf-val="signal"]');
-  if (sigEl) sigEl.textContent = formatSignedPct(sigVal, 1);
+  if (sigEl) {
+    sigEl.textContent = formatSignedPct(sigVal, 1);
+    sigEl.classList.remove('is-pos', 'is-neg', 'is-flat');
+    sigEl.classList.add(getSignedValTone(sigVal));
+  }
 
   const ihsgEl = container.querySelector('[data-perf-val="ihsg"]');
-  if (ihsgEl) ihsgEl.textContent = formatSignedPct(ihsgVal, 1);
+  if (ihsgEl) {
+    ihsgEl.textContent = formatSignedPct(ihsgVal, 1);
+    ihsgEl.classList.remove('is-pos', 'is-neg', 'is-flat');
+    ihsgEl.classList.add(getSignedValTone(ihsgVal));
+  }
 
   const alphaEl = container.querySelector('[data-perf-val="alpha"]');
   if (alphaEl) {
@@ -645,23 +739,38 @@ function updateHoverReadout(container) {
     alphaEl.classList.toggle('c-danger', alpha < 0);
   }
 
+  const alphaCard = container.querySelector('[data-perf-alpha-card]');
+  if (alphaCard) {
+    alphaCard.classList.toggle('is-positive', alpha >= 0);
+    alphaCard.classList.toggle('is-negative', alpha < 0);
+  }
+
   const dateEl = container.querySelector('[data-perf-date]');
+  const tickers = meta.tickersByDay[idx] || [];
+  const baseText = `${formatDayShort(timeline[idx]?.day)} • ${meta.closedCountByDay[idx] ?? 0} closed`;
   if (dateEl) {
-    const tickers = meta.tickersByDay[idx] || [];
-    const baseText = `${formatDayShort(timeline[idx]?.day)} • ${meta.closedCountByDay[idx] ?? 0} closed`;
     dateEl.textContent = tickers.length ? `${baseText} (${tickers.join(', ')})` : baseText;
   }
 
+  const endMarkers = container.querySelector('[data-perf-end-markers]');
+  if (endMarkers) {
+    if (isHovering) endMarkers.setAttribute('hidden', '');
+    else endMarkers.removeAttribute('hidden');
+  }
+
   const hoverGroup = container.querySelector('[data-perf-hover]');
+  const tooltip = container.querySelector('[data-perf-tooltip]');
   if (!hoverGroup) return;
 
   if (!isHovering) {
     hoverGroup.setAttribute('hidden', '');
+    if (tooltip) tooltip.setAttribute('hidden', '');
     return;
   }
 
   hoverGroup.removeAttribute('hidden');
-  const hx = geom.xAt(idx).toFixed(1);
+  const rawX = geom.xAt(idx);
+  const hx = rawX.toFixed(1);
   const line = container.querySelector('[data-perf-crosshair]');
   if (line) {
     line.setAttribute('x1', hx);
@@ -678,6 +787,41 @@ function updateHoverReadout(container) {
     dot.removeAttribute('hidden');
     dot.setAttribute('cx', hx);
     dot.setAttribute('cy', geom.yAt(series[m.key][idx] ?? 0).toFixed(1));
+  }
+
+  if (tooltip) {
+    tooltip.removeAttribute('hidden');
+    const tipDate = tooltip.querySelector('[data-perf-tip-date]');
+    if (tipDate) {
+      const closedCnt = meta.closedCountByDay[idx] ?? 0;
+      tipDate.textContent = closedCnt > 0
+        ? `${formatDayShort(timeline[idx]?.day)} · ${closedCnt} closed`
+        : formatDayShort(timeline[idx]?.day);
+    }
+    const tipSig = tooltip.querySelector('[data-perf-tip-val="signal"]');
+    if (tipSig) tipSig.textContent = formatSignedPct(sigVal, 1);
+    const tipIhsg = tooltip.querySelector('[data-perf-tip-val="ihsg"]');
+    if (tipIhsg) tipIhsg.textContent = formatSignedPct(ihsgVal, 1);
+    const tipAlpha = tooltip.querySelector('[data-perf-tip-val="alpha"]');
+    if (tipAlpha) {
+      tipAlpha.textContent = formatSignedPct(alpha, 1);
+      tipAlpha.classList.toggle('c-success', alpha >= 0);
+      tipAlpha.classList.toggle('c-danger', alpha < 0);
+    }
+
+    const tipSigRow = tooltip.querySelector('[data-perf-tip-row="signal"]');
+    if (tipSigRow) tipSigRow.hidden = !state.visible.signal;
+    const tipIhsgRow = tooltip.querySelector('[data-perf-tip-row="ihsg"]');
+    if (tipIhsgRow) tipIhsgRow.hidden = !state.visible.ihsg;
+
+    const pctX = (rawX / SVG_W) * 100;
+    if (pctX > 52) {
+      tooltip.style.left = 'auto';
+      tooltip.style.right = `${Math.max(2, 100 - pctX + 2.4).toFixed(1)}%`;
+    } else {
+      tooltip.style.right = 'auto';
+      tooltip.style.left = `${Math.min(54, pctX + 2.4).toFixed(1)}%`;
+    }
   }
 }
 
@@ -701,27 +845,33 @@ function paintPerfChart(container) {
 
   const rangeButtons = RANGES.map(
     (r) =>
-      `<button type="button" class="perf-range-btn ${state.range === r.id ? 'is-active' : ''}" data-perf-range="${r.id}">${r.label}</button>`
+      `<button type="button" role="tab" aria-selected="${state.range === r.id}" class="perf-range-btn ${state.range === r.id ? 'is-active' : ''}" data-perf-range="${r.id}">${r.label}</button>`
   ).join('');
 
   const legendItems = SERIES_META.map((m) => {
     const val = m.key === 'signal' ? sigVal : ihsgVal;
     const active = state.visible[m.key];
+    const activeTag = m.key === 'signal' && state.includeActive
+      ? '<span class="perf-series-tag">+Active</span>'
+      : '';
     return `
-      <button type="button" class="perf-legend-btn ${active ? 'is-on' : 'is-off'}" data-perf-series="${m.key}" aria-pressed="${active}">
-        <span class="perf-legend-swatch" style="background:${m.color}"></span>
-        <span>${m.label}${m.key === 'signal' && state.includeActive ? ' (+Active)' : ''}</span>
-        <strong data-perf-val="${m.key}">${formatSignedPct(val, 1)}</strong>
+      <button type="button" class="perf-legend-btn perf-kpi-card is-${m.key} ${active ? 'is-on' : 'is-off'}" data-perf-series="${m.key}" aria-pressed="${active}">
+        <span class="perf-kpi-label">
+          <span class="perf-legend-swatch" style="background:${m.color}"></span>
+          <span>${m.label}</span>
+          ${activeTag}
+        </span>
+        <strong class="perf-kpi-val ${getSignedValTone(val)}" data-perf-val="${m.key}">${formatSignedPct(val, 1)}</strong>
       </button>
     `;
   }).join('');
 
-  const hintText =
-    meta.closedInRange === 0 && !state.includeActive
-      ? meta.closedTotal > 0
-        ? `0 closed di periode ini (All-time ${formatSignedPct(meta.allTimeClosedSum, 1)})`
-        : 'Belum ada sinyal closed (TP/SL)'
-      : `${state.calcMode === 'compound' ? 'Compound' : 'Sum'} • ${meta.closedInRange} closed${state.includeActive ? ` + ${meta.activeCount} active` : ''}`;
+  const isEmptyClosed = meta.closedInRange === 0 && !state.includeActive;
+  const hintText = isEmptyClosed
+    ? meta.closedTotal > 0
+      ? `0 closed di periode ini (All-time ${formatSignedPct(meta.allTimeClosedSum, 1)})`
+      : 'Belum ada sinyal closed (TP/SL)'
+    : `${state.calcMode === 'compound' ? 'Compound' : 'Sum'} • ${meta.closedInRange} closed${state.includeActive ? ` + ${meta.activeCount} active` : ''}`;
 
   const miniSummaryHtml = isMin
     ? `<span class="perf-mini-summary">Signal <strong>${formatSignedPct(sigVal, 1)}</strong> · IHSG <strong>${formatSignedPct(ihsgVal, 1)}</strong> · Alpha <strong class="${alpha >= 0 ? 'c-success' : 'c-danger'}">${formatSignedPct(alpha, 1)}</strong></span>`
@@ -729,13 +879,41 @@ function paintPerfChart(container) {
 
   const toggleLabel = isMin ? 'Tampilkan grafik' : 'Minimize grafik';
 
+  const tooltipMarkup = `
+    <div class="perf-tooltip" data-perf-tooltip hidden>
+      <div class="perf-tooltip-date" data-perf-tip-date></div>
+      <div class="perf-tooltip-row" data-perf-tip-row="signal">
+        <span class="perf-tooltip-label"><span class="perf-tip-dot" style="background:var(--perf-signal, #f59e0b)"></span>Signal</span>
+        <strong data-perf-tip-val="signal">${formatSignedPct(sigVal, 1)}</strong>
+      </div>
+      <div class="perf-tooltip-row" data-perf-tip-row="ihsg">
+        <span class="perf-tooltip-label"><span class="perf-tip-dot" style="background:var(--perf-ihsg, #94a3b8)"></span>IHSG</span>
+        <strong data-perf-tip-val="ihsg">${formatSignedPct(ihsgVal, 1)}</strong>
+      </div>
+      <div class="perf-tooltip-row is-alpha">
+        <span class="perf-tooltip-label">Alpha</span>
+        <strong data-perf-tip-val="alpha" class="${alpha >= 0 ? 'c-success' : 'c-danger'}">${formatSignedPct(alpha, 1)}</strong>
+      </div>
+    </div>
+  `;
+
   container.innerHTML = `
     <div class="perf-card ${isMin ? 'is-minimized' : ''}">
       <div class="perf-head">
         <div class="perf-title-wrap">
-          <span class="perf-title">Cumulative Signal vs IHSG</span>
-          ${badgeHtml}
-          ${miniSummaryHtml}
+          <span class="perf-title-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 17l6-6 4 4 8-8" />
+              <path d="M14 7h7v7" />
+            </svg>
+          </span>
+          <div class="perf-title-meta">
+            <div class="perf-title-line">
+              <span class="perf-title">Cumulative Signal vs IHSG</span>
+              ${badgeHtml}
+            </div>
+            ${miniSummaryHtml}
+          </div>
         </div>
         <div class="perf-ranges" role="tablist" aria-label="Rentang waktu Cumulative Signal vs IHSG" ${isMin ? 'hidden' : ''}>
           ${rangeButtons}
@@ -758,28 +936,34 @@ function paintPerfChart(container) {
       <div id="perfChartBody" class="perf-body" ${isMin ? 'hidden' : ''}>
         <div class="perf-legend-row">
           ${legendItems}
-          <span class="perf-alpha" title="Selisih performa kumulatif Signal dibanding IHSG (Alpha)">
-            Alpha: <strong data-perf-val="alpha" class="${alpha >= 0 ? 'c-success' : 'c-danger'}">${formatSignedPct(alpha, 1)}</strong>
-          </span>
+          <div class="perf-alpha ${alpha >= 0 ? 'is-positive' : 'is-negative'}" data-perf-alpha-card title="Selisih performa kumulatif Signal dibanding IHSG (Alpha)">
+            <span class="perf-kpi-label">
+              <span class="perf-alpha-dot" aria-hidden="true"></span>
+              <span>Alpha</span>
+            </span>
+            <strong class="perf-kpi-val ${alpha >= 0 ? 'c-success' : 'c-danger'}" data-perf-val="alpha">${formatSignedPct(alpha, 1)}</strong>
+          </div>
         </div>
 
         <div class="perf-controls-row">
           <div class="perf-mode-group" role="group" aria-label="Metode perhitungan kumulatif">
-            <button type="button" class="perf-chip ${state.calcMode === 'sum' ? 'is-active' : ''}" data-perf-mode="sum" title="Penjumlahan % (cocok dengan Net % di panel Winrate)">Sum %</button>
-            <button type="button" class="perf-chip ${state.calcMode === 'compound' ? 'is-active' : ''}" data-perf-mode="compound" title="Ekuitas majemuk berurutan">Compound</button>
+            <button type="button" class="perf-chip ${state.calcMode === 'sum' ? 'is-active' : ''}" data-perf-mode="sum" aria-pressed="${state.calcMode === 'sum'}" title="Penjumlahan % (cocok dengan Net % di panel Winrate)">Sum %</button>
+            <button type="button" class="perf-chip ${state.calcMode === 'compound' ? 'is-active' : ''}" data-perf-mode="compound" aria-pressed="${state.calcMode === 'compound'}" title="Ekuitas majemuk berurutan">Compound</button>
           </div>
-          <button type="button" class="perf-chip ${state.includeActive ? 'is-active' : ''}" data-perf-active-toggle aria-pressed="${state.includeActive}">
-            + Floating (${meta.activeCount})
+          <button type="button" class="perf-chip perf-floating-chip ${state.includeActive ? 'is-active' : ''}" data-perf-active-toggle aria-pressed="${state.includeActive}">
+            <span class="perf-floating-dot" aria-hidden="true"></span>
+            <span>+ Floating (${meta.activeCount})</span>
           </button>
         </div>
 
         <div class="perf-canvas-wrap" data-perf-plot>
           ${buildSvgMarkup(timeline, series, geom)}
+          ${tooltipMarkup}
         </div>
 
         <div class="perf-foot">
-          <span data-perf-date>${escapeHtml(`${formatDayShort(timeline[lastIdx]?.day)} • ${meta.closedCountByDay[lastIdx] ?? 0} closed`)}</span>
-          <span>${escapeHtml(hintText)}</span>
+          <span class="perf-foot-date" data-perf-date>${escapeHtml(`${formatDayShort(timeline[lastIdx]?.day)} • ${meta.closedCountByDay[lastIdx] ?? 0} closed`)}</span>
+          <span class="perf-foot-hint ${isEmptyClosed ? 'is-empty' : ''}">${escapeHtml(hintText)}</span>
         </div>
       </div>
     </div>

@@ -494,28 +494,63 @@ function renderWinratePanel(evaluatedScope) {
         ? '∞'
         : stats.profitFactor.toFixed(2);
 
+  const hasNet = Number.isFinite(stats.netReturnPct);
   const netLabel = formatShortSignedPct(stats.netReturnPct);
-  const netClass =
-    !Number.isFinite(stats.netReturnPct)
-      ? ''
-      : stats.netReturnPct >= 0
-        ? 'c-success'
-        : 'c-danger';
+  const netClass = !hasNet
+    ? ''
+    : stats.netReturnPct >= 0
+      ? 'c-success'
+      : 'c-danger';
+  const netCardClass = !hasNet
+    ? ''
+    : stats.netReturnPct >= 0
+      ? 'is-positive'
+      : 'is-negative';
 
   const scopeLabel = state.onlyWatchlist ? '★ Watchlist' : 'Semua Sinyal';
+  const scopeClass = state.onlyWatchlist ? 'winrate-scope is-watchlist' : 'winrate-scope';
   const headlineSub = hasClosed
     ? `${stats.winCount} TP • ${bepCount} BEP • ${stats.lossCount} Full SL (${stats.totalClosed} Closed)`
     : 'Belum ada sinyal closed (TP / SL)';
 
+  const barSegments = hasClosed
+    ? [
+        stats.winCount > 0
+          ? `<div class="winrate-bar-seg winrate-bar-tp" style="flex: ${winBarWidth.toFixed(2)} 1 0%"></div>`
+          : '',
+        bepCount > 0
+          ? `<div class="winrate-bar-seg winrate-bar-bep" style="flex: ${bepBarWidth.toFixed(2)} 1 0%"></div>`
+          : '',
+        stats.lossCount > 0
+          ? `<div class="winrate-bar-seg winrate-bar-sl" style="flex: ${lossBarWidth.toFixed(2)} 1 0%"></div>`
+          : '',
+      ].join('')
+    : '';
+
+  const chevronIcon = `<svg class="winrate-stat-arrow" viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5l4.5 4.5L6 12.5"/></svg>`;
+
+  const isArchivedTab = state.currentTab === 'Archived';
+  const isStoplossTab = state.currentTab === 'Stoploss';
+  const isActiveTab = state.currentTab === 'Active';
+
   dom.winratePanel.innerHTML = `
     <div class="winrate-card">
       <div class="winrate-head">
-        <div class="winrate-title-group">
-          <div class="winrate-title-row">
-            <span class="winrate-title">Winrate Performance</span>
-            <span class="winrate-scope">${escapeHtml(scopeLabel)}</span>
+        <div class="winrate-title-wrap">
+          <span class="winrate-title-icon ${headlineClass}" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="8.5" />
+              <circle cx="12" cy="12" r="4.5" />
+              <circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none" />
+            </svg>
+          </span>
+          <div class="winrate-title-group">
+            <div class="winrate-title-row">
+              <span class="winrate-title">Winrate Performance</span>
+              <span class="${scopeClass}">${escapeHtml(scopeLabel)}</span>
+            </div>
+            <span class="winrate-subtitle">${escapeHtml(headlineSub)}</span>
           </div>
-          <span class="winrate-subtitle">${escapeHtml(headlineSub)}</span>
         </div>
         <div class="winrate-headline ${headlineClass}" aria-label="Winrate ${escapeHtml(winRateLabel)}">
           <span class="winrate-pct">${escapeHtml(winRateLabel)}</span>
@@ -524,10 +559,8 @@ function renderWinratePanel(evaluatedScope) {
       </div>
 
       <div class="winrate-bar-block">
-        <div class="winrate-bar-track" role="img" aria-label="Rasio TP ${escapeHtml(winRateLabel)}, BEP ${bepCount}, dibanding Full SL ${escapeHtml(lossRateLabel)}">
-          <div class="winrate-bar-seg winrate-bar-tp" style="width: ${winBarWidth.toFixed(2)}%"></div>
-          ${bepCount > 0 ? `<div class="winrate-bar-seg winrate-bar-bep" style="width: ${bepBarWidth.toFixed(2)}%"></div>` : ''}
-          <div class="winrate-bar-seg winrate-bar-sl" style="width: ${lossBarWidth.toFixed(2)}%"></div>
+        <div class="winrate-bar-track ${hasClosed ? '' : 'is-empty'}" role="img" aria-label="Rasio TP ${escapeHtml(winRateLabel)}, BEP ${bepCount}, dibanding Full SL ${escapeHtml(lossRateLabel)}">
+          ${barSegments}
         </div>
         <div class="winrate-bar-legend">
           <span class="legend-item"><span class="legend-dot is-tp"></span>TP <strong>${escapeHtml(winRateLabel)}</strong></span>
@@ -537,26 +570,37 @@ function renderWinratePanel(evaluatedScope) {
       </div>
 
       <div class="winrate-stats-grid">
-        <button type="button" class="winrate-stat winrate-stat--tp ${state.currentTab === 'Archived' ? 'is-selected' : ''}" data-goto-tab="Archived" title="Lihat daftar sinyal Target Archived">
-          <span class="winrate-stat-label">Hit Archived</span>
+        <button type="button" class="winrate-stat winrate-stat--tp ${isArchivedTab ? 'is-selected' : ''}" data-goto-tab="Archived" aria-pressed="${isArchivedTab}" title="Lihat daftar sinyal Target Archived">
+          <span class="winrate-stat-top">
+            <span class="winrate-stat-label"><span class="winrate-stat-dot is-tp" aria-hidden="true"></span>Hit Archived</span>
+            ${chevronIcon}
+          </span>
           <span class="winrate-stat-val c-success">${stats.winCount} <small>(${escapeHtml(winRateLabel)})</small></span>
           <span class="winrate-stat-sub">${stats.avgWinPct !== null ? `Avg TP ${escapeHtml(formatShortSignedPct(stats.avgWinPct))}` : 'Belum ada TP'}</span>
         </button>
 
-        <button type="button" class="winrate-stat winrate-stat--sl ${state.currentTab === 'Stoploss' ? 'is-selected' : ''}" data-goto-tab="Stoploss" title="Lihat daftar sinyal Hit Stoploss & Closed BEP">
-          <span class="winrate-stat-label">Full SL</span>
+        <button type="button" class="winrate-stat winrate-stat--sl ${isStoplossTab ? 'is-selected' : ''}" data-goto-tab="Stoploss" aria-pressed="${isStoplossTab}" title="Lihat daftar sinyal Hit Stoploss & Closed BEP">
+          <span class="winrate-stat-top">
+            <span class="winrate-stat-label"><span class="winrate-stat-dot is-sl" aria-hidden="true"></span>Full SL</span>
+            ${chevronIcon}
+          </span>
           <span class="winrate-stat-val c-danger">${stats.lossCount} <small>(${escapeHtml(lossRateLabel)})</small></span>
           <span class="winrate-stat-sub">${stats.avgLossPct !== null ? `Avg SL ${escapeHtml(formatShortSignedPct(stats.avgLossPct))}` : 'Belum ada SL'}${bepCount > 0 ? ` • ${bepCount} BEP` : ''}</span>
         </button>
 
-        <button type="button" class="winrate-stat winrate-stat--active ${state.currentTab === 'Active' ? 'is-selected' : ''}" data-goto-tab="Active" title="Lihat sinyal aktif">
-          <span class="winrate-stat-label">Ongoing</span>
+        <button type="button" class="winrate-stat winrate-stat--active ${isActiveTab ? 'is-selected' : ''}" data-goto-tab="Active" aria-pressed="${isActiveTab}" title="Lihat sinyal aktif">
+          <span class="winrate-stat-top">
+            <span class="winrate-stat-label"><span class="winrate-stat-dot is-active" aria-hidden="true"></span>Ongoing</span>
+            ${chevronIcon}
+          </span>
           <span class="winrate-stat-val c-primary">${stats.activeCount} <small>/ ${stats.totalSignals}</small></span>
           <span class="winrate-stat-sub">${stats.ongoingCount} Ongoing • ${stats.holdCount} Hold</span>
         </button>
 
-        <div class="winrate-stat winrate-stat--static" title="Akumulasi % & Profit Factor (Total Gain % ÷ Total Loss %) berdasarkan level Entry → TP/SL">
-          <span class="winrate-stat-label">Net &amp; PF</span>
+        <div class="winrate-stat winrate-stat--static ${netCardClass}" title="Akumulasi % & Profit Factor (Total Gain % ÷ Total Loss %) berdasarkan level Entry → TP/SL">
+          <span class="winrate-stat-top">
+            <span class="winrate-stat-label"><span class="winrate-stat-dot is-net" aria-hidden="true"></span>Net &amp; PF</span>
+          </span>
           <span class="winrate-stat-val ${netClass}">${escapeHtml(netLabel)}</span>
           <span class="winrate-stat-sub">PF ${escapeHtml(pfLabel)}</span>
         </div>
