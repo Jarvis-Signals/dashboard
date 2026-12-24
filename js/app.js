@@ -3353,6 +3353,9 @@ async function maybeBootstrapRecapSheet() {
       meta.recapCount = res.data.recapCount ?? meta.recapCount;
       const recapLabel = res.data.recapSheet || CONFIG.RECAP_SHEET_NAME || 'Recap';
       showToast(`Tab ${recapLabel} dibuat otomatis (${res.data.totalClosed || 0} sinyal TP/SL tersinkron)`, 4200);
+      syncStatusBarWithLiveState(
+        state.sheetStatus?.source === 'firebase' ? 'Live • Firestore' : 'Live'
+      );
     } else {
       console.warn('Bootstrap Recap gagal:', res.error);
     }
@@ -3561,6 +3564,9 @@ function evaluateAndPersistAll(notify = true) {
 
   if (pendingRecapSync.length > 0) {
     void syncClosedSignalsToSheet(pendingRecapSync);
+    syncStatusBarWithLiveState(
+      state.sheetStatus?.source === 'firebase' ? 'Live • Firestore' : 'Live'
+    );
   }
 
   let notified = false;
@@ -7167,6 +7173,28 @@ async function loadSignalList({ forceFetch = false } = {}) {
   }
 
   rebuildSignalsFromBase(baseSignals);
+}
+
+function syncStatusBarWithLiveState(preferredText = '') {
+  state.loading = false;
+  dom.refreshBtn?.classList.remove('spinning');
+  if (!dom.statusText) return;
+  const cur = (dom.statusText.textContent || '').trim();
+  const isStuckLoading = !cur || /mengambil harga|memuat harga|menyinkronkan/i.test(cur);
+  if (isStuckLoading) {
+    if (preferredText) {
+      dom.statusText.textContent = preferredText;
+    } else if (state.firestoreLiveConnected) {
+      dom.statusText.textContent = 'Live • Firestore';
+    } else if (state.demoMode || !isYahooProxyConfigured()) {
+      dom.statusText.textContent = 'Mode Demo';
+    } else {
+      dom.statusText.textContent = 'Live';
+    }
+    dom.statusStrip?.classList.remove('demo', 'offline');
+  }
+  updateTimestamp();
+  syncMarketSocketDot();
 }
 
 function resetLoadingStatusBar(fallbackText = '') {
