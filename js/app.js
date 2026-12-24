@@ -320,8 +320,6 @@ const dom = {
   activeStatusChips: document.getElementById('activeStatusChips'),
   tickerSearchInput: document.getElementById('tickerSearchInput'),
   clearTickerSearchBtn: document.getElementById('clearTickerSearchBtn'),
-  userLocalStatsWrap: document.getElementById('userLocalStatsWrap'),
-  includeLocalInStatsToggle: document.getElementById('includeLocalInStatsToggle'),
   monthFilterWrap: document.getElementById('monthFilterWrap'),
   monthFilterSelect: document.getElementById('monthFilterSelect'),
   subCountAll: document.getElementById('subCountAll'),
@@ -365,37 +363,6 @@ const dom = {
 };
 
 const isAdminMode = Boolean(CONFIG.ADMIN_MODE);
-const canManageLocalUserSignals = !isAdminMode && Boolean(CONFIG.ALLOW_USER_LOCAL_CUSTOM_SIGNALS);
-const canUseAddSignalModal = isAdminMode || canManageLocalUserSignals;
-const USER_LOCAL_SIGNALS_STORAGE_KEY = 'dti_user_custom_signals_v1';
-const USER_INCLUDE_LOCAL_STATS_KEY = 'dti_user_include_local_stats_v1';
-
-function readIncludeLocalInStats() {
-  try {
-    return localStorage.getItem(USER_INCLUDE_LOCAL_STATS_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-
-function writeIncludeLocalInStats(enabled) {
-  try {
-    localStorage.setItem(USER_INCLUDE_LOCAL_STATS_KEY, enabled ? '1' : '0');
-  } catch {
-    // Abaikan jika localStorage diblokir
-  }
-}
-
-function loadUserLocalSignals() {
-  if (!canManageLocalUserSignals) return [];
-  const arr = readJSON(USER_LOCAL_SIGNALS_STORAGE_KEY, []);
-  return Array.isArray(arr) ? arr : [];
-}
-
-function saveUserLocalSignals(list) {
-  if (!canManageLocalUserSignals) return;
-  writeJSON(USER_LOCAL_SIGNALS_STORAGE_KEY, Array.isArray(list) ? list : []);
-}
 let toastTimer = null;
 let searchDebounceTimer = null;
 let copyPopoverEl = null;
@@ -1654,21 +1621,6 @@ function applyAdminMode() {
   dom.closeFirebaseAdminBtn = null;
   dom.fbLoginForm = null;
   dom.fbActionsPanel = null;
-  if (canManageLocalUserSignals) {
-    dom.addSignalBtn?.removeAttribute('hidden');
-    dom.addSignalBtn?.setAttribute('title', 'Tambah Sinyal Pribadi (disimpan lokal di browser ini)');
-    dom.addSignalBtn?.setAttribute('aria-label', 'Tambah Sinyal Pribadi');
-    dom.addSignalModal?.removeAttribute('hidden');
-    const titleEl = document.getElementById('addSignalTitle');
-    if (titleEl) titleEl.textContent = 'Tambah Sinyal Pribadi (Lokal)';
-    if (dom.includeLocalInStatsToggle) {
-      dom.includeLocalInStatsToggle.checked = readIncludeLocalInStats();
-    }
-    return;
-  }
-
-  dom.addSignalBtn?.remove();
-  dom.addSignalModal?.remove();
   dom.addSignalBtn = null;
   dom.addSignalModal = null;
   dom.closeAddSignalBtn = null;
@@ -2722,7 +2674,7 @@ function syncArchivedStateWithSheet(sheetRows) {
     liveMap.set(getSignalKey(item), item);
   }
 
-  const localCustomIds = new Set(isAdminMode ? loadCustomSignals().map((c) => String(c.id)) : (canManageLocalUserSignals ? loadUserLocalSignals().map((c) => String(c.id)) : []));
+  const localCustomIds = new Set(isAdminMode ? loadCustomSignals().map((c) => String(c.id)) : []);
   const shouldSyncKey = (key) => key.startsWith('sheet_') || (!key.startsWith('default_') && !localCustomIds.has(key));
 
   let changed = false;
@@ -6149,7 +6101,6 @@ function createCardMarkup(entry, idx) {
           </div>
         </div>
         <div class="card-top-right">
-          ${item.isUserLocal ? `<span class="local-pill" title="Sinyal pribadi tersimpan lokal di browser ini">Pribadi</span>` : ''}
           ${stalePillHtml}
           ${rr ? `<span class="rr-pill">${escapeHtml(rr)}</span>` : ''}
           ${quickCopyBtnHtml}
@@ -6271,8 +6222,8 @@ function createCardMarkup(entry, idx) {
             </svg>
           </button>
                     ${
-            isAdminMode || (canManageLocalUserSignals && item.isUserLocal)
-              ? `<button type="button" class="btn-icon-outline btn-icon-outline--edit" data-action="edit" data-idx="${ideaIdx}" title="${item.isUserLocal ? 'Edit sinyal pribadi' : 'Edit Target 2/3 &amp; Status'}" aria-label="Edit sinyal">✎</button>`
+            isAdminMode
+              ? `<button type="button" class="btn-icon-outline btn-icon-outline--edit admin-only" data-action="edit" data-idx="${ideaIdx}" title="Edit Target 2/3 &amp; Status" aria-label="Edit sinyal">✎</button>`
               : ''
           }
           ${
@@ -6286,8 +6237,8 @@ function createCardMarkup(entry, idx) {
               : ''
           }
           ${
-            isAdminMode || (canManageLocalUserSignals && item.isUserLocal)
-              ? `<button type="button" class="btn-icon-outline btn-icon-outline--danger" data-action="delete" data-idx="${ideaIdx}" title="${item.isUserLocal ? 'Hapus sinyal pribadi' : 'Hapus sinyal'}" aria-label="Hapus sinyal">✕</button>`
+            isAdminMode
+              ? `<button type="button" class="btn-icon-outline btn-icon-outline--danger admin-only" data-action="delete" data-idx="${ideaIdx}" title="Hapus sinyal" aria-label="Hapus sinyal">✕</button>`
               : ''
           }
         </div>
@@ -6414,17 +6365,8 @@ function renderIdeas() {
       )
     : evaluatedAll;
 
-  const hasUserLocalSignals = canManageLocalUserSignals && evaluatedAll.some(({ item }) => Boolean(item?.isUserLocal));
-  if (dom.userLocalStatsWrap) {
-    dom.userLocalStatsWrap.hidden = !hasUserLocalSignals;
-  }
-  const includeLocalInStats = !canManageLocalUserSignals || readIncludeLocalInStats();
-  const statsScopeEntries = includeLocalInStats
-    ? scopeEntries
-    : scopeEntries.filter(({ item }) => !item?.isUserLocal);
-
-  renderWinratePanel(statsScopeEntries);
-  void renderCumulativePerfChart(dom.perfChartPanel, statsScopeEntries);
+  renderWinratePanel(scopeEntries);
+  void renderCumulativePerfChart(dom.perfChartPanel, scopeEntries);
 
   const activeScope = scopeEntries.filter(({ evalInfo }) => evalInfo.tab !== 'Archived' && evalInfo.tab !== 'Stoploss');
   const ongoingInScope = activeScope.filter(({ evalInfo }) => evalInfo.status !== 'Hold').length;
@@ -6549,7 +6491,7 @@ function renderIdeas() {
 // Load Daftar Sinyal & Sinkronisasi Harga Yahoo Finance
 // ========================================================
 function rebuildSignalsFromBase(baseRows) {
-  const custom = isAdminMode ? loadCustomSignals() : (canManageLocalUserSignals ? loadUserLocalSignals() : []);
+  const custom = isAdminMode ? loadCustomSignals() : [];
   const overrides = isAdminMode ? loadSignalOverrides() : {};
   const mappedBase = baseRows.map((item) => {
     const sheetOrig = {
@@ -7185,10 +7127,9 @@ function bindEvents() {
     }
 
     if (action === 'edit') {
+      if (!isAdminMode) return;
       const item = state.signals[Number(btn.dataset.idx)];
-      if (!item) return;
-      if (!isAdminMode && !(canManageLocalUserSignals && item.isUserLocal)) return;
-      openEditSignalModal(item);
+      if (item) openEditSignalModal(item);
       return;
     }
 
@@ -7265,24 +7206,9 @@ function bindEvents() {
     }
 
     if (action === 'delete') {
+      if (!isAdminMode) return;
       const item = state.signals[Number(btn.dataset.idx)];
       if (!item) return;
-      if (canManageLocalUserSignals && item.isUserLocal && !isAdminMode) {
-        const tickerLabel = item.Ticker || item.YahooSymbol || 'sinyal';
-        if (!confirm(`Hapus sinyal pribadi ${tickerLabel} dari browser ini?`)) return;
-        const nextLocal = loadUserLocalSignals().filter((c) => c.id !== item.id);
-        saveUserLocalSignals(nextLocal);
-        const key = getSignalKey(item);
-        delete state.archivedMap[key];
-        writeJSON(STORAGE_KEYS.archivedState, state.archivedMap);
-        delete state.buyHitsMap[key];
-        persistBuyHitsMap();
-        state.signals = state.signals.filter((s) => s.id !== item.id);
-        renderIdeas();
-        showToast(`Sinyal pribadi ${tickerLabel} dihapus`);
-        return;
-      }
-      if (!isAdminMode) return;
       const tickerLabel = item.Ticker || item.YahooSymbol || 'sinyal';
       const backendTarget = isFirebaseBackendActive() ? 'Cloud Firestore' : 'Google Sheets';
       if (isFirebaseBackendActive() && !item.isCustom && !getCurrentFirebaseUser()) {
@@ -7939,50 +7865,6 @@ function bindEvents() {
         Analysis: analysis
       };
 
-      if (canManageLocalUserSignals && !isAdminMode) {
-        const nowIso = getWibDateYmd();
-        const nowMs = Date.now();
-        if (editId) {
-          const existingLocal = loadUserLocalSignals().find((c) => c.id === editId);
-          if (!existingLocal) {
-            showToast('Sinyal pribadi tidak ditemukan.');
-            return;
-          }
-          const updatedLocal = loadUserLocalSignals().map((c) =>
-            c.id === editId
-              ? { ...c, ...fields, Period: period || (periodCleared ? '' : (c.Period || '')), isCustom: true, isUserLocal: true, updatedAt: nowMs }
-              : c
-          );
-          saveUserLocalSignals(updatedLocal);
-          state.signals = state.signals.map((s) =>
-            s.id === editId
-              ? { ...s, ...fields, Period: period || (periodCleared ? '' : (s.Period || '')), isCustom: true, isUserLocal: true, updatedAt: nowMs }
-              : s
-          );
-          closeAddSignalModal();
-          renderIdeas();
-          showToast(`Sinyal pribadi ${fields.Ticker} diperbarui`);
-          return;
-        }
-        const newLocalSignal = {
-          id: `userlocal-${nowMs}-${Math.random().toString(36).slice(2, 7)}`,
-          ...fields,
-          Period: period || '',
-          StartDate: nowIso,
-          createdAt: nowMs,
-          updatedAt: nowMs,
-          isCustom: true,
-          isUserLocal: true
-        };
-        const nextLocal = [newLocalSignal, ...loadUserLocalSignals()];
-        saveUserLocalSignals(nextLocal);
-        state.signals = [newLocalSignal, ...state.signals];
-        closeAddSignalModal();
-        renderIdeas();
-        showToast(`Sinyal pribadi ${fields.Ticker} disimpan lokal!`);
-        return;
-      }
-
       if (editId) {
         const fbActiveEdit = isFirebaseBackendActive();
         if (isAdminMode && fbActiveEdit && !getCurrentFirebaseUser()) {
@@ -8244,15 +8126,6 @@ function bindEvents() {
   if (dom.monthFilterSelect) {
     dom.monthFilterSelect.addEventListener('change', () => {
       state.monthFilter = dom.monthFilterSelect.value || 'all';
-      renderIdeas();
-    });
-  }
-
-  // Toggle opsional user: sertakan sinyal pribadi (lokal) ke Winrate & Portfolio Heat
-  if (dom.includeLocalInStatsToggle) {
-    dom.includeLocalInStatsToggle.checked = readIncludeLocalInStats();
-    dom.includeLocalInStatsToggle.addEventListener('change', () => {
-      writeIncludeLocalInStats(dom.includeLocalInStatsToggle.checked);
       renderIdeas();
     });
   }
