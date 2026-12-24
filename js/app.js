@@ -7164,9 +7164,54 @@ async function loadSignalList({ forceFetch = false } = {}) {
   rebuildSignalsFromBase(baseSignals);
 }
 
+function applyImmediateClosedSignalState(signalId, fields, extra = {}) {
+  if (!signalId || !fields) return;
+  const status = normalizeSignalStatus(fields.Status);
+  const isClosed = status === 'Target Archived' || status === 'Hit Stoploss';
+  const entryNum = parsePrice(fields.Entry);
+  const tpNum = parsePrice(fields.TP);
+  const slNum = parsePrice(fields.SL);
+
+  if (isClosed) {
+    state.archivedMap[signalId] = {
+      status,
+      tab: status === 'Target Archived' ? 'archived' : 'stoploss',
+      entryLevel: Number.isFinite(entryNum) ? entryNum : null,
+      tpLevel: Number.isFinite(tpNum) ? tpNum : null,
+      slLevel: Number.isFinite(slNum) ? slNum : null,
+      effectiveAvg: Number.isFinite(parsePrice(extra.EffectiveAvg)) ? parsePrice(extra.EffectiveAvg) : (Number.isFinite(entryNum) ? entryNum : null),
+      targetLevel: Number.isFinite(parsePrice(extra.TargetLevel)) ? parsePrice(extra.TargetLevel) : (status === 'Target Archived' ? tpNum : slNum),
+      hitTargetLabel: extra.HitTargetLabel || (status === 'Target Archived' ? 'TP 1' : 'SL'),
+      hitPrice: Number.isFinite(parsePrice(extra.HitPrice)) ? parsePrice(extra.HitPrice) : null,
+      hitReason: extra.HitReason || 'Manual',
+      hitAt: extra.HitAt || Date.now(),
+      source: 'manual'
+    };
+    writeJSON(STORAGE_KEYS.archivedState, state.archivedMap);
+  } else if (state.archivedMap[signalId]) {
+    delete state.archivedMap[signalId];
+    writeJSON(STORAGE_KEYS.archivedState, state.archivedMap);
+  }
+
+  const idx = state.signals.findIndex((s) => s.id === signalId);
+  const nextTab = status === 'Target Archived' ? 'Archived' : status === 'Hit Stoploss' ? 'Stoploss' : 'Active';
+  if (idx >= 0) {
+    state.signals[idx] = {
+      ...state.signals[idx],
+      ...fields,
+      ...extra,
+      Tab: nextTab
+    };
+  }
+  renderIdeas();
+}
+
 async function refreshData({ notifyArchived = true, notifySheetError = false, forceFetch = false } = {}) {
   if (state.loading) return;
   state.loading = true;
+  if (dom.statusText && /mengambil harga terbaru yahoo finance/i.test(dom.statusText.textContent || '')) {
+    dom.statusText.textContent = state.demoMode ? 'Mode Demo' : 'Menyinkronkan data...';
+  }
   state.lastRefreshAt = Date.now();
   dom.refreshBtn.classList.add('spinning');
 
@@ -8418,6 +8463,7 @@ function bindEvents() {
         persistBuyHitsMap();
         delete state.recapSyncMap[editId];
         persistRecapSyncMap();
+        applyImmediateClosedSignalState(editId, { ...fields, Period: finalPeriod }, recapMetaFields);
         closeAddSignalModal();
 
         if (isAdminMode && (fbActiveEdit || CONFIG.SHEET_WEBAPP_URL)) {
@@ -8470,7 +8516,12 @@ function bindEvents() {
         } else {
           showToast(`Sinyal ${fields.Ticker} diperbarui (${status})`);
         }
-        await refreshData({ notifyArchived: false });
+        if (!isAdminMode || !fbActiveEdit || !state.firestoreLiveConnected) {
+          await refreshData({ notifyArchived: false });
+        } else {
+          evaluateAndPersistAll(false);
+          renderIdeas();
+        }
         return;
       }
 
@@ -8495,27 +8546,32 @@ function bindEvents() {
         return;
       }
 
+      const isClosedNew = status === 'Target Archived' || status === 'Hit Stoploss';
+      const newTargetInfo = status === 'Target Archived'
+        ? pickManualFinalTarget(fields, isLong)
+        : { label: 'SL', price: sl };
+      const newClosedMeta = isClosedNew
+        ? {
+            EffectiveAvg: String(entry),
+            TargetLevel: Number.isFinite(newTargetInfo.price) ? String(newTargetInfo.price) : '',
+            HitTargetLabel: newTargetInfo.label,
+            HitAt: Date.now(),
+            HitReason: 'Manual'
+          }
+        : {};
+      if (isClosedNew) {
+        state.signals = [newSignal, ...state.signals.filter((s) => s.id !== newSignal.id)];
+        applyImmediateClosedSignalState(newSignal.id, fields, newClosedMeta);
+      }
       closeAddSignalModal();
 
       // Kirim ke Cloud Firestore / Google Sheets (hindari duplikat lokal + remote)
       if (isAdminMode && (fbActiveAdd || CONFIG.SHEET_WEBAPP_URL)) {
-        const isClosedNew = status === 'Target Archived' || status === 'Hit Stoploss';
-        const newTargetInfo = status === 'Target Archived'
-          ? pickManualFinalTarget(fields, isLong)
-          : { label: 'SL', price: sl };
         const res = await sendRemoteAction(
           {
             action: 'add',
             ...newSignal,
-            ...(isClosedNew
-              ? {
-                  EffectiveAvg: String(entry),
-                  TargetLevel: Number.isFinite(newTargetInfo.price) ? String(newTargetInfo.price) : '',
-                  HitTargetLabel: newTargetInfo.label,
-                  HitAt: Date.now(),
-                  HitReason: 'Manual'
-                }
-              : {})
+            ...newClosedMeta
           },
           { timeoutMs: 18000, allowNoCorsFallback: !fbActiveAdd }
         );
@@ -8544,7 +8600,12 @@ function bindEvents() {
         showToast(`Target ${yahooSymbol} disimpan, memeriksa harga...`);
       }
 
-      await refreshData({ notifyArchived: true });
+      if (!isAdminMode || !fbActiveAdd || !state.firestoreLiveConnected) {
+        await refreshData({ notifyArchived: true });
+      } else {
+        evaluateAndPersistAll(true);
+        renderIdeas();
+      }
     });
   }
 
