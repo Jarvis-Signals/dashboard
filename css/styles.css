@@ -7695,3 +7695,463 @@ button.winrate-stat:focus-visible {
     transition: none;
   }
 }
+
+/* =========================================================
+   v32.22: Revamp Jam & Sesi Bursa BEI (market-barbottom)
+   ========================================================= */
+.status-strip .status-message .dot {
+  display: none;
+}
+
+.status-right.market-barbottom {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.idx-market-badge.btn-session-market {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px 2px 3px;
+  border-radius: 99px;
+  border: 1px solid transparent;
+  background: transparent;
+  font-family: inherit;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  line-height: 1.2;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.12s ease;
+}
+
+.idx-market-badge.btn-session-market::before {
+  content: none;
+  display: none;
+}
+
+.idx-market-badge.btn-session-market:active {
+  transform: scale(0.97);
+}
+
+.idx-market-badge.btn-session-market:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.idx-session-clock-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  display: block;
+}
+
+.idx-clock-hands {
+  stroke: var(--bg-widget);
+}
+
+.idx-market-badge.btn-session-market.is-open {
+  color: var(--success);
+  background: transparent;
+  border-color: transparent;
+}
+
+.idx-market-badge.btn-session-market.is-open:hover {
+  background: var(--success-soft);
+  border-color: rgba(16, 185, 129, 0.28);
+}
+
+.idx-market-badge.btn-session-market.is-warn {
+  color: var(--warning);
+  background: transparent;
+  border-color: transparent;
+}
+
+.idx-market-badge.btn-session-market.is-warn:hover {
+  background: var(--warning-soft);
+  border-color: rgba(245, 158, 11, 0.3);
+}
+
+.idx-market-badge.btn-session-market.is-closed {
+  color: var(--text-muted);
+  background: transparent;
+  border-color: transparent;
+}
+
+.idx-market-badge.btn-session-market.is-closed:hover {
+  color: var(--text-main);
+  background: rgba(148, 163, 184, 0.14);
+  border-color: var(--border);
+}
+
+.status-time.market-clock {
+  flex-shrink: 0;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--text-main);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.status-strip.offline .status-time.market-clock,
+.status-strip.demo .status-time.market-clock,
+.status-strip.sheet-warn .status-time.market-clock {
+  color: currentColor;
+}
+
+.market-socket-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  cursor: help;
+}
+
+.market-socket-core {
+  display: block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  transition: background-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.market-socket-dot.is-live .market-socket-core {
+  background: var(--success);
+  box-shadow: 0 0 0 3px var(--success-soft);
+  animation: dtiSocketPulse 2.6s ease-in-out infinite;
+}
+
+.market-socket-dot.is-warn .market-socket-core {
+  background: var(--warning);
+  box-shadow: 0 0 0 3px var(--warning-soft);
+}
+
+.market-socket-dot.is-offline .market-socket-core {
+  background: var(--danger);
+  box-shadow: 0 0 0 3px var(--danger-soft);
+}
+
+.market-socket-dot.is-connecting .market-socket-core {
+  background: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-soft);
+  animation: dtiSocketPulseBlue 1.4s ease-in-out infinite;
+}
+
+@keyframes dtiSocketPulse {
+  0%, 100% {
+    box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.28);
+  }
+  50% {
+    box-shadow: 0 0 0 4.5px rgba(16, 185, 129, 0.08);
+  }
+}
+
+@keyframes dtiSocketPulseBlue {
+  0%, 100% {
+    box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.3);
+  }
+  50% {
+    box-shadow: 0 0 0 4.5px rgba(59, 130, 246, 0.08);
+  }
+}
+
+/* Modal Jadwal & Sesi Bursa BEI */
+.idx-session-modal {
+  max-width: 390px;
+}
+
+.idx-session-modal-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.idx-session-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 99px;
+  font-size: 0.66rem;
+  font-weight: 700;
+  line-height: 1.3;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+
+.idx-session-pill::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.idx-session-pill.is-open {
+  color: var(--success);
+  background: var(--success-soft);
+  border-color: rgba(16, 185, 129, 0.32);
+}
+
+.idx-session-pill.is-warn {
+  color: var(--warning);
+  background: var(--warning-soft);
+  border-color: rgba(245, 158, 11, 0.32);
+}
+
+.idx-session-pill.is-closed {
+  color: var(--text-muted);
+  background: rgba(148, 163, 184, 0.12);
+  border-color: var(--border);
+}
+
+.idx-session-hero {
+  background: var(--bg-card-inner);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  text-align: center;
+}
+
+.idx-session-hero-clock {
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 6px;
+}
+
+.idx-session-clock-lg {
+  font-size: 1.55rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  color: var(--text-main);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+
+.idx-session-tz {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.idx-session-date {
+  margin-top: 4px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.idx-session-detail {
+  margin-top: 6px;
+  font-size: 0.76rem;
+  line-height: 1.4;
+  color: var(--text-main);
+}
+
+.idx-session-countdown {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 8px;
+  padding: 3px 10px;
+  border-radius: 99px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--primary);
+  background: var(--primary-soft);
+  border: 1px solid rgba(59, 130, 246, 0.25);
+}
+
+.idx-schedule-section {
+  margin-bottom: 12px;
+}
+
+.idx-schedule-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  margin-bottom: 6px;
+}
+
+.idx-schedule-day-tag {
+  font-size: 0.65rem;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 99px;
+  color: var(--text-main);
+  background: var(--bg-hover);
+  border: 1px solid var(--border);
+}
+
+.idx-schedule-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.idx-schedule-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  background: var(--bg-card-inner);
+  border: 1px solid transparent;
+}
+
+.idx-sched-time {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.idx-schedule-list li.is-active {
+  color: var(--text-main);
+  font-weight: 700;
+  border-color: var(--border);
+  background: var(--bg-hover);
+}
+
+.idx-schedule-list li.is-active.tone-open {
+  color: var(--success);
+  background: var(--success-soft);
+  border-color: rgba(16, 185, 129, 0.35);
+}
+
+.idx-schedule-list li.is-active.tone-warn {
+  color: var(--warning);
+  background: var(--warning-soft);
+  border-color: rgba(245, 158, 11, 0.35);
+}
+
+.idx-schedule-list li.is-active.tone-closed {
+  color: var(--text-main);
+  background: rgba(148, 163, 184, 0.14);
+  border-color: var(--border);
+}
+
+.idx-session-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: var(--bg-card-inner);
+  border: 1px solid var(--border);
+  margin-bottom: 10px;
+}
+
+.idx-session-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 0.72rem;
+}
+
+.idx-session-meta-label {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.idx-session-meta-val {
+  color: var(--text-main);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.modal p.idx-session-disclaimer {
+  margin-bottom: 0;
+  font-size: 0.68rem;
+  line-height: 1.4;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+/* Light theme tuning for v32.22 */
+[data-theme="light"] .idx-market-badge.btn-session-market.is-open {
+  color: #15803d;
+}
+
+[data-theme="light"] .idx-market-badge.btn-session-market.is-warn {
+  color: #b45309;
+}
+
+[data-theme="light"] .idx-market-badge.btn-session-market.is-closed {
+  color: #475569;
+  background: transparent;
+}
+
+[data-theme="light"] .idx-market-badge.btn-session-market.is-closed:hover {
+  color: #0f172a;
+  background: rgba(15, 23, 42, 0.06);
+}
+
+[data-theme="light"] .idx-session-pill.is-open,
+[data-theme="light"] .idx-schedule-list li.is-active.tone-open {
+  color: #047857;
+}
+
+[data-theme="light"] .idx-session-pill.is-warn,
+[data-theme="light"] .idx-schedule-list li.is-active.tone-warn {
+  color: #b45309;
+}
+
+[data-theme="light"] .idx-session-countdown {
+  color: #1d4ed8;
+}
+
+@media (max-width: 420px) {
+  .status-right.market-barbottom {
+    gap: 5px;
+  }
+
+  .idx-market-badge.btn-session-market {
+    padding: 2px 5px 2px 2px;
+    gap: 4px;
+    font-size: 0.66rem;
+  }
+
+  .idx-session-clock-icon {
+    width: 13px;
+    height: 13px;
+  }
+
+  .status-time.market-clock {
+    font-size: 0.68rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .idx-market-badge.btn-session-market,
+  .market-socket-core {
+    transition: none;
+    animation: none !important;
+  }
+}
