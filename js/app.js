@@ -1981,8 +1981,19 @@ function buildCopyPlanText(item) {
       ? ` | Avg: ${formatPrice(evalInfo.effectiveAvg, '-', cur)}`
       : '';
   const planTargets = getSignalTargets(item).map((t) => `${t.label}: ${formatPrice(t.price, t.raw, cur)}`).join(' | ');
+  const isClosedBepCard =
+    evalInfo.status === 'Hit Stoploss' &&
+    (evalInfo.isClosedBep === true || String(evalInfo.hitReason || item?.HitReason || '').trim().toUpperCase() === 'BEP');
+  const statusText = isClosedBepCard ? 'Closed BEP' : evalInfo.status;
+  const bepPart =
+    evalInfo.status !== 'Hit Stoploss' &&
+    evalInfo.status !== 'Target Archived' &&
+    evalInfo.bepActive &&
+    Number.isFinite(evalInfo.bepPrice)
+      ? ` | BEP: ${formatPrice(evalInfo.bepPrice, '-', cur)}`
+      : '';
   const displayTicker = String(item.Ticker || symbol).trim().replace(/\.JK$/i, '');
-  const plan = `${displayTicker} | ${planBuys}${avgPart} | ${planTargets} | SL: ${formatPrice(parsePrice(item.SL), item.SL, cur)} | Status: ${evalInfo.status}`;
+  const plan = `${displayTicker} | ${planBuys}${avgPart} | ${planTargets} | SL: ${formatPrice(parsePrice(item.SL), item.SL, cur)}${bepPart} | Status: ${statusText}`;
   return { plan, displayTicker };
 }
 
@@ -2160,6 +2171,17 @@ function drawVectorIcon(ctx, type, cx, cy, size, color) {
     ctx.lineTo(cx, cy + r * 0.04);
     ctx.lineTo(cx + r * 0.36, cy + r * 0.28);
     ctx.stroke();
+  } else if (type === 'shield') {
+    ctx.lineWidth = Math.max(1.25, size * 0.14);
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - r * 0.88);
+    ctx.lineTo(cx + r * 0.72, cy - r * 0.56);
+    ctx.lineTo(cx + r * 0.72, cy + r * 0.04);
+    ctx.quadraticCurveTo(cx + r * 0.66, cy + r * 0.62, cx, cy + r * 0.92);
+    ctx.quadraticCurveTo(cx - r * 0.66, cy + r * 0.62, cx - r * 0.72, cy + r * 0.04);
+    ctx.lineTo(cx - r * 0.72, cy - r * 0.56);
+    ctx.closePath();
+    ctx.stroke();
   }
   ctx.restore();
 }
@@ -2308,7 +2330,8 @@ function buildSignalCardData(item, copiedAtMs) {
     evalInfo.status === 'Hit Stoploss' &&
     (evalInfo.isClosedBep === true || String(evalInfo.hitReason || item?.HitReason || '').trim().toUpperCase() === 'BEP');
   const distText =
-    evalInfo.status === 'Target Archived'
+    evalInfo.distanceLabel ||
+    (evalInfo.status === 'Target Archived'
       ? 'Target Tercapai'
       : evalInfo.status === 'Hit Stoploss'
         ? (isClosedBepCard ? 'BEP Tercapai' : 'SL Tercapai')
@@ -2316,7 +2339,7 @@ function buildSignalCardData(item, copiedAtMs) {
           ? evalInfo.distanceToTpPct > 0
             ? `Ke ${nextLabel} ${evalInfo.distanceToTpPct.toFixed(1)}%`
             : `Di atas ${nextLabel}`
-          : '';
+          : '');
 
   let banner = null;
   if (evalInfo.status === 'Target Archived') {
@@ -2339,7 +2362,7 @@ function buildSignalCardData(item, copiedAtMs) {
     banner = isClosedBepCard
       ? {
           tone: 'warning',
-          icon: 'check',
+          icon: 'shield',
           text: `Closed BEP${pricePart}${slPart}${timePart}`
         }
       : {
@@ -2448,6 +2471,9 @@ function buildSignalCardData(item, copiedAtMs) {
       hasQuote && Number.isFinite(quote.volume) && quote.volume > 0
         ? `Vol ${formatVolume(quote.volume)}`
         : '',
+    isClosedBepCard,
+    ladder: evalInfo.ladder || null,
+    distanceMeta: evalInfo.distanceMeta || null,
     progressWidth,
     progressTone:
       evalInfo.status === 'Target Archived'
@@ -2502,10 +2528,18 @@ function paintSignalCard(ctx, data, tokens, { tickerImg = null, brandImg = null,
   }
 
   const hasMetaRow = Boolean(data.quoteRange || data.quoteVol);
-  const hasProgress = data.progressWidth !== null;
+  const lad = data.ladder || null;
+  const distMeta = data.distanceMeta || {};
+  const hasLadder = Boolean(lad);
+  const hasLadderLabels = Boolean(distMeta.leftText || distMeta.rightText || data.distText);
+  const hasProgress = !hasLadder && data.progressWidth !== null;
   let quoteH = 10 + 22 + 10;
   if (hasMetaRow) quoteH += 16;
-  if (hasProgress) quoteH += 18;
+  if (hasLadder) {
+    quoteH += 4 + 16 + (hasLadderLabels ? 20 : 2);
+  } else if (hasProgress) {
+    quoteH += 18;
+  }
 
   const hasAnyMetricSub = Boolean(data.entrySub || data.tpSub || data.slSub);
   const metricsH = 13 + 16 + 22 + (hasAnyMetricSub ? 15 : 0) + 12;
@@ -2692,7 +2726,189 @@ function paintSignalCard(ctx, data, tokens, { tickerImg = null, brandImg = null,
     qy += 16;
   }
 
-  if (hasProgress) {
+  if (hasLadder) {
+    const tone = distMeta.tone || 'is-neutral';
+    const barX = x0 + padX + 5;
+    const barW = Math.max(80, innerW - 10);
+    const barH = 6;
+    const trackCy = qy + 4 + 8;
+    const barY = trackCy - barH / 2;
+    const toX = (pct) => barX + (barW * Math.max(0, Math.min(100, pct))) / 100;
+
+    // Base track
+    roundRectPath(ctx, barX, barY, barW, barH, 99);
+    ctx.fillStyle = tokens.bgHover;
+    ctx.fill();
+
+    // Zones (risk / reward / active) — sama dengan buildPriceLadderHtml()
+    const drawZone = (pctA, pctB, color, alpha = 1) => {
+      if (!Number.isFinite(pctA) || !Number.isFinite(pctB)) return;
+      const x1 = toX(Math.min(pctA, pctB));
+      const x2 = toX(Math.max(pctA, pctB));
+      const w = x2 - x1;
+      if (w <= 0) return;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      roundRectPath(ctx, x1, barY, w, barH, 99);
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.restore();
+    };
+
+    const ePct = lad.entryPct;
+    const sPct = lad.slPct;
+    const fPct = lad.finalTpPct;
+    const pPct = lad.pricePct;
+
+    drawZone(sPct, ePct, tokens.dangerSoft, 1);
+    drawZone(ePct, fPct, tokens.successSoft, 1);
+
+    if (Number.isFinite(ePct) && Number.isFinite(pPct) && Math.abs(pPct - ePct) > 0.2) {
+      const isProfitSide = pPct >= ePct;
+      let activeColor = isProfitSide ? tokens.success : tokens.danger;
+      let activeAlpha = isProfitSide ? 0.72 : 0.78;
+      if (data.status === 'Target Archived') {
+        activeColor = tokens.success;
+        activeAlpha = 0.72;
+      } else if (data.isClosedBepCard || data.status === 'Closed BEP') {
+        activeColor = tokens.warning;
+        activeAlpha = 0.78;
+      } else if (data.status === 'Hit Stoploss' || tone === 'is-testing-sl' || tone === 'is-near-sl') {
+        activeColor = tokens.danger;
+        activeAlpha = 0.78;
+      } else if (tone === 'is-warn-sl') {
+        activeColor = tokens.warning;
+        activeAlpha = 0.78;
+      }
+      drawZone(ePct, pPct, activeColor, activeAlpha);
+    }
+
+    // Helper tick marker (mirip .ladder-marker + box-shadow outline)
+    const drawLadderTick = (pct, width, height, color, alpha = 1, haloColor = null) => {
+      if (!Number.isFinite(pct)) return;
+      const mx = toX(pct);
+      const tx = mx - width / 2;
+      const ty = trackCy - height / 2;
+      ctx.save();
+      if (haloColor) {
+        roundRectPath(ctx, tx - 3, ty - 3, width + 6, height + 6, 3);
+        ctx.fillStyle = haloColor;
+        ctx.fill();
+      }
+      ctx.globalAlpha = alpha;
+      roundRectPath(ctx, tx - 1, ty - 1, width + 2, height + 2, 2);
+      ctx.fillStyle = tokens.bgCardInner;
+      ctx.fill();
+      roundRectPath(ctx, tx, ty, width, height, 1);
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.restore();
+    };
+
+    if (lad.autoBepActive && Number.isFinite(lad.origSlPct) && Number.isFinite(lad.origSl)) {
+      drawLadderTick(lad.origSlPct, 2, 9, tokens.danger, 0.35);
+    }
+    if (Number.isFinite(sPct) && Number.isFinite(lad.effectiveSl)) {
+      if (lad.autoBepActive) {
+        drawLadderTick(sPct, 3, 15, tokens.warning, 1);
+      } else {
+        drawLadderTick(sPct, 2.5, 11, tokens.danger, 1);
+      }
+    }
+    if (Number.isFinite(ePct) && Number.isFinite(lad.entryPrice)) {
+      drawLadderTick(ePct, 2.5, 13, tokens.primary, 1);
+    }
+    for (const tm of (lad.tpMarkersPct || [])) {
+      if (!Number.isFinite(tm.pct)) continue;
+      drawLadderTick(
+        tm.pct,
+        tm.isHit || tm.isNext ? 2.5 : 2,
+        11,
+        tokens.success,
+        tm.isHit || tm.isNext ? 1 : 0.75,
+        tm.isHit ? tokens.successSoft : null
+      );
+    }
+
+    // Live price dot
+    if (Number.isFinite(pPct) && Number.isFinite(lad.livePrice)) {
+      const dx = toX(pPct);
+      const dotPalette =
+        tone === 'is-near-tp' || tone === 'is-hit' || tone === 'is-testing-tp'
+          ? { fill: tokens.success, ring: tokens.successSoft }
+          : tone === 'is-warn-sl' || tone === 'is-bep'
+            ? { fill: tokens.warning, ring: tokens.warningSoft }
+            : tone === 'is-near-sl' || tone === 'is-sl' || tone === 'is-testing-sl'
+              ? { fill: tokens.danger, ring: tokens.dangerSoft }
+              : { fill: tokens.primary, ring: tokens.primarySoft };
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(dx, trackCy, 8, 0, Math.PI * 2);
+      ctx.fillStyle = dotPalette.ring;
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(dx, trackCy, 4, 0, Math.PI * 2);
+      ctx.fillStyle = dotPalette.fill;
+      ctx.fill();
+      ctx.strokeStyle = tokens.bgCardInner;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Label jarak kiri–kanan + pill highlight uji SL/TP
+    if (hasLadderLabels) {
+      const labelCy = qy + 4 + 16 + 10;
+      const getDistStyle = (distTone) => {
+        if (distTone === 'danger') return { color: tokens.danger, weight: 600 };
+        if (distTone === 'warning' || distTone === 'bep') return { color: tokens.warning, weight: 600 };
+        if (distTone === 'success') return { color: tokens.success, weight: 600 };
+        if (distTone === 'entry') return { color: tokens.primary, weight: 600 };
+        return { color: tokens.textMuted, weight: 500 };
+      };
+
+      const leftText = distMeta.leftText || '';
+      const rightText = distMeta.rightText || '';
+      const leftTone = distMeta.leftTone || 'muted';
+      const rightTone = distMeta.rightTone || 'muted';
+
+      const drawDistLabel = (text, distTone, align, maxW, pillBg = null) => {
+        if (!text || maxW <= 0) return;
+        const st = getDistStyle(distTone);
+        const pad = pillBg ? 6 : 0;
+        ctx.font = `${st.weight} 9.8px ${CARD_FONT_FAMILY}`;
+        const clipped = truncateCanvasText(ctx, text, Math.max(10, maxW - pad * 2));
+        const tw = ctx.measureText(clipped).width;
+        const edgeX = align === 'left' ? x0 + padX : x0 + cardW - padX;
+
+        if (pillBg) {
+          const pillW = tw + pad * 2;
+          const pillH = 15;
+          const px = align === 'left' ? edgeX : edgeX - pillW;
+          roundRectPath(ctx, px, labelCy - pillH / 2, pillW, pillH, 99);
+          ctx.fillStyle = pillBg;
+          ctx.fill();
+        }
+
+        ctx.fillStyle = st.color;
+        ctx.textAlign = align;
+        ctx.textBaseline = 'middle';
+        ctx.fillText(clipped, align === 'left' ? edgeX + pad : edgeX - pad, labelCy + 0.5);
+      };
+
+      if (leftText || rightText) {
+        const leftPill = tone === 'is-testing-sl' && leftTone === 'danger' ? tokens.dangerSoft : null;
+        const rightPill = tone === 'is-testing-tp' && rightTone === 'success' ? tokens.successSoft : null;
+        const gapLabels = leftText && rightText ? 8 : 0;
+        const maxSideW = leftText && rightText ? (innerW - gapLabels) / 2 : innerW;
+        drawDistLabel(leftText, leftTone, 'left', maxSideW, leftPill);
+        drawDistLabel(rightText, rightTone, 'right', maxSideW, rightPill);
+      } else if (data.distText) {
+        drawDistLabel(data.distText, 'muted', 'left', innerW, null);
+      }
+    }
+  } else if (hasProgress) {
     const barY = qy + 7;
     const barH = 6;
     ctx.font = `500 10px ${CARD_FONT_FAMILY}`;
