@@ -975,6 +975,10 @@
     const params = new URLSearchParams(global.location.search);
     const ticker = (params.get('ticker') || '').trim().toUpperCase().slice(0, 20);
     const entry = Utils.toNonNegative(params.get('entry'));
+    const avg = Utils.toNonNegative(params.get('avg'));
+    const bepRaw = (params.get('bep') || '').trim().toLowerCase();
+    const bepActive = bepRaw === '1' || bepRaw === 'true';
+    const bepPrice = Utils.toNonNegative(params.get('bepp'));
     const buy2 = Utils.toNonNegative(params.get('buy2'));
     const buy2l = (params.get('buy2l') || 'Buy 2').trim().slice(0, 24);
     const buy3 = Utils.toNonNegative(params.get('buy3'));
@@ -988,15 +992,18 @@
     const livePrice = Utils.toNonNegative(params.get('price'));
     const requestedTab = (params.get('tab') || '').trim().toLowerCase();
 
-    if (!entry && !buy2 && !buy3 && !tp && !tp2 && !tp3 && !sl) return;
+    if (!entry && !avg && !buy2 && !buy3 && !tp && !tp2 && !tp3 && !sl) return;
 
     const hasMultiBuy = buy2 > 0 || buy3 > 0;
     if (entry > 0) {
       if ($('buy-price')) $('buy-price').value = entry;
-      if ($('mm-entry')) $('mm-entry').value = entry;
       if ($('tp-buy')) $('tp-buy').value = entry;
       if ($('rr-entry')) $('rr-entry').value = entry;
       if ($('div-price')) $('div-price').value = entry;
+    }
+    const mmEntryVal = avg > 0 ? avg : entry;
+    if (mmEntryVal > 0 && $('mm-entry')) {
+      $('mm-entry').value = mmEntryVal;
     }
     if (hasMultiBuy) {
       const staged = [];
@@ -1035,6 +1042,7 @@
       if (entry > 0) parts.push(`${hasMultiBuy ? 'Buy 1' : 'Entry'} ${Utils.formatRp(entry)}`);
       if (buy2 > 0) parts.push(`${buy2l} ${Utils.formatRp(buy2)}`);
       if (buy3 > 0) parts.push(`${buy3l} ${Utils.formatRp(buy3)}`);
+      if (avg > 0) parts.push(`Avg Aktif ${Utils.formatRp(avg)}`);
       if (tp > 0) parts.push(`TP 1 ${Utils.formatRp(tp)}`);
       if (tp2 > 0) parts.push(`${tp2l} ${Utils.formatRp(tp2)}`);
       if (tp3 > 0) parts.push(`${tp3l} ${Utils.formatRp(tp3)}`);
@@ -1046,7 +1054,10 @@
       const chipsHtml = chips.length > 1
         ? ` <span class="prefill-tp-chips">${chips.map((c) => `<button type="button" class="prefill-tp-chip" data-tp-val="${c.val}">${Utils.escapeHtml(c.label)}</button>`).join('')}</span>`
         : '';
-      textEl.innerHTML = `Data sinyal <strong>${Utils.escapeHtml(ticker || 'Terpilih')}</strong> dimuat: ${Utils.escapeHtml(parts.join(' · '))}${chipsHtml}`;
+      const bepNoteHtml = bepActive
+        ? ` <span class="prefill-bep-note">🛡️ Proteksi BEP aktif${bepPrice > 0 ? ` @ ${Utils.escapeHtml(Utils.formatRp(bepPrice))}` : ''} — SL awal tetap dipakai di Position Sizing</span>`
+        : '';
+      textEl.innerHTML = `Data sinyal <strong>${Utils.escapeHtml(ticker || 'Terpilih')}</strong> dimuat: ${Utils.escapeHtml(parts.join(' · '))}${chipsHtml}${bepNoteHtml}`;
       textEl.querySelectorAll('.prefill-tp-chip').forEach((chip) => {
         chip.addEventListener('click', () => {
           const val = Utils.toNonNegative(chip.dataset.tpVal);

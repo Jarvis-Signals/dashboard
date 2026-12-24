@@ -37,7 +37,7 @@ import {
   calculateWinrateStats,
   buildDemoChartData
 } from './utils.js';
-import { renderCumulativePerfChart, invalidateIhsgCache } from './perf-chart.js';
+import { renderCumulativePerfChart, invalidateIhsgCache, getPerfCalcMode } from './perf-chart.js';
 import {
   isYahooProxyConfigured,
   buildStockbitLogoProxyUrl,
@@ -468,13 +468,402 @@ function updateCounts(evaluatedAll) {
   }
 }
 
+let lastWinrateScope = null;
+const CALC_PREFS_STORAGE_KEY = 'dti_stock_calc_prefs_v2';
+const DEFAULT_CALC_RISK_PREFS = Object.freeze({ equity: 10000000, riskPct: 2 });
+const HEAT_LIMITS_STORAGE_KEY = 'dti_heat_limits_v1';
+const DEFAULT_HEAT_LIMITS = Object.freeze({ warnPct: 6, maxPct: 10 });
+const HEAT_LIMIT_PRESETS = Object.freeze([
+  Object.freeze({ label: 'Konservatif 3/6%', warnPct: 3, maxPct: 6 }),
+  Object.freeze({ label: 'Standar 6/10%', warnPct: 6, maxPct: 10 }),
+  Object.freeze({ label: 'Agresif 8/15%', warnPct: 8, maxPct: 15 }),
+]);
+const ACTIVE_POSITIONS_CSV_COLUMNS = [
+  'Ticker',
+  'Arah',
+  'Status',
+  'KondisiPosisi',
+  'TahapTerisi',
+  'TanggalMulai',
+  'Buy1Entry',
+  'EffectiveAvg',
+  'HargaLive',
+  'SL_Awal',
+  'SL_Aktif_BEP',
+  'TP1',
+  'FloatingPnL_Pct',
+  'JarakSL_Pct',
+  'JarakTP_Pct',
+  'JarakEntry_Pct',
+  'JarakSL_DariAvg_Pct',
+  'AlokasiRisiko_Pct',
+  'AlokasiRisiko_Rp',
+  'HoldingHari',
+  'MataUang'
+];
+let heatSettingsOpen = false;
+let lastRenderedStats = null;
+
+function formatPctBadge(val) {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return '-';
+  const rounded = Math.round(num * 10) / 10;
+  return rounded % 1 === 0 ? String(Math.round(rounded)) : rounded.toFixed(1);
+}
+
+function normalizeHeatLimits(raw) {
+  if (!raw || typeof raw !== 'object') return { ...DEFAULT_HEAT_LIMITS };
+  const parsedMax = Number(raw.maxPct);
+  const maxPct = Number.isFinite(parsedMax) && parsedMax >= 1 && parsedMax <= 100
+    ? Math.round(parsedMax * 10) / 10
+    : DEFAULT_HEAT_LIMITS.maxPct;
+  const parsedWarn = Number(raw.warnPct);
+  const warnPct = Number.isFinite(parsedWarn) && parsedWarn >= 0.5 && parsedWarn < maxPct
+    ? Math.round(parsedWarn * 10) / 10
+    : maxPct > 6
+      ? 6
+      : Math.max(0.5, Math.round(maxPct * 6) / 10);
+  return { warnPct, maxPct };
+}
+
+function readHeatLimits() {
+  try {
+    const raw = localStorage.getItem(HEAT_LIMITS_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_HEAT_LIMITS };
+    return normalizeHeatLimits(JSON.parse(raw));
+  } catch {
+    return { ...DEFAULT_HEAT_LIMITS };
+  }
+}
+
+function writeHeatLimits(limits) {
+  const clean = normalizeHeatLimits(limits);
+  try {
+    localStorage.setItem(HEAT_LIMITS_STORAGE_KEY, JSON.stringify(clean));
+  } catch {
+    // Abaikan jika storage diblokir
+  }
+  return clean;
+}
+
+function clearHeatLimits() {
+  try {
+    localStorage.removeItem(HEAT_LIMITS_STORAGE_KEY);
+  } catch {
+    // Abaikan jika storage diblokir
+  }
+  return { ...DEFAULT_HEAT_LIMITS };
+}
+
+function sortHeatBreakdownItems(items = []) {
+  const rank = (b) => {
+    if (b?.isFilled && !b?.isBepProtected) return 0;
+    if (b?.isFilled && b?.isBepProtected) return 1;
+    return 2;
+  };
+  return [...items].sort((a, b) => rank(a) - rank(b) || String(a?.ticker || '').localeCompare(String(b?.ticker || '')));
+}
+
+function formatHeatCsvPct(val) {
+  return Number.isFinite(val) ? val.toFixed(2) : '';
+}
+
+function formatHeatCsvPrice(val) {
+  return Number.isFinite(val) ? val : '';
+}
+
+function buildActivePositionsCsvRows(stats) {
+  const items = sortHeatBreakdownItems(Array.isArray(stats?.heatBreakdown) ? stats.heatBreakdown : []);
+  return items.map((b) => {
+    const kondisi = !b.isFilled
+      ? 'Menunggu Entry'
+      : b.isBepProtected
+        ? 'Filled - Proteksi BEP'
+        : 'Filled - Berisiko';
+    const tahap = !b.isFilled
+      ? 'Belum terisi'
+      : (Array.isArray(b.filledBuysLabels) && b.filledBuysLabels.length > 0
+          ? b.filledBuysLabels.join(' + ')
+          : `${b.filledBuysCount || 1} tahap`);
+    const slAktif = b.isBepProtected
+      ? (Number.isFinite(b.bepPrice) ? b.bepPrice : b.effectiveSl)
+      : b.effectiveSl;
+    return {
+      Ticker: b.ticker || '-',
+      Arah: b.direction || 'LONG',
+      Status: b.status || '-',
+      KondisiPosisi: kondisi,
+      TahapTerisi: tahap,
+      TanggalMulai: b.startDate || '',
+      Buy1Entry: formatHeatCsvPrice(b.entryPrice),
+      EffectiveAvg: formatHeatCsvPrice(b.effectiveAvg),
+      HargaLive: formatHeatCsvPrice(b.currentPrice),
+      SL_Awal: formatHeatCsvPrice(b.slPrice),
+      SL_Aktif_BEP: formatHeatCsvPrice(slAktif),
+      TP1: formatHeatCsvPrice(b.tpPrice),
+      FloatingPnL_Pct: formatHeatCsvPct(b.pnlPct),
+      JarakSL_Pct: formatHeatCsvPct(b.distanceToSlPct),
+      JarakTP_Pct: formatHeatCsvPct(b.distanceToTpPct),
+      JarakEntry_Pct: formatHeatCsvPct(b.distanceToEntryPct),
+      JarakSL_DariAvg_Pct: formatHeatCsvPct(b.slRiskPct),
+      AlokasiRisiko_Pct: formatHeatCsvPct(b.riskPctAlloc),
+      AlokasiRisiko_Rp: Math.round(Number(b.riskRpAlloc) || 0),
+      HoldingHari: Number.isFinite(b.holdingDays) ? b.holdingDays.toFixed(1) : '',
+      MataUang: b.currency || ''
+    };
+  });
+}
+
+function exportActivePositionsCsv() {
+  const rows = buildActivePositionsCsvRows(lastRenderedStats);
+  if (rows.length === 0) {
+    showToast('Belum ada posisi aktif untuk diekspor.');
+    return;
+  }
+  const filename = `posisi-aktif-heat-${formatCopyFilenameStampWIB()}.csv`;
+  const count = downloadRowsAsCsv(rows, ACTIVE_POSITIONS_CSV_COLUMNS, filename);
+  showToast(`CSV ${count} posisi aktif diunduh!`);
+}
+
+function buildActivePositionsSummaryText(stats) {
+  const stamp = formatCopyTimestampWIB();
+  const safeStats = stats || lastRenderedStats;
+  const items = sortHeatBreakdownItems(Array.isArray(safeStats?.heatBreakdown) ? safeStats.heatBreakdown : []);
+  const heatPct = Number.isFinite(safeStats?.portfolioHeatPct) ? safeStats.portfolioHeatPct : 0;
+  const heatRp = Number.isFinite(safeStats?.portfolioHeatRp) ? safeStats.portfolioHeatRp : 0;
+  const warnPct = Number.isFinite(safeStats?.heatWarnPct) ? safeStats.heatWarnPct : DEFAULT_HEAT_LIMITS.warnPct;
+  const maxPct = Number.isFinite(safeStats?.heatMaxPct) ? safeStats.heatMaxPct : DEFAULT_HEAT_LIMITS.maxPct;
+  const equity = Number.isFinite(safeStats?.heatEquity) ? safeStats.heatEquity : DEFAULT_CALC_RISK_PREFS.equity;
+  const riskPct = Number.isFinite(safeStats?.heatRiskPct) ? safeStats.heatRiskPct : DEFAULT_CALC_RISK_PREFS.riskPct;
+  const heatLevel = safeStats?.heatLevel || 'idle';
+
+  const statusLabel = heatLevel === 'idle'
+    ? 'Belum Aktif'
+    : heatLevel === 'high'
+      ? `Melebihi Maks (>${formatPctBadge(maxPct)}%)`
+      : heatLevel === 'warn'
+        ? `Waspada (${formatPctBadge(warnPct)}–${formatPctBadge(maxPct)}%)`
+        : safeStats?.activeAtRiskCount === 0 && safeStats?.activeBepProtectedCount > 0
+          ? 'Aman (BEP)'
+          : `Aman (≤${formatPctBadge(warnPct)}%)`;
+
+  const lines = [
+    '📊 Ringkasan Posisi Aktif & Portfolio Heat',
+    `Per: ${stamp}`,
+    `Heat: ${heatPct.toFixed(1)}% (${formatRupiahCompact(heatRp)}) / Maks ${formatPctBadge(maxPct)}% (Waspada ${formatPctBadge(warnPct)}%) — ${statusLabel}`,
+  ];
+
+  if (safeStats?.heatOverLimit) {
+    const excessRp = (safeStats.heatExcessPct / 100) * equity;
+    lines.push(`⚠️ Melebihi batas maks +${safeStats.heatExcessPct.toFixed(1)}% (${formatRupiahCompact(excessRp)})`);
+  } else {
+    const remPct = Number.isFinite(safeStats?.heatRemainingPct) ? safeStats.heatRemainingPct : Math.max(0, maxPct - heatPct);
+    const remRp = (remPct / 100) * equity;
+    lines.push(`Sisa Kuota Risiko: ${remPct.toFixed(1)}% (${formatRupiahCompact(remRp)})`);
+  }
+  lines.push(`Basis Kalkulator: ${formatPctBadge(riskPct)}% × ${formatRupiahCompact(equity)}`);
+
+  if (items.length === 0) {
+    lines.push('', 'Belum ada posisi aktif dalam scope saat ini.');
+    return lines.join('\n');
+  }
+
+  const fmtP = (val, cur) => (Number.isFinite(val) ? formatPrice(val, '-', cur) : '-');
+  const fmtSigned = (val) => {
+    if (!Number.isFinite(val)) return '';
+    const cleaned = Math.abs(val) < 0.05 ? 0 : val;
+    return `${cleaned > 0 ? '+' : ''}${cleaned.toFixed(1)}%`;
+  };
+
+  const atRisk = items.filter((b) => b.isFilled && !b.isBepProtected);
+  const bepList = items.filter((b) => b.isFilled && b.isBepProtected);
+  const waiting = items.filter((b) => !b.isFilled);
+
+  if (atRisk.length > 0) {
+    lines.push('', `🔴 Filled Berisiko (${atRisk.length})`);
+    for (const b of atRisk) {
+      const dirTag = b.isLong ? '' : ' [SHORT]';
+      const pnlTag = Number.isFinite(b.pnlPct) ? ` (${fmtSigned(b.pnlPct)})` : '';
+      const slPart = Number.isFinite(b.slPrice)
+        ? `SL ${fmtP(b.slPrice, b.currency)}${Number.isFinite(b.slRiskPct) ? ` (-${b.slRiskPct.toFixed(1)}%)` : ''}`
+        : 'Tanpa SL';
+      lines.push(`• ${b.ticker}${dirTag}: Avg ${fmtP(b.effectiveAvg, b.currency)} | Live ${fmtP(b.currentPrice, b.currency)}${pnlTag} | ${slPart} | Risiko ${formatPctBadge(b.riskPctAlloc)}% (${formatRupiahCompact(b.riskRpAlloc)})`);
+    }
+  }
+
+  if (bepList.length > 0) {
+    lines.push('', `🛡️ Filled Proteksi BEP (${bepList.length})`);
+    for (const b of bepList) {
+      const dirTag = b.isLong ? '' : ' [SHORT]';
+      const pnlTag = Number.isFinite(b.pnlPct) ? ` (${fmtSigned(b.pnlPct)})` : '';
+      const bepVal = Number.isFinite(b.bepPrice) ? b.bepPrice : b.effectiveSl;
+      lines.push(`• ${b.ticker}${dirTag}: Avg ${fmtP(b.effectiveAvg, b.currency)} | Live ${fmtP(b.currentPrice, b.currency)}${pnlTag} | BEP ${fmtP(bepVal, b.currency)} (Risiko 0%)`);
+    }
+  }
+
+  if (waiting.length > 0) {
+    lines.push('', `⏳ Menunggu Buy 1 (${waiting.length})`);
+    for (const b of waiting) {
+      const dirTag = b.isLong ? '' : ' [SHORT]';
+      const entryDist = Number.isFinite(b.distanceToEntryPct) ? ` (${fmtSigned(b.distanceToEntryPct)} dr Entry)` : '';
+      const slPart = Number.isFinite(b.slPrice) ? ` | SL ${fmtP(b.slPrice, b.currency)}` : '';
+      lines.push(`• ${b.ticker}${dirTag}: Entry ${fmtP(b.entryPrice, b.currency)} | Live ${fmtP(b.currentPrice, b.currency)}${entryDist}${slPart}`);
+    }
+    lines.push('', `Catatan: potensi tambahan bila semua sinyal menunggu terisi = +${Number(safeStats?.potentialWaitingHeatPct || 0).toFixed(1)}%.`);
+  }
+
+  return lines.join('\n');
+}
+
+async function copyActivePositionsSummary() {
+  const items = Array.isArray(lastRenderedStats?.heatBreakdown) ? lastRenderedStats.heatBreakdown : [];
+  if (items.length === 0) {
+    showToast('Belum ada posisi aktif untuk disalin.');
+    return;
+  }
+  const text = buildActivePositionsSummaryText(lastRenderedStats);
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(text);
+      showToast(`Ringkasan ${items.length} posisi aktif disalin!`);
+      return;
+    }
+  } catch {
+    // Fallback ke execCommand
+  }
+  if (fallbackCopyText(text)) {
+    showToast(`Ringkasan ${items.length} posisi aktif disalin!`);
+  } else {
+    showToast('Gagal menyalin ringkasan posisi aktif.');
+  }
+}
+
+function readCalculatorRiskPrefs() {
+  try {
+    const raw = localStorage.getItem(CALC_PREFS_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_CALC_RISK_PREFS };
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return { ...DEFAULT_CALC_RISK_PREFS };
+    const equity = Number(parsed.equity);
+    const riskPct = Number(parsed.riskPct);
+    return {
+      equity: Number.isFinite(equity) && equity >= 0 ? equity : DEFAULT_CALC_RISK_PREFS.equity,
+      riskPct: Number.isFinite(riskPct) && riskPct >= 0 && riskPct <= 100 ? riskPct : DEFAULT_CALC_RISK_PREFS.riskPct,
+    };
+  } catch {
+    return { ...DEFAULT_CALC_RISK_PREFS };
+  }
+}
+
+function formatRupiahCompact(val) {
+  if (!Number.isFinite(val)) return '-';
+  const rounded = Math.round(val);
+  try {
+    return new Intl.NumberFormat('id-ID', {
+      style: 'currency',
+      currency: 'IDR',
+      maximumFractionDigits: 0,
+    }).format(rounded);
+  } catch {
+    return `Rp${rounded.toLocaleString('id-ID')}`;
+  }
+}
+
+function buildCalculatorUrl(item, { targetTab = '', preferAvgForMm = false } = {}) {
+  const params = new URLSearchParams();
+  if (item.Ticker) params.set('ticker', item.Ticker);
+  const { quote, evalInfo } = getEvaluation(item);
+  const entryNum = parsePrice(item.Entry);
+  const buy2Num = parsePrice(item.Buy2);
+  const buy3Num = parsePrice(item.Buy3);
+  const tpNum = parsePrice(item.TP);
+  const slNum = parsePrice(item.SL);
+  if (Number.isFinite(entryNum) && entryNum > 0) params.set('entry', String(entryNum));
+  const hasMultiBuy = (Number.isFinite(buy2Num) && buy2Num > 0) || (Number.isFinite(buy3Num) && buy3Num > 0);
+  if (Number.isFinite(buy2Num) && buy2Num > 0) {
+    params.set('buy2', String(buy2Num));
+    if (item.Buy2Label) params.set('buy2l', String(item.Buy2Label).slice(0, 24));
+  }
+  if (Number.isFinite(buy3Num) && buy3Num > 0) {
+    params.set('buy3', String(buy3Num));
+    if (item.Buy3Label) params.set('buy3l', String(item.Buy3Label).slice(0, 24));
+  }
+  const filledBuysCount = Array.isArray(evalInfo?.filledBuys) ? evalInfo.filledBuys.length : 0;
+  if (
+    preferAvgForMm &&
+    hasMultiBuy &&
+    filledBuysCount > 1 &&
+    Number.isFinite(evalInfo?.effectiveAvg) &&
+    evalInfo.effectiveAvg > 0
+  ) {
+    params.set('avg', String(evalInfo.effectiveAvg));
+  }
+  const tp2Num = parsePrice(item.TP2);
+  const tp3Num = parsePrice(item.TP3);
+  if (Number.isFinite(tpNum) && tpNum > 0) params.set('tp', String(tpNum));
+  if (Number.isFinite(tp2Num) && tp2Num > 0) {
+    params.set('tp2', String(tp2Num));
+    if (item.TP2Label) params.set('tp2l', String(item.TP2Label).slice(0, 24));
+  }
+  if (Number.isFinite(tp3Num) && tp3Num > 0) {
+    params.set('tp3', String(tp3Num));
+    if (item.TP3Label) params.set('tp3l', String(item.TP3Label).slice(0, 24));
+  }
+  if (Number.isFinite(slNum) && slNum > 0) params.set('sl', String(slNum));
+  if (evalInfo?.bepActive === true || evalInfo?.autoBepActive === true) {
+    params.set('bep', '1');
+    if (Number.isFinite(evalInfo?.bepPrice) && evalInfo.bepPrice > 0) {
+      params.set('bepp', String(evalInfo.bepPrice));
+    }
+  }
+  if (quote && Number.isFinite(quote.price) && quote.price > 0) {
+    params.set('price', String(quote.price));
+  }
+  if (targetTab) {
+    params.set('tab', targetTab);
+  } else if (hasMultiBuy) {
+    params.set('tab', 'average-down');
+  }
+  return `./kalkulator.html?${params.toString()}`;
+}
+
+function formatHoldingDaysLabel(days) {
+  if (!Number.isFinite(days) || days < 0) return '-';
+  if (days < 1) {
+    const hours = days * 24;
+    if (hours < 1) return '<1 jam';
+    return `${Math.round(hours)} jam`;
+  }
+  return `${days.toFixed(1)} hari`;
+}
+
+function formatDrawdownPct(val) {
+  if (!Number.isFinite(val)) return '-';
+  if (Math.abs(val) < 0.05) return '0.0%';
+  return `${val.toFixed(1)}%`;
+}
+
 function renderWinratePanel(evaluatedScope) {
+  lastWinrateScope = Array.isArray(evaluatedScope) ? evaluatedScope : [];
   if (!dom.winratePanel) return;
 
-  const stats = calculateWinrateStats(evaluatedScope);
+  const riskPrefs = readCalculatorRiskPrefs();
+  const heatLimits = readHeatLimits();
+  const stats = calculateWinrateStats(lastWinrateScope, {
+    ...riskPrefs,
+    warnHeatPct: heatLimits.warnPct,
+    maxHeatPct: heatLimits.maxPct,
+  });
+  lastRenderedStats = stats;
+  const calcMode = getPerfCalcMode();
+  const isCompoundMode = calcMode === 'compound';
+  const modeShort = isCompoundMode ? 'Cmpd' : 'Sum';
+  const modeLabel = isCompoundMode ? 'Compound' : 'Sum';
+
   const hasClosed = stats.totalClosed > 0;
   const hasDecisive = Number.isFinite(stats.winRatePct);
   const bepCount = Number(stats.bepCount || 0);
+  const holdNoBuy1Count = Number(stats.holdLockedNoBuy1Count || 0);
   const winRateLabel = hasDecisive ? `${stats.winRatePct.toFixed(1)}%` : '-';
   const lossRateLabel = Number.isFinite(stats.lossRatePct) ? `${stats.lossRatePct.toFixed(1)}%` : '-';
   const winBarWidth = hasClosed ? (stats.winCount / stats.totalClosed) * 100 : 0;
@@ -493,19 +882,65 @@ function renderWinratePanel(evaluatedScope) {
       : stats.profitFactor === Infinity
         ? '∞'
         : stats.profitFactor.toFixed(2);
+  const pfClass =
+    stats.profitFactor === null
+      ? 'is-muted'
+      : stats.profitFactor === Infinity || stats.profitFactor >= 1.5
+        ? 'c-success'
+        : stats.profitFactor >= 1
+          ? 'c-warn'
+          : 'c-danger';
+  const pfSub =
+    Number.isFinite(stats.grossProfitPct) && Number.isFinite(stats.grossLossPct)
+      ? `+${stats.grossProfitPct.toFixed(1)}% ÷ -${stats.grossLossPct.toFixed(1)}%`
+      : 'Belum ada closed';
 
-  const hasNet = Number.isFinite(stats.netReturnPct);
-  const netLabel = formatShortSignedPct(stats.netReturnPct);
+  const activeNetVal = isCompoundMode ? stats.netCompoundPct : stats.netReturnPct;
+  const altNetVal = isCompoundMode ? stats.netReturnPct : stats.netCompoundPct;
+  const altModeShort = isCompoundMode ? 'Sum' : 'Cmpd';
+  const hasNet = Number.isFinite(activeNetVal);
+  const netLabel = formatShortSignedPct(activeNetVal);
   const netClass = !hasNet
     ? ''
-    : stats.netReturnPct >= 0
+    : activeNetVal >= 0
       ? 'c-success'
       : 'c-danger';
   const netCardClass = !hasNet
     ? ''
-    : stats.netReturnPct >= 0
+    : activeNetVal >= 0
       ? 'is-positive'
       : 'is-negative';
+  const netSub = hasNet
+    ? `${altModeShort} ${formatShortSignedPct(altNetVal)}${Number.isFinite(stats.expectancyPct) ? ` • Exp ${formatShortSignedPct(stats.expectancyPct)}` : ''}`
+    : 'Belum ada closed';
+
+  const activeDdVal = isCompoundMode ? stats.maxDrawdownCompoundPct : stats.maxDrawdownSumPct;
+  const altDdVal = isCompoundMode ? stats.maxDrawdownSumPct : stats.maxDrawdownCompoundPct;
+  const ddLabel = formatDrawdownPct(activeDdVal);
+  const ddClass = !Number.isFinite(activeDdVal)
+    ? 'is-muted'
+    : activeDdVal < -0.05
+      ? 'c-danger'
+      : 'c-success';
+  const ddSub = Number.isFinite(altDdVal)
+    ? `${altModeShort} ${formatDrawdownPct(altDdVal)}`
+    : 'Belum ada closed';
+
+  const hasHoldAvg = Number.isFinite(stats.avgHoldingDays);
+  const holdAvgLabel = hasHoldAvg ? formatHoldingDaysLabel(stats.avgHoldingDays) : '-';
+  const holdAvgSub = hasHoldAvg
+    ? `${stats.holdingDaysCount}/${stats.totalClosed} closed (Buy 1 → Hit)`
+    : hasClosed
+      ? 'Belum ada jejak Buy 1'
+      : 'Belum ada closed';
+  const holdAvgClass = hasHoldAvg ? '' : 'is-muted';
+
+  const ongoingTitle = holdNoBuy1Count > 0
+    ? `Lihat sinyal aktif (${holdNoBuy1Count} Hold dikunci manual tanpa jejak Buy 1 — tidak ikut + Floating di grafik)`
+    : 'Lihat sinyal aktif';
+  const holdNoBuy1NoteHtml = holdNoBuy1Count > 0
+    ? `<span class="winrate-stat-note" title="Sinyal Hold yang dikunci manual tanpa riwayat Buy 1 tidak masuk kurva + Floating grafik">${holdNoBuy1Count} tanpa Buy 1</span>`
+    : '';
 
   const scopeLabel = state.onlyWatchlist ? '★ Watchlist' : 'Semua Sinyal';
   const scopeClass = state.onlyWatchlist ? 'winrate-scope is-watchlist' : 'winrate-scope';
@@ -588,23 +1023,233 @@ function renderWinratePanel(evaluatedScope) {
           <span class="winrate-stat-sub">${stats.avgLossPct !== null ? `Avg SL ${escapeHtml(formatShortSignedPct(stats.avgLossPct))}` : 'Belum ada SL'}${bepCount > 0 ? ` • ${bepCount} BEP` : ''}</span>
         </button>
 
-        <button type="button" class="winrate-stat winrate-stat--active ${isActiveTab ? 'is-selected' : ''}" data-goto-tab="Active" aria-pressed="${isActiveTab}" title="Lihat sinyal aktif">
+        <button type="button" class="winrate-stat winrate-stat--active ${isActiveTab ? 'is-selected' : ''}" data-goto-tab="Active" aria-pressed="${isActiveTab}" title="${escapeHtml(ongoingTitle)}">
           <span class="winrate-stat-top">
             <span class="winrate-stat-label"><span class="winrate-stat-dot is-active" aria-hidden="true"></span>Ongoing</span>
             ${chevronIcon}
           </span>
           <span class="winrate-stat-val c-primary">${stats.activeCount} <small>/ ${stats.totalSignals}</small></span>
           <span class="winrate-stat-sub">${stats.ongoingCount} Ongoing • ${stats.holdCount} Hold</span>
+          ${holdNoBuy1NoteHtml}
         </button>
 
-        <div class="winrate-stat winrate-stat--static ${netCardClass}" title="Akumulasi % & Profit Factor (Total Gain % ÷ Total Loss %) berdasarkan level Entry → TP/SL">
+        <div class="winrate-stat winrate-stat--static ${netCardClass}" title="Akumulasi return mode ${escapeHtml(modeLabel)} (${escapeHtml(netLabel)}) disinkronkan dengan toggle grafik performa. Alt ${escapeHtml(altModeShort)}: ${escapeHtml(formatShortSignedPct(altNetVal))}.">
           <span class="winrate-stat-top">
-            <span class="winrate-stat-label"><span class="winrate-stat-dot is-net" aria-hidden="true"></span>Net &amp; PF</span>
+            <span class="winrate-stat-label"><span class="winrate-stat-dot is-net" aria-hidden="true"></span>Net Return</span>
+            <span class="winrate-metric-mode">${escapeHtml(modeShort)}</span>
           </span>
           <span class="winrate-stat-val ${netClass}">${escapeHtml(netLabel)}</span>
-          <span class="winrate-stat-sub">PF ${escapeHtml(pfLabel)}</span>
+          <span class="winrate-stat-sub">${escapeHtml(netSub)}</span>
         </div>
       </div>
+
+      <div class="winrate-metrics-strip" role="group" aria-label="Metrik Risiko & Durasi Holding">
+        <div class="winrate-metric" title="Penurunan maksimum dari puncak ke lembah kurva closed secara kronologis (mode ${escapeHtml(modeLabel)}). Alt ${escapeHtml(altModeShort)}: ${escapeHtml(formatDrawdownPct(altDdVal))}.">
+          <div class="winrate-metric-top">
+            <span class="winrate-metric-label">Max Drawdown</span>
+            <span class="winrate-metric-mode">${escapeHtml(modeShort)}</span>
+          </div>
+          <span class="winrate-metric-val ${ddClass}">${escapeHtml(ddLabel)}</span>
+          <span class="winrate-metric-sub">${escapeHtml(ddSub)}</span>
+        </div>
+
+        <div class="winrate-metric" title="Profit Factor = Total Gain % ÷ Total Loss % dari seluruh trade closed.">
+          <div class="winrate-metric-top">
+            <span class="winrate-metric-label">Profit Factor</span>
+          </div>
+          <span class="winrate-metric-val ${pfClass}">${escapeHtml(pfLabel)}</span>
+          <span class="winrate-metric-sub">${escapeHtml(pfSub)}</span>
+        </div>
+
+        <div class="winrate-metric" title="Rata-rata durasi menahan posisi dari waktu Buy 1 tersentuh (buy1HitAt) hingga closed (hitAt).">
+          <div class="winrate-metric-top">
+            <span class="winrate-metric-label">Avg Holding</span>
+          </div>
+          <span class="winrate-metric-val ${holdAvgClass}">${escapeHtml(holdAvgLabel)}</span>
+          <span class="winrate-metric-sub">${escapeHtml(holdAvgSub)}</span>
+        </div>
+      </div>
+
+      ${(() => {
+        const heatPct = Number.isFinite(stats.portfolioHeatPct) ? stats.portfolioHeatPct : 0;
+        const heatRp = Number.isFinite(stats.portfolioHeatRp) ? stats.portfolioHeatRp : 0;
+        const heatLevel = stats.heatLevel || 'idle';
+        const warnPct = Number.isFinite(stats.heatWarnPct) ? stats.heatWarnPct : DEFAULT_HEAT_LIMITS.warnPct;
+        const maxPct = Number.isFinite(stats.heatMaxPct) ? stats.heatMaxPct : DEFAULT_HEAT_LIMITS.maxPct;
+        const scaleMax = Number.isFinite(stats.heatScaleMaxPct) && stats.heatScaleMaxPct > 0 ? stats.heatScaleMaxPct : 12;
+        const heatBarWidth = Math.min(100, Math.max(0, (heatPct / scaleMax) * 100));
+        const warnTickPct = Math.min(100, Math.max(0, (warnPct / scaleMax) * 100));
+        const maxTickPct = Math.min(100, Math.max(0, (maxPct / scaleMax) * 100));
+        const showWarnLabel = warnTickPct >= 14 && (maxTickPct - warnTickPct) >= 16 && warnTickPct <= 72;
+        const showMaxLabel = maxTickPct >= 22 && maxTickPct <= 86;
+        const warnLabelStr = `${formatPctBadge(warnPct)}%`;
+        const maxLabelStr = `${formatPctBadge(maxPct)}%`;
+        const scaleMaxStr = `${formatPctBadge(scaleMax)}%+`;
+        const hasActivePositions = Array.isArray(stats.heatBreakdown) && stats.heatBreakdown.length > 0;
+
+        const heatBadgeText =
+          heatLevel === 'idle'
+            ? 'Belum Aktif'
+            : heatLevel === 'high'
+              ? `Melebihi Maks (>${maxLabelStr})`
+              : heatLevel === 'warn'
+                ? `Waspada (${formatPctBadge(warnPct)}–${maxLabelStr})`
+                : stats.activeAtRiskCount === 0 && stats.activeBepProtectedCount > 0
+                  ? 'Aman (BEP)'
+                  : `Aman (≤${warnLabelStr})`;
+
+        const metaParts = [];
+        if (stats.activeFilledCount === 0) {
+          metaParts.push('0 posisi filled');
+        } else if (stats.activeBepProtectedCount > 0) {
+          metaParts.push(`${stats.activeAtRiskCount} berisiko • ${stats.activeBepProtectedCount} BEP (0%)`);
+        } else {
+          metaParts.push(`${stats.activeFilledCount} filled`);
+        }
+        if (stats.activeWaitingCount > 0) {
+          metaParts.push(`${stats.activeWaitingCount} menunggu entry`);
+        }
+        if (Number.isFinite(stats.avgFilledSlPct) && stats.activeAtRiskCount > 0) {
+          metaParts.push(`Avg SL -${stats.avgFilledSlPct.toFixed(1)}%`);
+        }
+        if (stats.activeMissingSlCount > 0) {
+          metaParts.push(`${stats.activeMissingSlCount} tanpa SL`);
+        }
+        if (!stats.heatOverLimit && stats.activeFilledCount > 0 && Number.isFinite(stats.heatRemainingPct)) {
+          metaParts.push(`Sisa ${stats.heatRemainingPct.toFixed(1)}%`);
+        }
+
+        const heatBasisText = `${formatPctBadge(stats.heatRiskPct)}% × ${formatRupiahCompact(stats.heatEquity)}`;
+        const heatBreakdownLines = (stats.heatBreakdown || []).slice(0, 12).map((b) => {
+          if (!b.isFilled) return `${b.ticker}: Menunggu Buy 1`;
+          if (b.isBepProtected) return `${b.ticker}: Proteksi BEP (0%)`;
+          const slPart = Number.isFinite(b.slRiskPct) ? `SL -${b.slRiskPct.toFixed(1)}%` : 'tanpa SL';
+          return `${b.ticker}: ${slPart} (risiko ${formatPctBadge(b.riskPctAlloc)}%)`;
+        });
+        if ((stats.heatBreakdown || []).length > 12) {
+          heatBreakdownLines.push(`+${stats.heatBreakdown.length - 12} sinyal lainnya`);
+        }
+        const heatTooltip = [
+          `Portfolio Heat = ${stats.activeAtRiskCount} posisi filled non-BEP × ${heatBasisText} = ${heatPct.toFixed(1)}% (${formatRupiahCompact(heatRp)}).`,
+          `Batas kustom aktif: Waspada ${warnLabelStr} • Maks ${maxLabelStr}.`,
+          stats.heatOverLimit
+            ? `Peringatan: melewati batas maks sebesar +${stats.heatExcessPct.toFixed(1)}%.`
+            : `Sisa kuota risiko sebelum batas maks: ${Number(stats.heatRemainingPct || 0).toFixed(1)}% (${formatRupiahCompact(stats.heatRemainingRp || 0)}).`,
+          stats.activeWaitingCount > 0
+            ? `Potensi tambahan jika ${stats.activeWaitingCount} sinyal menunggu terisi: +${Number(stats.potentialWaitingHeatPct || 0).toFixed(1)}%.`
+            : '',
+          Number.isFinite(stats.filledSlSumPct) && stats.activeAtRiskCount > 0
+            ? `Akumulasi jarak SL posisi filled: -${stats.filledSlSumPct.toFixed(1)}%.`
+            : '',
+          heatBreakdownLines.length > 0 ? `Detail: ${heatBreakdownLines.join(' | ')}` : '',
+        ].filter(Boolean).join('\n');
+
+        const alertHtml = stats.heatOverLimit
+          ? `<div class="portfolio-heat-limit-alert" role="alert">
+              <strong>Melebihi batas maks ${escapeHtml(maxLabelStr)}</strong> (+${stats.heatExcessPct.toFixed(1)}% / ${escapeHtml(formatRupiahCompact((stats.heatExcessPct / 100) * stats.heatEquity))}). Pertimbangkan menahan entry baru atau menaikkan SL ke BEP.
+            </div>`
+          : '';
+
+        const settingsHtml = heatSettingsOpen
+          ? `<div class="portfolio-heat-settings" role="region" aria-label="Pengaturan batas Portfolio Heat">
+              <div class="portfolio-heat-settings-grid">
+                <label class="portfolio-heat-field">
+                  <span>Batas Waspada (%)</span>
+                  <input type="number" inputmode="decimal" step="0.5" min="0.5" max="99.5" data-heat-input="warn" value="${escapeHtml(formatPctBadge(warnPct))}" />
+                </label>
+                <label class="portfolio-heat-field">
+                  <span>Batas Maks (%)</span>
+                  <input type="number" inputmode="decimal" step="0.5" min="1" max="100" data-heat-input="max" value="${escapeHtml(formatPctBadge(maxPct))}" />
+                </label>
+              </div>
+              <div class="portfolio-heat-presets">
+                ${HEAT_LIMIT_PRESETS.map((p) => {
+                  const isActive = Math.abs(p.warnPct - warnPct) < 1e-6 && Math.abs(p.maxPct - maxPct) < 1e-6;
+                  return `<button type="button" class="portfolio-heat-preset${isActive ? ' is-active' : ''}" data-heat-preset="${p.warnPct},${p.maxPct}">${escapeHtml(p.label)}</button>`;
+                }).join('')}
+              </div>
+              <div class="portfolio-heat-settings-actions">
+                <span class="portfolio-heat-settings-note">Disimpan di perangkat ini • Waspada &lt; Maks</span>
+                <div class="portfolio-heat-settings-btns">
+                  <button type="button" class="portfolio-heat-settings-btn is-primary" data-heat-action="save-limits">Simpan</button>
+                  <button type="button" class="portfolio-heat-settings-btn" data-heat-action="reset-limits">Reset</button>
+                  <button type="button" class="portfolio-heat-settings-btn" data-heat-action="close-settings">Tutup</button>
+                </div>
+              </div>
+            </div>`
+          : '';
+
+        return `
+      <div class="portfolio-heat-strip is-${escapeHtml(heatLevel)}" role="region" aria-label="Portfolio Heat posisi aktif">
+        <div class="portfolio-heat-head">
+          <div class="portfolio-heat-title-wrap" title="${escapeHtml(heatTooltip)}">
+            <span class="portfolio-heat-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                <path d="M12 8v4M12 16h.01"/>
+              </svg>
+            </span>
+            <span class="portfolio-heat-title">Portfolio Heat</span>
+            <span class="portfolio-heat-badge is-${escapeHtml(heatLevel)}">${escapeHtml(heatBadgeText)}</span>
+          </div>
+          <div class="portfolio-heat-value-wrap" title="${escapeHtml(heatTooltip)}">
+            <span class="portfolio-heat-pct">${heatPct.toFixed(1)}%</span>
+            <span class="portfolio-heat-rp">${escapeHtml(formatRupiahCompact(heatRp))}</span>
+          </div>
+        </div>
+
+        <div class="portfolio-heat-bar-wrap" aria-hidden="true">
+          <div class="portfolio-heat-bar-track">
+            <div class="portfolio-heat-bar-fill is-${escapeHtml(heatLevel)}" style="width: ${heatBarWidth.toFixed(1)}%"></div>
+            <span class="portfolio-heat-tick" style="left: ${warnTickPct.toFixed(2)}%" title="Batas waspada ${escapeHtml(warnLabelStr)}"></span>
+            <span class="portfolio-heat-tick is-high" style="left: ${maxTickPct.toFixed(2)}%" title="Batas maks ${escapeHtml(maxLabelStr)}"></span>
+          </div>
+          <div class="portfolio-heat-scale portfolio-heat-scale-rel">
+            <span class="portfolio-heat-tick-label is-start">0%</span>
+            ${showWarnLabel ? `<span class="portfolio-heat-tick-label is-mid" style="left: ${warnTickPct.toFixed(2)}%">${escapeHtml(warnLabelStr)}</span>` : ''}
+            ${showMaxLabel ? `<span class="portfolio-heat-tick-label is-mid is-max" style="left: ${maxTickPct.toFixed(2)}%">${escapeHtml(maxLabelStr)}</span>` : ''}
+            <span class="portfolio-heat-tick-label is-end">${escapeHtml(scaleMaxStr)}</span>
+          </div>
+        </div>
+
+        ${alertHtml}
+
+        <div class="portfolio-heat-foot">
+          <span class="portfolio-heat-meta">${escapeHtml(metaParts.join(' • '))}</span>
+          <div class="portfolio-heat-actions">
+            <button type="button" class="portfolio-heat-btn${heatSettingsOpen ? ' is-active' : ''}" data-heat-action="toggle-settings" aria-expanded="${heatSettingsOpen ? 'true' : 'false'}" title="Atur batas waspada &amp; maks Portfolio Heat">
+              <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/>
+                <line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/>
+                <line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/>
+                <line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>
+              </svg>
+              <span>Batas</span>
+            </button>
+            <button type="button" class="portfolio-heat-btn" data-heat-action="export-csv" ${hasActivePositions ? '' : 'disabled'} title="Ekspor posisi aktif &amp; rincian risiko ke CSV">
+              <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                <polyline points="7 10 12 15 17 10"/>
+                <line x1="12" y1="15" x2="12" y2="3"/>
+              </svg>
+              <span>CSV</span>
+            </button>
+            <button type="button" class="portfolio-heat-btn" data-heat-action="copy-summary" ${hasActivePositions ? '' : 'disabled'} title="Salin ringkasan teks posisi aktif &amp; Portfolio Heat">
+              <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect width="14" height="14" x="8" y="8" rx="2" ry="2"/>
+                <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>
+              </svg>
+              <span>Salin</span>
+            </button>
+            <a class="portfolio-heat-link" href="./kalkulator.html#money-management" title="Ubah modal &amp; % risiko per trade di Kalkulator Saham">
+              <span>${escapeHtml(heatBasisText)} • Atur →</span>
+            </a>
+          </div>
+        </div>
+
+        ${settingsHtml}
+      </div>`;
+      })()}
     </div>
   `;
 }
@@ -4951,17 +5596,29 @@ function createCardMarkup(entry, idx) {
       ? `<div class="bep-banner">🛡️ Closed BEP${escapeHtml(pricePart)}${escapeHtml(refPart)}${evalInfo.hitAt ? ` • ${escapeHtml(formatSavedTime(evalInfo.hitAt))}` : ''}</div>`
       : `<div class="sl-banner">✕ Hit Stoploss${escapeHtml(pricePart)}${escapeHtml(refPart)}${evalInfo.hitAt ? ` • ${escapeHtml(formatSavedTime(evalInfo.hitAt))}` : ''}</div>`;
   } else if ((evalInfo.hitTargets || []).length > 0 && extraTargets.length > 0) {
+    const isHoldLockedNoBuy1 = evalInfo.status === 'Hold' && item.StatusLocked === true && evalInfo.buy1Hit !== true;
+    const holdNoBuy1Badge = isHoldLockedNoBuy1
+      ? `<span class="hold-nobuy-chip" title="Sinyal Hold yang dikunci manual tanpa riwayat Buy 1 terisi tidak dihitung ke kurva + Floating pada grafik performa.">Belum ada jejak Buy 1</span>`
+      : '';
     const hitNames = evalInfo.hitTargets.map((t) => t.shortLabel).join(', ');
     const avgSuffix = hasAveraged ? ` • Avg ${formatPrice(avgNum, '-', cur)}` : '';
     const bepSuffix = evalInfo.bepActive && Number.isFinite(evalInfo.bepPrice)
       ? ` • 🛡️ Proteksi BEP @ ${formatPrice(evalInfo.bepPrice, '-', cur)}`
       : '';
-    hitBanner = `<div class="partial-tp-banner">✓ ${escapeHtml(hitNames)} tercapai • Menuju ${escapeHtml(nextLabel)}${evalInfo.status === 'Hold' ? ' (Hold)' : ''}${escapeHtml(avgSuffix)}${escapeHtml(bepSuffix)}</div>`;
+    hitBanner = `<div class="partial-tp-banner${isHoldLockedNoBuy1 ? ' has-nobuy-note' : ''}"><span>✓ ${escapeHtml(hitNames)} tercapai • Menuju ${escapeHtml(nextLabel)}${evalInfo.status === 'Hold' ? ' (Hold)' : ''}${escapeHtml(avgSuffix)}${escapeHtml(bepSuffix)}</span>${holdNoBuy1Badge}</div>`;
   } else if (hasAveraged) {
+    const isHoldLockedNoBuy1 = evalInfo.status === 'Hold' && item.StatusLocked === true && evalInfo.buy1Hit !== true;
+    const holdNoBuy1Badge = isHoldLockedNoBuy1
+      ? `<span class="hold-nobuy-chip" title="Sinyal Hold yang dikunci manual tanpa riwayat Buy 1 terisi tidak dihitung ke kurva + Floating pada grafik performa.">Belum ada jejak Buy 1</span>`
+      : '';
     const hitBuyNames = (evalInfo.hitBuys || []).map((b) => b.shortLabel).join(', ');
-    hitBanner = `<div class="buy-hit-banner">✓ ${escapeHtml(hitBuyNames)} terisi • Avg aktif ${escapeHtml(formatPrice(avgNum, '-', cur))}${evalInfo.status === 'Hold' ? ' (Hold)' : ''}</div>`;
+    hitBanner = `<div class="buy-hit-banner${isHoldLockedNoBuy1 ? ' has-nobuy-note' : ''}"><span>✓ ${escapeHtml(hitBuyNames)} terisi • Avg aktif ${escapeHtml(formatPrice(avgNum, '-', cur))}${evalInfo.status === 'Hold' ? ' (Hold)' : ''}</span>${holdNoBuy1Badge}</div>`;
   } else if (evalInfo.status === 'Hold') {
-    hitBanner = `<div class="hold-banner">⏸ Hold • Posisi ditahan${item.StatusLocked ? ' (Status Dikunci)' : ''}</div>`;
+    const isHoldLockedNoBuy1 = item.StatusLocked === true && evalInfo.buy1Hit !== true;
+    const holdNoBuy1Badge = isHoldLockedNoBuy1
+      ? `<span class="hold-nobuy-chip" title="Sinyal Hold yang dikunci manual tanpa riwayat Buy 1 terisi tidak dihitung ke kurva + Floating pada grafik performa.">Belum ada jejak Buy 1</span>`
+      : '';
+    hitBanner = `<div class="hold-banner${isHoldLockedNoBuy1 ? ' has-nobuy-note' : ''}"><span>⏸ Hold • Posisi ditahan${item.StatusLocked ? ' (Status Dikunci)' : ''}</span>${holdNoBuy1Badge}</div>`;
   }
 
   const extraBuysHtml = extraBuys.length > 0
@@ -5180,7 +5837,7 @@ function createCardMarkup(entry, idx) {
         </div>
       </div>
 
-      <div class="card-footer-actions${hasActionUrl ? ' card-footer-actions--triple' : ''}">
+      <div class="card-footer-actions ${hasActionUrl ? 'card-footer-actions--quad' : 'card-footer-actions--triple'}">
         ${
           hasActionUrl
             ? `<button
@@ -5202,6 +5859,22 @@ function createCardMarkup(entry, idx) {
               <span class="footer-sep" aria-hidden="true"></span>`
             : ''
         }
+        <button
+          type="button"
+          class="footer-btn footer-btn-lot"
+          data-action="calc-lot"
+          data-idx="${ideaIdx}"
+          title="Hitung lot &amp; risiko ${safeTickerLabel} di Position Sizing"
+          aria-label="Hitung Lot ${safeTickerLabel}"
+        >
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+            <path d="m9 12 2 2 4-4" />
+          </svg>
+          <span class="lot-label-full">Hitung Lot</span>
+          <span class="lot-label-short">Lot</span>
+        </button>
+        <span class="footer-sep" aria-hidden="true"></span>
         <button type="button" class="footer-btn footer-btn-chart" data-action="chart" data-idx="${ideaIdx}" title="Buka chart ${safeTickerLabel}">
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M3 3v18h18" />
@@ -5826,11 +6499,108 @@ async function refreshData({ notifyArchived = true, notifySheetError = false, fo
 // Event Listeners
 // ========================================================
 function bindEvents() {
-  // Klik pintasan tab pada panel Winrate
+  // Klik pintasan tab, pengaturan batas Portfolio Heat, ekspor CSV & salin ringkasan posisi aktif
   dom.winratePanel?.addEventListener('click', (event) => {
-    const btn = event.target.closest('button[data-goto-tab]');
-    if (!btn) return;
-    setActiveTab(btn.dataset.gotoTab);
+    const tabBtn = event.target.closest('button[data-goto-tab]');
+    if (tabBtn) {
+      setActiveTab(tabBtn.dataset.gotoTab);
+      return;
+    }
+
+    const presetBtn = event.target.closest('button[data-heat-preset]');
+    if (presetBtn) {
+      const [wStr, mStr] = String(presetBtn.dataset.heatPreset || '').split(',');
+      const warnPct = Number(wStr);
+      const maxPct = Number(mStr);
+      if (Number.isFinite(warnPct) && Number.isFinite(maxPct) && warnPct >= 0.5 && warnPct < maxPct && maxPct <= 100) {
+        const saved = writeHeatLimits({ warnPct, maxPct });
+        showToast(`Batas heat diatur: Waspada ${formatPctBadge(saved.warnPct)}% • Maks ${formatPctBadge(saved.maxPct)}%`);
+        if (lastWinrateScope !== null) renderWinratePanel(lastWinrateScope);
+      }
+      return;
+    }
+
+    const heatBtn = event.target.closest('button[data-heat-action]');
+    if (!heatBtn || heatBtn.disabled) return;
+    const action = heatBtn.dataset.heatAction;
+
+    if (action === 'toggle-settings') {
+      heatSettingsOpen = !heatSettingsOpen;
+      if (lastWinrateScope !== null) renderWinratePanel(lastWinrateScope);
+      if (heatSettingsOpen) {
+        dom.winratePanel.querySelector('input[data-heat-input="warn"]')?.focus();
+      }
+      return;
+    }
+    if (action === 'close-settings') {
+      heatSettingsOpen = false;
+      if (lastWinrateScope !== null) renderWinratePanel(lastWinrateScope);
+      return;
+    }
+    if (action === 'save-limits') {
+      const warnInput = dom.winratePanel.querySelector('input[data-heat-input="warn"]');
+      const maxInput = dom.winratePanel.querySelector('input[data-heat-input="max"]');
+      const warnVal = Number(String(warnInput?.value ?? '').replace(',', '.'));
+      const maxVal = Number(String(maxInput?.value ?? '').replace(',', '.'));
+      if (!Number.isFinite(maxVal) || maxVal < 1 || maxVal > 100 || !Number.isFinite(warnVal) || warnVal < 0.5 || warnVal >= maxVal) {
+        showToast('Batas Waspada harus ≥ 0.5% dan lebih kecil dari Batas Maks (1–100%).');
+        return;
+      }
+      const saved = writeHeatLimits({ warnPct: warnVal, maxPct: maxVal });
+      heatSettingsOpen = false;
+      showToast(`Batas heat disimpan: Waspada ${formatPctBadge(saved.warnPct)}% • Maks ${formatPctBadge(saved.maxPct)}%`);
+      if (lastWinrateScope !== null) renderWinratePanel(lastWinrateScope);
+      return;
+    }
+    if (action === 'reset-limits') {
+      const reset = clearHeatLimits();
+      showToast(`Batas heat direset ke default (${formatPctBadge(reset.warnPct)}% / ${formatPctBadge(reset.maxPct)}%).`);
+      if (lastWinrateScope !== null) renderWinratePanel(lastWinrateScope);
+      return;
+    }
+    if (action === 'export-csv') {
+      exportActivePositionsCsv();
+      return;
+    }
+    if (action === 'copy-summary') {
+      void copyActivePositionsSummary();
+    }
+  });
+
+  // Pintasan keyboard (Enter simpan / Esc tutup) pada panel batas Portfolio Heat
+  dom.winratePanel?.addEventListener('keydown', (event) => {
+    const input = event.target.closest('input[data-heat-input]');
+    if (!input) return;
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      dom.winratePanel.querySelector('button[data-heat-action="save-limits"]')?.click();
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      heatSettingsOpen = false;
+      if (lastWinrateScope !== null) renderWinratePanel(lastWinrateScope);
+    }
+  });
+
+  // Sinkronkan mode Sum / Compound antara grafik performa & Winrate Panel
+  dom.perfChartPanel?.addEventListener('dti:perf-mode-change', () => {
+    if (lastWinrateScope !== null) {
+      renderWinratePanel(lastWinrateScope);
+    }
+  });
+
+  // Segarkan Portfolio Heat bila preferensi modal/risiko atau batas heat diubah di tab lain
+  window.addEventListener('storage', (event) => {
+    if (
+      (event.key === CALC_PREFS_STORAGE_KEY || event.key === HEAT_LIMITS_STORAGE_KEY) &&
+      lastWinrateScope !== null
+    ) {
+      renderWinratePanel(lastWinrateScope);
+    }
+  });
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted && lastWinrateScope !== null) {
+      renderWinratePanel(lastWinrateScope);
+    }
   });
 
   // Fallback logo emiten: coba URL Stockbit cadangan dulu, lalu ke inisial tanpa inline onerror
@@ -5873,43 +6643,17 @@ function bindEvents() {
     if (action === 'calc') {
       const item = state.signals[Number(btn.dataset.idx)];
       if (!item) return;
-      const params = new URLSearchParams();
-      if (item.Ticker) params.set('ticker', item.Ticker);
-      const { quote } = getEvaluation(item);
-      const entryNum = parsePrice(item.Entry);
-      const buy2Num = parsePrice(item.Buy2);
-      const buy3Num = parsePrice(item.Buy3);
-      const tpNum = parsePrice(item.TP);
-      const slNum = parsePrice(item.SL);
-      if (Number.isFinite(entryNum) && entryNum > 0) params.set('entry', String(entryNum));
-      const hasMultiBuy = (Number.isFinite(buy2Num) && buy2Num > 0) || (Number.isFinite(buy3Num) && buy3Num > 0);
-      if (Number.isFinite(buy2Num) && buy2Num > 0) {
-        params.set('buy2', String(buy2Num));
-        if (item.Buy2Label) params.set('buy2l', String(item.Buy2Label).slice(0, 24));
-      }
-      if (Number.isFinite(buy3Num) && buy3Num > 0) {
-        params.set('buy3', String(buy3Num));
-        if (item.Buy3Label) params.set('buy3l', String(item.Buy3Label).slice(0, 24));
-      }
-      const tp2Num = parsePrice(item.TP2);
-      const tp3Num = parsePrice(item.TP3);
-      if (Number.isFinite(tpNum) && tpNum > 0) params.set('tp', String(tpNum));
-      if (Number.isFinite(tp2Num) && tp2Num > 0) {
-        params.set('tp2', String(tp2Num));
-        if (item.TP2Label) params.set('tp2l', String(item.TP2Label).slice(0, 24));
-      }
-      if (Number.isFinite(tp3Num) && tp3Num > 0) {
-        params.set('tp3', String(tp3Num));
-        if (item.TP3Label) params.set('tp3l', String(item.TP3Label).slice(0, 24));
-      }
-      if (Number.isFinite(slNum) && slNum > 0) params.set('sl', String(slNum));
-      if (quote && Number.isFinite(quote.price) && quote.price > 0) {
-        params.set('price', String(quote.price));
-      }
-      if (hasMultiBuy) {
-        params.set('tab', 'average-down');
-      }
-      window.location.href = `./kalkulator.html?${params.toString()}`;
+      window.location.href = buildCalculatorUrl(item);
+      return;
+    }
+
+    if (action === 'calc-lot') {
+      const item = state.signals[Number(btn.dataset.idx)];
+      if (!item) return;
+      window.location.href = buildCalculatorUrl(item, {
+        targetTab: 'money-management',
+        preferAvgForMm: true,
+      });
       return;
     }
 

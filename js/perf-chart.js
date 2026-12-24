@@ -1105,6 +1105,10 @@ function bindEvents(container) {
       if (nextMode !== state.calcMode) {
         state.calcMode = nextMode;
         rerenderFromCurrentTimeline(container);
+        container.dispatchEvent(new CustomEvent('dti:perf-mode-change', {
+          detail: { mode: nextMode },
+          bubbles: true
+        }));
       }
       return;
     }
@@ -1150,6 +1154,10 @@ function bindEvents(container) {
       updateHoverReadout(container);
     }
   });
+}
+
+export function getPerfCalcMode() {
+  return state.calcMode === 'compound' ? 'compound' : 'sum';
 }
 
 export function invalidateIhsgCache() {

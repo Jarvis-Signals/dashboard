@@ -2536,18 +2536,54 @@ export function sortActiveSignalEntries(entries, mode = 'newest') {
     .map((x) => x.entry);
 }
 
-export function calculateWinrateStats(evaluatedEntries = []) {
+export function calculateWinrateStats(evaluatedEntries = [], options = {}) {
+  const heatEquity =
+    Number.isFinite(Number(options?.equity)) && Number(options.equity) >= 0
+      ? Number(options.equity)
+      : 10000000;
+  const heatRiskPct =
+    Number.isFinite(Number(options?.riskPct)) && Number(options.riskPct) >= 0 && Number(options.riskPct) <= 100
+      ? Number(options.riskPct)
+      : 2;
+  const rawMaxHeat = options?.maxHeatPct;
+  const parsedMaxHeat = rawMaxHeat === undefined || rawMaxHeat === null || rawMaxHeat === '' ? NaN : Number(rawMaxHeat);
+  const heatMaxPct = Number.isFinite(parsedMaxHeat) && parsedMaxHeat >= 1 && parsedMaxHeat <= 100
+    ? Math.round(parsedMaxHeat * 10) / 10
+    : 10;
+  const rawWarnHeat = options?.warnHeatPct;
+  const parsedWarnHeat = rawWarnHeat === undefined || rawWarnHeat === null || rawWarnHeat === '' ? NaN : Number(rawWarnHeat);
+  const heatWarnPct = Number.isFinite(parsedWarnHeat) && parsedWarnHeat >= 0.5 && parsedWarnHeat < heatMaxPct
+    ? Math.round(parsedWarnHeat * 10) / 10
+    : heatMaxPct > 6
+      ? 6
+      : Math.max(0.5, Math.round(heatMaxPct * 6) / 10);
+  const heatNowMs = Number.isFinite(Number(options?.nowMs)) ? Number(options.nowMs) : Date.now();
+
   let winCount = 0;
   let bepCount = 0;
   let lossCount = 0;
   let ongoingCount = 0;
   let holdCount = 0;
+  let holdLockedNoBuy1Count = 0;
+
+  let activeFilledCount = 0;
+  let activeAtRiskCount = 0;
+  let activeBepProtectedCount = 0;
+  let activeWaitingCount = 0;
+  let activeMissingSlCount = 0;
+  let filledSlSumPct = 0;
+  let filledSlCount = 0;
+  let plannedSlSumPct = 0;
+  const heatBreakdown = [];
 
   const winReturns = [];
   const lossReturns = [];
   const closedReturns = [];
+  const closedEvents = [];
+  const holdingDaysList = [];
 
-  for (const entry of evaluatedEntries) {
+  for (let idx = 0; idx < evaluatedEntries.length; idx++) {
+    const entry = evaluatedEntries[idx];
     const item = entry?.item;
     const evalInfo = entry?.evalInfo;
     if (!item || !evalInfo) continue;
@@ -2567,8 +2603,29 @@ export function calculateWinrateStats(evaluatedEntries = []) {
           : true;
     const dir = isLong ? 1 : -1;
 
+    const hitMsRaw = Number(evalInfo.hitAt ?? entry?.archivedRecord?.hitAt ?? item?.HitAt);
+    const hasHitMs = Number.isFinite(hitMsRaw) && hitMsRaw > 0;
+    const startSec = parseStartTimestampSec(item);
+    const sortMs = hasHitMs
+      ? hitMsRaw
+      : Number.isFinite(startSec) && startSec > 0
+        ? startSec * 1000
+        : 0;
+    const recordHoldingIfValid = () => {
+      const buy1MsRaw = Number(evalInfo.buy1HitAt);
+      if (
+        hasHitMs &&
+        Number.isFinite(buy1MsRaw) &&
+        buy1MsRaw > 0 &&
+        hitMsRaw >= buy1MsRaw
+      ) {
+        holdingDaysList.push((hitMsRaw - buy1MsRaw) / 86400000);
+      }
+    };
+
     if (evalInfo.status === 'Target Archived') {
       winCount++;
+      recordHoldingIfValid();
       const refPrice = Number.isFinite(evalInfo.targetLevel)
         ? evalInfo.targetLevel
         : Number.isFinite(tpNum)
@@ -2578,29 +2635,149 @@ export function calculateWinrateStats(evaluatedEntries = []) {
             : NaN;
       if (Number.isFinite(entryNum) && entryNum > 0 && Number.isFinite(refPrice)) {
         const ret = ((refPrice - entryNum) / entryNum) * 100 * dir;
-        winReturns.push(ret);
-        closedReturns.push(ret);
+        if (Number.isFinite(ret)) {
+          winReturns.push(ret);
+          closedReturns.push(ret);
+          closedEvents.push({ ret, sortMs, idx });
+        }
       }
     } else if (evalInfo.status === 'Hit Stoploss' || evalInfo.status === 'Stoploss Hit') {
       const isBep =
         evalInfo.isClosedBep === true ||
         String(evalInfo.hitReason || item?.HitReason || '').trim().toUpperCase() === 'BEP';
+      recordHoldingIfValid();
       if (isBep) {
         bepCount++;
         closedReturns.push(0);
+        closedEvents.push({ ret: 0, sortMs, idx });
       } else {
         lossCount++;
         const refPrice = Number.isFinite(slNum) ? slNum : Number.isFinite(evalInfo.hitPrice) ? evalInfo.hitPrice : NaN;
         if (Number.isFinite(entryNum) && entryNum > 0 && Number.isFinite(refPrice)) {
           const ret = ((refPrice - entryNum) / entryNum) * 100 * dir;
-          lossReturns.push(ret);
-          closedReturns.push(ret);
+          if (Number.isFinite(ret)) {
+            lossReturns.push(ret);
+            closedReturns.push(ret);
+            closedEvents.push({ ret, sortMs, idx });
+          }
         }
       }
-    } else if (evalInfo.status === 'Hold') {
-      holdCount++;
     } else {
-      ongoingCount++;
+      if (evalInfo.status === 'Hold') {
+        holdCount++;
+        if (item?.StatusLocked === true && evalInfo.buy1Hit !== true) {
+          holdLockedNoBuy1Count++;
+        }
+      } else {
+        ongoingCount++;
+      }
+
+      // Portfolio Heat (khusus posisi aktif)
+      const isFilled = evalInfo.buy1Hit === true;
+      const isBepProtected = evalInfo.bepActive === true || evalInfo.autoBepActive === true;
+      const hasValidSl = Number.isFinite(slNum) && slNum > 0;
+      let slRiskPct = null;
+      if (hasValidSl && Number.isFinite(entryNum) && entryNum > 0) {
+        const rawDist = isLong
+          ? ((entryNum - slNum) / entryNum) * 100
+          : ((slNum - entryNum) / entryNum) * 100;
+        if (Number.isFinite(rawDist)) {
+          slRiskPct = Math.max(0, rawDist);
+        }
+      }
+      const ticker = String(item?.Ticker || entry?.symbol || '').trim().replace(/\.JK$/i, '') || '-';
+      const filledBuysCount = Array.isArray(evalInfo.filledBuys) ? evalInfo.filledBuys.length : (isFilled ? 1 : 0);
+      const filledBuysLabels = Array.isArray(evalInfo.filledBuys)
+        ? evalInfo.filledBuys
+            .map((b) => String(b?.label || b?.shortLabel || b?.key || '').trim())
+            .filter(Boolean)
+        : [];
+      const quotePriceRaw = Number(entry?.quote?.price);
+      const currentPrice = Number.isFinite(quotePriceRaw) && quotePriceRaw > 0 ? quotePriceRaw : null;
+      const currency = String(
+        entry?.quote?.currency || (String(entry?.symbol || '').endsWith('.JK') ? 'IDR' : '')
+      ).trim();
+      const buy1HitAtMs = Number(evalInfo.buy1HitAt);
+      const hasBuy1HitMs = isFilled && Number.isFinite(buy1HitAtMs) && buy1HitAtMs > 0;
+      const holdingDays = hasBuy1HitMs ? Math.max(0, (heatNowMs - buy1HitAtMs) / 86400000) : null;
+      const baseBreakdown = {
+        ticker,
+        symbol: String(entry?.symbol || item?.Ticker || '').trim(),
+        currency,
+        direction: isLong ? 'LONG' : 'SHORT',
+        isLong,
+        status: evalInfo.status,
+        startDate: String(item?.StartDate || '').trim(),
+        isFilled,
+        isBepProtected,
+        hasValidSl,
+        filledBuysCount,
+        filledBuysLabels,
+        entryPrice: Number.isFinite(rawEntry) && rawEntry > 0 ? rawEntry : null,
+        effectiveAvg: Number.isFinite(entryNum) && entryNum > 0 ? entryNum : null,
+        currentPrice,
+        slPrice: hasValidSl ? slNum : null,
+        effectiveSl:
+          Number.isFinite(evalInfo.effectiveSl) && evalInfo.effectiveSl > 0
+            ? evalInfo.effectiveSl
+            : (hasValidSl ? slNum : null),
+        bepPrice:
+          isBepProtected && Number.isFinite(evalInfo.bepPrice) && evalInfo.bepPrice > 0
+            ? evalInfo.bepPrice
+            : null,
+        tpPrice: Number.isFinite(tpNum) && tpNum > 0 ? tpNum : null,
+        pnlPct: Number.isFinite(evalInfo.pnlPct) ? evalInfo.pnlPct : null,
+        distanceToSlPct: Number.isFinite(evalInfo.distanceToEffectiveSlPct)
+          ? evalInfo.distanceToEffectiveSlPct
+          : null,
+        distanceToTpPct: Number.isFinite(evalInfo.distanceToTpPct)
+          ? evalInfo.distanceToTpPct
+          : null,
+        distanceToEntryPct: Number.isFinite(evalInfo.distanceToEntryPct)
+          ? evalInfo.distanceToEntryPct
+          : null,
+        buy1HitAt: hasBuy1HitMs ? buy1HitAtMs : null,
+        holdingDays
+      };
+
+      if (isFilled) {
+        activeFilledCount++;
+        if (isBepProtected) {
+          activeBepProtectedCount++;
+          heatBreakdown.push({
+            ...baseBreakdown,
+            slRiskPct: 0,
+            riskPctAlloc: 0,
+            riskRpAlloc: 0
+          });
+        } else {
+          activeAtRiskCount++;
+          if (Number.isFinite(slRiskPct)) {
+            filledSlSumPct += slRiskPct;
+            filledSlCount++;
+          }
+          if (!hasValidSl) {
+            activeMissingSlCount++;
+          }
+          heatBreakdown.push({
+            ...baseBreakdown,
+            slRiskPct,
+            riskPctAlloc: heatRiskPct,
+            riskRpAlloc: (heatRiskPct / 100) * heatEquity
+          });
+        }
+      } else {
+        activeWaitingCount++;
+        if (Number.isFinite(slRiskPct)) {
+          plannedSlSumPct += slRiskPct;
+        }
+        heatBreakdown.push({
+          ...baseBreakdown,
+          slRiskPct,
+          riskPctAlloc: 0,
+          riskRpAlloc: 0
+        });
+      }
     }
   }
 
@@ -2617,6 +2794,8 @@ export function calculateWinrateStats(evaluatedEntries = []) {
   const netReturnPct = closedReturns.length > 0 ? closedReturns.reduce((a, b) => a + b, 0) : null;
   const expectancyPct = closedReturns.length > 0 ? avg(closedReturns) : null;
 
+  let grossProfitPct = null;
+  let grossLossPct = null;
   let profitFactor = null;
   if (closedReturns.length > 0) {
     let grossProfit = 0;
@@ -2625,6 +2804,8 @@ export function calculateWinrateStats(evaluatedEntries = []) {
       if (r > 0) grossProfit += r;
       else if (r < 0) grossLoss += Math.abs(r);
     }
+    grossProfitPct = grossProfit;
+    grossLossPct = grossLoss;
     if (grossLoss > 0) {
       profitFactor = grossProfit / grossLoss;
     } else if (grossProfit > 0) {
@@ -2632,13 +2813,83 @@ export function calculateWinrateStats(evaluatedEntries = []) {
     }
   }
 
+  // Chronological peak-to-trough Max Drawdown (Sum & Compound)
+  let maxDrawdownSumPct = null;
+  let maxDrawdownCompoundPct = null;
+  let netCompoundPct = null;
+  if (closedEvents.length > 0) {
+    closedEvents.sort((a, b) => (a.sortMs - b.sortMs) || (a.idx - b.idx));
+    let runningSum = 0;
+    let peakSum = 0;
+    maxDrawdownSumPct = 0;
+
+    let runningEq = 1;
+    let peakEq = 1;
+    maxDrawdownCompoundPct = 0;
+
+    for (const ev of closedEvents) {
+      runningSum += ev.ret;
+      if (runningSum > peakSum) peakSum = runningSum;
+      const ddSum = runningSum - peakSum;
+      if (ddSum < maxDrawdownSumPct) maxDrawdownSumPct = ddSum;
+
+      runningEq = Math.max(0.01, runningEq * (1 + ev.ret / 100));
+      if (runningEq > peakEq) peakEq = runningEq;
+      const ddComp = ((runningEq - peakEq) / peakEq) * 100;
+      if (ddComp < maxDrawdownCompoundPct) maxDrawdownCompoundPct = ddComp;
+    }
+    netCompoundPct = (runningEq - 1) * 100;
+  }
+
+  const holdingDaysCount = holdingDaysList.length;
+  const avgHoldingDays = holdingDaysCount > 0 ? avg(holdingDaysList) : null;
+
+  const portfolioHeatPct = activeAtRiskCount * heatRiskPct;
+  const portfolioHeatRp = (portfolioHeatPct / 100) * heatEquity;
+  const potentialWaitingHeatPct = activeWaitingCount * heatRiskPct;
+  const avgFilledSlPct = filledSlCount > 0 ? filledSlSumPct / filledSlCount : null;
+  let heatLevel = 'idle';
+  if (activeFilledCount > 0) {
+    if (portfolioHeatPct <= heatWarnPct + 1e-9) heatLevel = 'low';
+    else if (portfolioHeatPct <= heatMaxPct + 1e-9) heatLevel = 'warn';
+    else heatLevel = 'high';
+  }
+  const heatOverLimit = activeFilledCount > 0 && portfolioHeatPct > heatMaxPct + 1e-9;
+  const heatExcessPct = heatOverLimit ? portfolioHeatPct - heatMaxPct : 0;
+  const heatRemainingPct = Math.max(0, heatMaxPct - portfolioHeatPct);
+  const heatRemainingRp = (heatRemainingPct / 100) * heatEquity;
+  const heatScaleMaxPct = Math.max(12, Math.ceil((heatMaxPct * 1.2) / 2) * 2);
+
   return {
     winCount,
     bepCount,
     lossCount,
     ongoingCount,
     holdCount,
+    holdLockedNoBuy1Count,
     activeCount,
+    activeFilledCount,
+    activeAtRiskCount,
+    activeBepProtectedCount,
+    activeWaitingCount,
+    activeMissingSlCount,
+    filledSlSumPct,
+    avgFilledSlPct,
+    plannedSlSumPct,
+    heatEquity,
+    heatRiskPct,
+    heatWarnPct,
+    heatMaxPct,
+    heatOverLimit,
+    heatExcessPct,
+    heatRemainingPct,
+    heatRemainingRp,
+    heatScaleMaxPct,
+    portfolioHeatPct,
+    portfolioHeatRp,
+    potentialWaitingHeatPct,
+    heatLevel,
+    heatBreakdown,
     totalSignals,
     totalClosed,
     decisiveClosed,
@@ -2647,8 +2898,16 @@ export function calculateWinrateStats(evaluatedEntries = []) {
     avgWinPct,
     avgLossPct,
     netReturnPct,
+    netCompoundPct,
     expectancyPct,
-    profitFactor
+    grossProfitPct,
+    grossLossPct,
+    profitFactor,
+    maxDrawdownPct: maxDrawdownSumPct,
+    maxDrawdownSumPct,
+    maxDrawdownCompoundPct,
+    avgHoldingDays,
+    holdingDaysCount
   };
 }
 
