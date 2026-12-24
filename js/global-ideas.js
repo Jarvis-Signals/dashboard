@@ -309,17 +309,37 @@ function insertToolbarSyntax(action) {
   ta.setSelectionRange(start + selStartOff, start + selEndOff);
 }
 
+function applyAdminMode() {
+  if (isAdminMode) {
+    document.body.classList.add('role-admin');
+    dom.adminAuthBtn?.removeAttribute('hidden');
+    dom.openComposerBtn?.removeAttribute('hidden');
+    return;
+  }
+
+  document.body.classList.remove('role-admin');
+  document.querySelectorAll('.admin-only').forEach((el) => el.remove());
+  dom.composerModal?.remove();
+  dom.adminAuthBtn = null;
+  dom.openComposerBtn = null;
+  dom.composerModal = null;
+  dom.authModal = null;
+}
+
 function syncAdminUI() {
+  if (!isAdminMode) return;
   const isAuthed = Boolean(state.user || getGlobalIdeasUser());
   if (dom.adminAuthBtn) {
-    dom.adminAuthBtn.hidden = !isAdminMode;
+    dom.adminAuthBtn.removeAttribute('hidden');
+    dom.adminAuthBtn.hidden = false;
     dom.adminAuthBtn.classList.toggle('is-authed', isAuthed);
     dom.adminAuthBtn.title = isAuthed
       ? `Admin Login: ${state.user?.email || ''}`
       : 'Login Admin Firebase';
   }
   if (dom.openComposerBtn) {
-    dom.openComposerBtn.hidden = !isAdminMode;
+    dom.openComposerBtn.removeAttribute('hidden');
+    dom.openComposerBtn.hidden = false;
   }
   if (dom.authStateText) {
     dom.authStateText.textContent = isAuthed
@@ -348,6 +368,10 @@ function openComposer(item = null) {
   dom.tpInput.value = item?.tp || '';
   dom.slInput.value = item?.sl || '';
   dom.descInput.value = item?.description || '';
+  const levelsDetails = dom.composerModal.querySelector('.gi-levels-details');
+  if (levelsDetails) {
+    levelsDetails.open = Boolean(item?.entry || item?.tp || item?.sl);
+  }
   setComposerImage(item?.imageDataUrl || '', item?.imageMeta || null);
   dom.composerModal.hidden = false;
   dom.composerModal.classList.add('open');
@@ -503,6 +527,12 @@ function bindEvents() {
 
   // Upload foto: click, drag & drop, paste
   dom.dropzone?.addEventListener('click', () => dom.fileInput?.click());
+  dom.dropzone?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      dom.fileInput?.click();
+    }
+  });
   dom.fileInput?.addEventListener('change', () => {
     const file = dom.fileInput.files?.[0];
     if (file) void handleImageFile(file);
@@ -658,6 +688,7 @@ function bindEvents() {
 
 async function init() {
   initTheme();
+  applyAdminMode();
   bindEvents();
   syncAdminUI();
   renderIdeas();
