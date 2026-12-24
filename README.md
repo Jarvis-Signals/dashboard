@@ -1,4 +1,4 @@
-# Daily Trading Ideas — Folk Trader (v32.5 Firebase Edition — ADMIN)
+# Daily Trading Ideas — Folk Trader (v32.5 Firebase Edition — USER (READ-ONLY))
 
 Konfigurasi **Cloud Firestore + Firebase Auth** sudah terhubung ke project **`dti-folk-trader-72ee9`**.
 
@@ -7,16 +7,16 @@ Konfigurasi **Cloud Firestore + Firebase Auth** sudah terhubung ke project **`dt
 - `FIREBASE_SDK_VERSION`: `'10.14.1'`
 - Koleksi: `signals` (publik read-only, tulis khusus Admin) dan `recap` (khusus Admin)
 - `YAHOO_PROXY_URL`: `https://dti-yahoo-proxy.jarvisfm-fund-id.workers.dev` (tetap sama, tidak diubah)
-- `ADMIN_MODE`: `true`
-- `SHEET_WEBAPP_URL`: `dipertahankan sementara untuk migrasi`
-- `SHEET_ID`: `dipertahankan sementara untuk migrasi`
+- `ADMIN_MODE`: `false`
+- `SHEET_WEBAPP_URL`: `'' (dikosongkan)`
+- `SHEET_ID`: `'' (dikosongkan)`
 - Service Worker cache: `'dti-shell-v45'` (dengan `'./js/firebase-client.js'` di `CORE_ASSETS`)
 
 ## Checklist Sebelum Deploy
 1. Pastikan **Cloud Firestore** sudah dibuat di lokasi `asia-southeast2` (Jakarta) atau `asia-southeast1` (Singapore).
-2. Buka file `firestore.rules` (`ADMIN_UID` sudah terisi `Wj8Pqb0qqlZYWPorQAvVzMRg6p02`), tempel isinya ke tab **Firestore Database → Rules** lalu klik **Publish**.
-3. Daftarkan domain hosting dashboard Admin Anda di **Authentication → Settings → Authorized domains** (tanpa `https://` dan tanpa garis miring di akhir).
-4. Setelah deploy & membuka dashboard Admin, klik ikon **database** di header → **Login Admin** → klik **Import Google Sheets → Firestore** untuk migrasi satu klik. Simpan Google Sheets lama sebagai cadangan beberapa hari sampai semua data tervalidasi.
+2. Pastikan `firestore.rules` sudah di-publish di Firebase Console dengan `ADMIN_UID` `Wj8Pqb0qqlZYWPorQAvVzMRg6p02` sehingga koleksi `signals` memiliki `allow read: if true;`.
+3. Build User tidak memerlukan login Firebase Auth sehingga domain User tidak wajib ditambahkan di Authorized domains.
+4. Buka dashboard User berdampingan dengan Admin dan uji perubahan real-time: kartu sinyal langsung berubah tanpa refresh manual.
 
 ## Pengujian Lokal
 Jangan buka `index.html` lewat `file://`. Jalankan lewat server HTTP lokal, misalnya VS Code **Live Server** atau `npx serve .` di `http://localhost`.
@@ -32,8 +32,9 @@ Jangan buka `index.html` lewat `file://`. Jalankan lewat server HTTP lokal, misa
 - **`css/styles.css`**: Menyembunyikan teks `alt` terpotong saat gambar logo masih dimuat (`color: transparent; font-size: 0;`).
 - **`sw.js`**: Menaikkan `CACHE_NAME` ke `dti-shell-v44` (diperbarui ke `dti-shell-v45` pada v32.2).
 
-## Pembaruan v32.2
-- **`sw.js`**: Menaikkan `CACHE_NAME` ke `dti-shell-v45` agar sinkron dengan paket User v32.2. Seluruh perbaikan v32.1 (`utils.js`, `firebase-client.js`, `app.js`, `styles.css`) tetap utuh.
+## Tambahan Perbaikan v32.2 (Khusus User Build)
+- **`js/config.js`**: Memperbaiki `ADMIN_MODE` dari `true` menjadi `false` (regresi bawaan v32) sehingga build User kembali benar-benar *read-only*, serta merapikan komentar `AUTO_SYNC_RECAP_ON_HIT`.
+- **`sw.js`**: Menaikkan `CACHE_NAME` ke `dti-shell-v45`.
 
 
 ## Pembaruan v32.4

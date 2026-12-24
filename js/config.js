@@ -31,7 +31,7 @@ export const CONFIG = {
 
   // Opsional: Google Sheet sebagai sumber daftar sinyal tambahan (kosongkan jika tidak dipakai)
   // SHEET_ID juga menerima URL penuh Google Sheets. Pastikan Sheet publik (Anyone with the link - Viewer).
-  SHEET_ID: '17GwNApzG2RyEulR_fkNMtplpe-yYWEPcnV7AT0y5SRM',
+  SHEET_ID: '',
   // Nama tab wajib persis sama dengan tab di Spreadsheet.
   SHEET_NAME: 'Signals',
   // Opsional: isi gid angka tab jika ingin referensi berdasarkan ID tab (mengalahkan SHEET_NAME).
@@ -39,9 +39,9 @@ export const CONFIG = {
   // Nama tab rekap otomatis untuk sinyal yang sudah Target Archived / Hit Stoploss (dibuat otomatis oleh Code.gs v19)
   RECAP_SHEET_NAME: 'Recap',
   // Otomatis sinkronkan status TP/SL ke tab Signals + Recap saat harga menyentuh target (khusus ADMIN_MODE: true)
-  AUTO_SYNC_RECAP_ON_HIT: true,
+  AUTO_SYNC_RECAP_ON_HIT: false,
   // URL Web App Google Apps Script (untuk menulis sinyal baru dari tombol + Admin ke Google Sheets)
-  SHEET_WEBAPP_URL: 'https://script.google.com/macros/s/AKfycbzx5SkwBlSlTwQyvJoAqtU_2qIxbnHoUb-pulKldnhaNf_J6wc-rUp2Ix8xv30d-uAqtw/exec',
+  SHEET_WEBAPP_URL: '',
 
   // Akhiran default bursa saham Indonesia di Yahoo Finance (ADRO -> ADRO.JK)
   DEFAULT_SUFFIX: '.JK',
@@ -66,9 +66,9 @@ export const CONFIG = {
 
   // Kontrol akses UI: false = tampilan user (sembunyikan & hapus fitur Buat Target Sinyal)
   // Ubah ke true hanya pada deploy dashboard admin
-  ADMIN_MODE: true,
+  ADMIN_MODE: false,
   // Khusus build user (ADMIN_MODE: false): izinkan tambah/edit/hapus sinyal pribadi di localStorage
-  ALLOW_USER_LOCAL_CUSTOM_SIGNALS: false
+  ALLOW_USER_LOCAL_CUSTOM_SIGNALS: true
 };
 
 export const STORAGE_KEYS = {
