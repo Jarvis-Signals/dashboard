@@ -2217,6 +2217,17 @@ const MONTH_NAMES_ID = [
   'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
 ];
 
+const MONTH_SHORT_ID = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun',
+  'Jul', 'Agt', 'Sep', 'Okt', 'Nov', 'Des'
+];
+
+const DAY_NAMES_ID = [
+  'Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'
+];
+
+export const DEFAULT_STALE_SIGNAL_DAYS = 14;
+
 function parseRRNumeric(rrStr) {
   if (typeof rrStr === 'number') return Number.isFinite(rrStr) ? rrStr : null;
   if (typeof rrStr !== 'string' || !rrStr) return null;
@@ -2318,6 +2329,199 @@ export function formatMonthKeyLabel(monthKey) {
   if (!m) return monthKey || 'Semua Bulan';
   const idx = Number(m[2]) - 1;
   return `${MONTH_NAMES_ID[idx] || m[2]} ${m[1]}`;
+}
+
+export function formatMonthKeyShortLabel(monthKey) {
+  const m = String(monthKey || '').match(/^(\d{4})-(\d{2})$/);
+  if (!m) return monthKey || '-';
+  const idx = Number(m[2]) - 1;
+  const yy = m[1].slice(2);
+  return `${MONTH_SHORT_ID[idx] || m[2]} '${yy}`;
+}
+
+/**
+ * Status jam perdagangan reguler Bursa Efek Indonesia (BEI / IDX) dalam WIB (UTC+7).
+ * Tidak bergantung pada zona waktu perangkat pengguna.
+ * Catatan: hari libur nasional/bursa tidak terdeteksi otomatis.
+ */
+export function getIdxMarketStatus(nowMs = Date.now()) {
+  const ts = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+  const wib = new Date(ts + 7 * 3600 * 1000);
+  const day = wib.getUTCDay();
+  const hour = wib.getUTCHours();
+  const minute = wib.getUTCMinutes();
+  const mins = hour * 60 + minute;
+  const dayName = DAY_NAMES_ID[day] || '';
+  const hh = String(hour).padStart(2, '0');
+  const mm = String(minute).padStart(2, '0');
+  const timeWib = `${hh}:${mm} WIB`;
+  const disclaimer = 'Jadwal reguler BEI (WIB) — hari libur nasional/bursa tidak terdeteksi otomatis.';
+
+  if (day === 0 || day === 6) {
+    return {
+      code: 'weekend',
+      shortLabel: 'IDX Tutup',
+      label: 'IDX Tutup • Akhir Pekan',
+      detail: 'Buka kembali Senin pukul 08:45 WIB (Pre-Opening) / 09:00 WIB (Sesi I).',
+      tone: 'closed',
+      isOpen: false,
+      dayName,
+      timeWib,
+      disclaimer
+    };
+  }
+
+  const isFriday = day === 5;
+  const s1End = isFriday ? 11 * 60 + 30 : 12 * 60;
+  const s2Start = isFriday ? 14 * 60 : 13 * 60 + 30;
+  const s1EndLabel = isFriday ? '11:30' : '12:00';
+  const s2StartLabel = isFriday ? '14:00' : '13:30';
+
+  if (mins >= 8 * 60 + 45 && mins < 9 * 60) {
+    return {
+      code: 'pre-open',
+      shortLabel: 'IDX Pre-Open',
+      label: 'IDX Pre-Opening',
+      detail: 'Sesi Pre-Opening (08:45–09:00 WIB).',
+      tone: 'warn',
+      isOpen: false,
+      dayName,
+      timeWib,
+      disclaimer
+    };
+  }
+  if (mins >= 9 * 60 && mins < s1End) {
+    return {
+      code: 'session-1',
+      shortLabel: 'IDX Sesi 1',
+      label: 'IDX Buka • Sesi I',
+      detail: `Perdagangan Sesi I (09:00–${s1EndLabel} WIB).`,
+      tone: 'open',
+      isOpen: true,
+      dayName,
+      timeWib,
+      disclaimer
+    };
+  }
+  if (mins >= s1End && mins < s2Start) {
+    return {
+      code: 'break',
+      shortLabel: 'IDX Istirahat',
+      label: 'IDX Istirahat Siang',
+      detail: `Istirahat (${s1EndLabel}–${s2StartLabel} WIB). Sesi II buka ${s2StartLabel} WIB.`,
+      tone: 'warn',
+      isOpen: false,
+      dayName,
+      timeWib,
+      disclaimer
+    };
+  }
+  if (mins >= s2Start && mins < 15 * 60 + 50) {
+    return {
+      code: 'session-2',
+      shortLabel: 'IDX Sesi 2',
+      label: 'IDX Buka • Sesi II',
+      detail: `Perdagangan Sesi II (${s2StartLabel}–15:49 WIB).`,
+      tone: 'open',
+      isOpen: true,
+      dayName,
+      timeWib,
+      disclaimer
+    };
+  }
+  if (mins >= 15 * 60 + 50 && mins < 16 * 60) {
+    return {
+      code: 'pre-close',
+      shortLabel: 'IDX Pre-Close',
+      label: 'IDX Pre-Closing',
+      detail: 'Sesi Pre-Closing (15:50–16:00 WIB).',
+      tone: 'warn',
+      isOpen: false,
+      dayName,
+      timeWib,
+      disclaimer
+    };
+  }
+  if (mins >= 16 * 60 && mins < 16 * 60 + 15) {
+    return {
+      code: 'post-close',
+      shortLabel: 'IDX Post-Trade',
+      label: 'IDX Post-Trading',
+      detail: 'Sesi Post-Trading (16:00–16:15 WIB).',
+      tone: 'closed',
+      isOpen: false,
+      dayName,
+      timeWib,
+      disclaimer
+    };
+  }
+
+  return {
+    code: 'closed',
+    shortLabel: 'IDX Tutup',
+    label: 'IDX Tutup',
+    detail: mins < 8 * 60 + 45
+      ? 'Belum buka. Pre-Opening dimulai 08:45 WIB.'
+      : 'Perdagangan hari ini sudah berakhir (16:15 WIB).',
+    tone: 'closed',
+    isOpen: false,
+    dayName,
+    timeWib,
+    disclaimer
+  };
+}
+
+/**
+ * Menghitung usia tunggu sinyal aktif yang belum menyentuh Buy 1.
+ * Mengembalikan null bila sinyal sudah closed, sudah filled, atau tidak punya tanggal mulai valid.
+ */
+export function getSignalWaitingDaysInfo(item, evalInfo, nowMs = Date.now(), staleDays = DEFAULT_STALE_SIGNAL_DAYS) {
+  if (!item || !evalInfo) return null;
+  if (
+    evalInfo.status === 'Target Archived' ||
+    evalInfo.status === 'Hit Stoploss' ||
+    evalInfo.status === 'Stoploss Hit'
+  ) {
+    return null;
+  }
+  if (evalInfo.buy1Hit === true) return null;
+
+  const threshold = Number.isFinite(Number(staleDays)) && Number(staleDays) >= 1
+    ? Math.round(Number(staleDays))
+    : DEFAULT_STALE_SIGNAL_DAYS;
+
+  let startMs = null;
+  let startDateYmd = '';
+
+  const startDetails = parseStartDateDetails(item?.StartDate);
+  if (startDetails && Number.isFinite(startDetails.timestampSec) && startDetails.timestampSec > 0) {
+    startMs = startDetails.timestampSec * 1000;
+    startDateYmd = startDetails.dateYmd || '';
+  } else {
+    const startSec = parseStartTimestampSec(item);
+    if (Number.isFinite(startSec) && startSec > 0) {
+      startMs = startSec * 1000;
+      startDateYmd = getWibDateYmd(startMs) || '';
+    } else {
+      const periodDetails = extractPeriodStartDateDetails(item?.Period);
+      if (periodDetails && Number.isFinite(periodDetails.timestampSec) && periodDetails.timestampSec > 0) {
+        startMs = periodDetails.timestampSec * 1000;
+        startDateYmd = periodDetails.dateYmd || '';
+      }
+    }
+  }
+
+  if (!Number.isFinite(startMs) || startMs <= 0) return null;
+
+  const nowTs = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+  const waitingDays = Math.max(0, Math.floor((nowTs - startMs) / 86400000));
+  return {
+    startMs,
+    startDateYmd,
+    waitingDays,
+    isStale: waitingDays >= threshold,
+    staleDays: threshold
+  };
 }
 
 export function collectUniqueMonthKeys(entries = []) {
@@ -2558,6 +2762,9 @@ export function calculateWinrateStats(evaluatedEntries = [], options = {}) {
       ? 6
       : Math.max(0.5, Math.round(heatMaxPct * 6) / 10);
   const heatNowMs = Number.isFinite(Number(options?.nowMs)) ? Number(options.nowMs) : Date.now();
+  const staleDays = Number.isFinite(Number(options?.staleDays)) && Number(options.staleDays) >= 1
+    ? Math.round(Number(options.staleDays))
+    : DEFAULT_STALE_SIGNAL_DAYS;
 
   let winCount = 0;
   let bepCount = 0;
@@ -2570,6 +2777,7 @@ export function calculateWinrateStats(evaluatedEntries = [], options = {}) {
   let activeAtRiskCount = 0;
   let activeBepProtectedCount = 0;
   let activeWaitingCount = 0;
+  let staleWaitingCount = 0;
   let activeMissingSlCount = 0;
   let filledSlSumPct = 0;
   let filledSlCount = 0;
@@ -2580,6 +2788,10 @@ export function calculateWinrateStats(evaluatedEntries = [], options = {}) {
   const lossReturns = [];
   const closedReturns = [];
   const closedEvents = [];
+  const outcomeEvents = [];
+  const rValues = [];
+  const winRValues = [];
+  const lossRValues = [];
   const holdingDaysList = [];
 
   for (let idx = 0; idx < evaluatedEntries.length; idx++) {
@@ -2623,9 +2835,19 @@ export function calculateWinrateStats(evaluatedEntries = [], options = {}) {
       }
     };
 
+    // Risiko awal dalam % (hanya valid jika SL berada di sisi rugi dari entry/avg)
+    const initialRiskPct =
+      Number.isFinite(entryNum) && entryNum > 0 && Number.isFinite(slNum) && slNum > 0
+        ? ((entryNum - slNum) / entryNum) * 100 * dir
+        : NaN;
+    const hasPositiveInitialRisk = Number.isFinite(initialRiskPct) && initialRiskPct > 0;
+
     if (evalInfo.status === 'Target Archived') {
       winCount++;
       recordHoldingIfValid();
+      const monthKey = getSignalMonthKeyWIB(entry);
+      let tradeRet = null;
+      let tradeR = null;
       const refPrice = Number.isFinite(evalInfo.targetLevel)
         ? evalInfo.targetLevel
         : Number.isFinite(tpNum)
@@ -2636,31 +2858,59 @@ export function calculateWinrateStats(evaluatedEntries = [], options = {}) {
       if (Number.isFinite(entryNum) && entryNum > 0 && Number.isFinite(refPrice)) {
         const ret = ((refPrice - entryNum) / entryNum) * 100 * dir;
         if (Number.isFinite(ret)) {
+          tradeRet = ret;
           winReturns.push(ret);
           closedReturns.push(ret);
           closedEvents.push({ ret, sortMs, idx });
+          if (hasPositiveInitialRisk) {
+            tradeR = ret / initialRiskPct;
+            if (Number.isFinite(tradeR)) {
+              rValues.push(tradeR);
+              winRValues.push(tradeR);
+            } else {
+              tradeR = null;
+            }
+          }
         }
       }
+      outcomeEvents.push({ outcome: 'win', ret: tradeRet, rMult: tradeR, sortMs, monthKey, idx });
     } else if (evalInfo.status === 'Hit Stoploss' || evalInfo.status === 'Stoploss Hit') {
       const isBep =
         evalInfo.isClosedBep === true ||
         String(evalInfo.hitReason || item?.HitReason || '').trim().toUpperCase() === 'BEP';
       recordHoldingIfValid();
+      const monthKey = getSignalMonthKeyWIB(entry);
       if (isBep) {
         bepCount++;
         closedReturns.push(0);
         closedEvents.push({ ret: 0, sortMs, idx });
+        const tradeR = hasPositiveInitialRisk ? 0 : null;
+        if (tradeR !== null) rValues.push(0);
+        outcomeEvents.push({ outcome: 'bep', ret: 0, rMult: tradeR, sortMs, monthKey, idx });
       } else {
         lossCount++;
+        let tradeRet = null;
+        let tradeR = null;
         const refPrice = Number.isFinite(slNum) ? slNum : Number.isFinite(evalInfo.hitPrice) ? evalInfo.hitPrice : NaN;
         if (Number.isFinite(entryNum) && entryNum > 0 && Number.isFinite(refPrice)) {
           const ret = ((refPrice - entryNum) / entryNum) * 100 * dir;
           if (Number.isFinite(ret)) {
+            tradeRet = ret;
             lossReturns.push(ret);
             closedReturns.push(ret);
             closedEvents.push({ ret, sortMs, idx });
+            if (hasPositiveInitialRisk) {
+              tradeR = ret / initialRiskPct;
+              if (Number.isFinite(tradeR)) {
+                rValues.push(tradeR);
+                lossRValues.push(tradeR);
+              } else {
+                tradeR = null;
+              }
+            }
           }
         }
+        outcomeEvents.push({ outcome: 'loss', ret: tradeRet, rMult: tradeR, sortMs, monthKey, idx });
       }
     } else {
       if (evalInfo.status === 'Hold') {
@@ -2700,6 +2950,9 @@ export function calculateWinrateStats(evaluatedEntries = [], options = {}) {
       const buy1HitAtMs = Number(evalInfo.buy1HitAt);
       const hasBuy1HitMs = isFilled && Number.isFinite(buy1HitAtMs) && buy1HitAtMs > 0;
       const holdingDays = hasBuy1HitMs ? Math.max(0, (heatNowMs - buy1HitAtMs) / 86400000) : null;
+      const waitingInfo = !isFilled
+        ? getSignalWaitingDaysInfo(item, evalInfo, heatNowMs, staleDays)
+        : null;
       const baseBreakdown = {
         ticker,
         symbol: String(entry?.symbol || item?.Ticker || '').trim(),
@@ -2737,7 +2990,10 @@ export function calculateWinrateStats(evaluatedEntries = [], options = {}) {
           ? evalInfo.distanceToEntryPct
           : null,
         buy1HitAt: hasBuy1HitMs ? buy1HitAtMs : null,
-        holdingDays
+        holdingDays,
+        waitingDays: waitingInfo ? waitingInfo.waitingDays : null,
+        isStale: waitingInfo ? waitingInfo.isStale : false,
+        staleDays
       };
 
       if (isFilled) {
@@ -2768,6 +3024,9 @@ export function calculateWinrateStats(evaluatedEntries = [], options = {}) {
         }
       } else {
         activeWaitingCount++;
+        if (waitingInfo?.isStale) {
+          staleWaitingCount++;
+        }
         if (Number.isFinite(slRiskPct)) {
           plannedSlSumPct += slRiskPct;
         }
@@ -2841,6 +3100,105 @@ export function calculateWinrateStats(evaluatedEntries = [], options = {}) {
     netCompoundPct = (runningEq - 1) * 100;
   }
 
+  // R-Multiple summary
+  const rCount = rValues.length;
+  const totalR = rCount > 0 ? rValues.reduce((a, b) => a + b, 0) : null;
+  const avgR = rCount > 0 ? avg(rValues) : null;
+  const avgWinR = winRValues.length > 0 ? avg(winRValues) : null;
+  const avgLossR = lossRValues.length > 0 ? avg(lossRValues) : null;
+  const bestR = rCount > 0 ? Math.max(...rValues) : null;
+  const worstR = rCount > 0 ? Math.min(...rValues) : null;
+
+  // Win/Loss Streak (BEP netral — tidak memutus maupun memperpanjang streak) & Rekap Bulanan
+  let currentStreakType = null;
+  let currentStreakCount = 0;
+  let maxWinStreak = 0;
+  let maxLossStreak = 0;
+  let undatedClosedCount = 0;
+  const monthlyMap = new Map();
+
+  if (outcomeEvents.length > 0) {
+    outcomeEvents.sort((a, b) => (a.sortMs - b.sortMs) || (a.idx - b.idx));
+    let runType = null;
+    let runCount = 0;
+
+    for (const ev of outcomeEvents) {
+      if (ev.outcome === 'win' || ev.outcome === 'loss') {
+        if (ev.outcome === runType) {
+          runCount++;
+        } else {
+          runType = ev.outcome;
+          runCount = 1;
+        }
+        if (ev.outcome === 'win' && runCount > maxWinStreak) maxWinStreak = runCount;
+        if (ev.outcome === 'loss' && runCount > maxLossStreak) maxLossStreak = runCount;
+      }
+
+      if (ev.monthKey) {
+        if (!monthlyMap.has(ev.monthKey)) {
+          monthlyMap.set(ev.monthKey, {
+            monthKey: ev.monthKey,
+            label: formatMonthKeyLabel(ev.monthKey),
+            shortLabel: formatMonthKeyShortLabel(ev.monthKey),
+            winCount: 0,
+            bepCount: 0,
+            lossCount: 0,
+            events: []
+          });
+        }
+        const bucket = monthlyMap.get(ev.monthKey);
+        if (ev.outcome === 'win') bucket.winCount++;
+        else if (ev.outcome === 'bep') bucket.bepCount++;
+        else bucket.lossCount++;
+        bucket.events.push(ev);
+      } else {
+        undatedClosedCount++;
+      }
+    }
+    currentStreakType = runType;
+    currentStreakCount = runCount;
+  }
+
+  const monthlyBreakdown = Array.from(monthlyMap.values())
+    .sort((a, b) => a.monthKey.localeCompare(b.monthKey))
+    .map((b) => {
+      const mTotal = b.winCount + b.bepCount + b.lossCount;
+      const mDecisive = b.winCount + b.lossCount;
+      const mWr = mDecisive > 0 ? (b.winCount / mDecisive) * 100 : null;
+      let mSum = 0;
+      let mEq = 1;
+      let hasRet = false;
+      let mRCount = 0;
+      let mTotalR = 0;
+      for (const ev of b.events) {
+        if (Number.isFinite(ev.ret)) {
+          hasRet = true;
+          mSum += ev.ret;
+          mEq = Math.max(0.01, mEq * (1 + ev.ret / 100));
+        }
+        if (Number.isFinite(ev.rMult)) {
+          mRCount++;
+          mTotalR += ev.rMult;
+        }
+      }
+      return {
+        monthKey: b.monthKey,
+        label: b.label,
+        shortLabel: b.shortLabel,
+        winCount: b.winCount,
+        bepCount: b.bepCount,
+        lossCount: b.lossCount,
+        totalClosed: mTotal,
+        decisiveClosed: mDecisive,
+        winRatePct: mWr,
+        netSumPct: hasRet ? mSum : null,
+        netCompoundPct: hasRet ? (mEq - 1) * 100 : null,
+        totalR: mRCount > 0 ? mTotalR : null,
+        avgR: mRCount > 0 ? mTotalR / mRCount : null,
+        rCount: mRCount
+      };
+    });
+
   const holdingDaysCount = holdingDaysList.length;
   const avgHoldingDays = holdingDaysCount > 0 ? avg(holdingDaysList) : null;
 
@@ -2872,6 +3230,8 @@ export function calculateWinrateStats(evaluatedEntries = [], options = {}) {
     activeAtRiskCount,
     activeBepProtectedCount,
     activeWaitingCount,
+    staleWaitingCount,
+    staleDays,
     activeMissingSlCount,
     filledSlSumPct,
     avgFilledSlPct,
@@ -2906,6 +3266,19 @@ export function calculateWinrateStats(evaluatedEntries = [], options = {}) {
     maxDrawdownPct: maxDrawdownSumPct,
     maxDrawdownSumPct,
     maxDrawdownCompoundPct,
+    rCount,
+    totalR,
+    avgR,
+    avgWinR,
+    avgLossR,
+    bestR,
+    worstR,
+    currentStreakType,
+    currentStreakCount,
+    maxWinStreak,
+    maxLossStreak,
+    monthlyBreakdown,
+    undatedClosedCount,
     avgHoldingDays,
     holdingDaysCount
   };

@@ -33,6 +33,10 @@ import {
   sortActiveSignalEntries,
   getSignalMonthKeyWIB,
   formatMonthKeyLabel,
+  formatMonthKeyShortLabel,
+  DEFAULT_STALE_SIGNAL_DAYS,
+  getIdxMarketStatus,
+  getSignalWaitingDaysInfo,
   collectUniqueMonthKeys,
   calculateWinrateStats,
   buildDemoChartData
@@ -307,6 +311,7 @@ const dom = {
   refreshBtn: document.getElementById('refreshBtn'),
   statusStrip: document.getElementById('statusStrip'),
   statusText: document.getElementById('statusText'),
+  idxMarketBadge: document.getElementById('idxMarketBadge'),
   lastUpdated: document.getElementById('lastUpdated'),
   countActive: document.getElementById('countActive'),
   countArchived: document.getElementById('countArchived'),
@@ -404,11 +409,21 @@ function showToast(msg, duration = 2600) {
   toastTimer = setTimeout(() => dom.toast.classList.remove('show'), duration);
 }
 
+function updateIdxMarketBadge(nowMs = Date.now()) {
+  if (!dom.idxMarketBadge) return;
+  const status = getIdxMarketStatus(nowMs);
+  dom.idxMarketBadge.textContent = status.shortLabel;
+  dom.idxMarketBadge.className = `idx-market-badge is-${status.tone}`;
+  dom.idxMarketBadge.title = `${status.label} (${status.dayName}, ${status.timeWib})\n${status.detail}\n${status.disclaimer}`;
+  dom.idxMarketBadge.hidden = false;
+}
+
 function updateTimestamp(ts = Date.now()) {
   dom.lastUpdated.textContent = new Date(ts).toLocaleTimeString('id-ID', {
     hour: '2-digit',
     minute: '2-digit'
   });
+  updateIdxMarketBadge(ts);
 }
 
 function setActiveTab(nextTab) {
@@ -501,8 +516,166 @@ const ACTIVE_POSITIONS_CSV_COLUMNS = [
   'HoldingHari',
   'MataUang'
 ];
+const MONTHLY_PANEL_STORAGE_KEY = 'dti_monthly_panel_open';
 let heatSettingsOpen = false;
 let lastRenderedStats = null;
+let monthlyPanelOpen = readMonthlyPanelOpen();
+
+// Deep link (?ticker=BBCA) — dikonsumsi setelah evaluasi pertama / sinkronisasi awal
+const _initialParams = new URLSearchParams(window.location.search || '');
+let pendingDeepLinkTicker = normalizeTickerForLink(_initialParams.get('ticker') || _initialParams.get('signal') || '');
+let pendingDeepLinkTab = String(_initialParams.get('tab') || '').trim();
+let deepLinkHighlightTimer = null;
+
+function readMonthlyPanelOpen() {
+  try {
+    const raw = localStorage.getItem(MONTHLY_PANEL_STORAGE_KEY);
+    if (raw === '0' || raw === 'false') return false;
+    if (raw === '1' || raw === 'true') return true;
+  } catch {
+    // Abaikan bila localStorage diblokir
+  }
+  return true;
+}
+
+function writeMonthlyPanelOpen(isOpen) {
+  monthlyPanelOpen = Boolean(isOpen);
+  try {
+    localStorage.setItem(MONTHLY_PANEL_STORAGE_KEY, monthlyPanelOpen ? '1' : '0');
+  } catch {
+    // Abaikan
+  }
+}
+
+function formatSignedR(val) {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return '-';
+  const rounded = Math.round(num * 100) / 100;
+  if (Math.abs(rounded) < 1e-9) return '0.00R';
+  return `${rounded > 0 ? '+' : ''}${rounded.toFixed(2)}R`;
+}
+
+function normalizeTickerForLink(raw) {
+  return String(raw || '')
+    .trim()
+    .toUpperCase()
+    .replace(/\.JK$/i, '');
+}
+
+function buildSignalDeepLink(item, symbolOverride = '') {
+  const baseTicker = normalizeTickerForLink(item?.Ticker || symbolOverride);
+  if (!baseTicker) return '';
+  if (!/^https?:$/i.test(window.location.protocol)) return '';
+  const url = new URL(window.location.href);
+  url.search = '';
+  url.hash = '';
+  url.searchParams.set('ticker', baseTicker);
+  return url.toString();
+}
+
+async function copySignalDeepLink(item) {
+  const { symbol } = getEvaluation(item);
+  const displayTicker = normalizeTickerForLink(item?.Ticker || symbol) || String(item?.Ticker || symbol || '').trim();
+  const url = buildSignalDeepLink(item, symbol);
+  if (!url) {
+    showToast('Tautan berbagi membutuhkan halaman web (http/https).');
+    return;
+  }
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(url);
+      showToast(`Tautan sinyal ${displayTicker} disalin!`);
+      return;
+    }
+  } catch {
+    // Fallback ke execCommand
+  }
+  if (fallbackCopyText(url)) {
+    showToast(`Tautan sinyal ${displayTicker} disalin!`);
+  } else {
+    showToast(url, 4200);
+  }
+}
+
+function applyPendingDeepLink(allowNotFound = false) {
+  if (!pendingDeepLinkTicker) return false;
+  if (!Array.isArray(state.signals) || state.signals.length === 0) return false;
+
+  const targetNorm = pendingDeepLinkTicker;
+  const preferredTab = ['Active', 'Archived', 'Stoploss'].includes(pendingDeepLinkTab)
+    ? pendingDeepLinkTab
+    : '';
+
+  const evaluated = state.signals.map((item) => getEvaluation(item));
+  const matches = evaluated.filter((entry) => {
+    const tNorm = normalizeTickerForLink(entry.item?.Ticker);
+    const sNorm = normalizeTickerForLink(entry.symbol);
+    return tNorm === targetNorm || sNorm === targetNorm;
+  });
+
+  if (matches.length === 0) {
+    if (allowNotFound) {
+      showToast(`Sinyal ${targetNorm} tidak ditemukan.`, 3200);
+      pendingDeepLinkTicker = null;
+      pendingDeepLinkTab = '';
+    }
+    return false;
+  }
+
+  const chosen =
+    (preferredTab && matches.find((m) => m.evalInfo.tab === preferredTab)) ||
+    matches.find((m) => m.evalInfo.tab === 'Active') ||
+    matches[0];
+
+  const targetTab = ['Active', 'Archived', 'Stoploss'].includes(chosen.evalInfo.tab)
+    ? chosen.evalInfo.tab
+    : 'Active';
+
+  // Bersihkan filter yang berpotensi menyembunyikan kartu target
+  if (searchDebounceTimer) {
+    clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = null;
+  }
+  state.searchQuery = '';
+  state.monthFilter = 'all';
+  state.onlyWatchlist = false;
+  state.activeSubFilter = 'all';
+  if (dom.tickerSearchInput) dom.tickerSearchInput.value = '';
+  if (dom.clearTickerSearchBtn) dom.clearTickerSearchBtn.hidden = true;
+  if (dom.monthFilterSelect) dom.monthFilterSelect.value = 'all';
+  if (dom.watchlistToggleBtn) {
+    dom.watchlistToggleBtn.classList.remove('active');
+    dom.watchlistToggleBtn.setAttribute('aria-pressed', 'false');
+  }
+  if (dom.activeSubfilter) {
+    dom.activeSubfilter.querySelectorAll('.subfilter-btn').forEach((b) => {
+      const active = b.dataset.subfilter === 'all';
+      b.classList.toggle('active', active);
+      b.setAttribute('aria-selected', String(active));
+    });
+  }
+
+  setActiveTab(targetTab);
+  pendingDeepLinkTicker = null;
+  pendingDeepLinkTab = '';
+
+  requestAnimationFrame(() => {
+    const cards = dom.cardsContainer ? Array.from(dom.cardsContainer.querySelectorAll('.idea-card')) : [];
+    const targetCard = cards.find((el) => el.dataset.ticker === targetNorm);
+    if (targetCard) {
+      targetCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      targetCard.classList.remove('idea-card--deeplink');
+      void targetCard.offsetWidth;
+      targetCard.classList.add('idea-card--deeplink');
+      if (deepLinkHighlightTimer) clearTimeout(deepLinkHighlightTimer);
+      deepLinkHighlightTimer = setTimeout(() => {
+        targetCard.classList.remove('idea-card--deeplink');
+      }, 3600);
+      showToast(`Membuka sinyal ${targetNorm} (${targetTab})`, 2600);
+    }
+  });
+  return true;
+}
 
 function formatPctBadge(val) {
   const num = Number(val);
@@ -707,7 +880,8 @@ function buildActivePositionsSummaryText(stats) {
       const dirTag = b.isLong ? '' : ' [SHORT]';
       const entryDist = Number.isFinite(b.distanceToEntryPct) ? ` (${fmtSigned(b.distanceToEntryPct)} dr Entry)` : '';
       const slPart = Number.isFinite(b.slPrice) ? ` | SL ${fmtP(b.slPrice, b.currency)}` : '';
-      lines.push(`• ${b.ticker}${dirTag}: Entry ${fmtP(b.entryPrice, b.currency)} | Live ${fmtP(b.currentPrice, b.currency)}${entryDist}${slPart}`);
+      const stalePart = b.isStale && Number.isFinite(b.waitingDays) ? ` | ⏳ ${b.waitingDays}h stale` : '';
+      lines.push(`• ${b.ticker}${dirTag}: Entry ${fmtP(b.entryPrice, b.currency)} | Live ${fmtP(b.currentPrice, b.currency)}${entryDist}${slPart}${stalePart}`);
     }
     lines.push('', `Catatan: potensi tambahan bila semua sinyal menunggu terisi = +${Number(safeStats?.potentialWaitingHeatPct || 0).toFixed(1)}%.`);
   }
@@ -1071,6 +1245,131 @@ function renderWinratePanel(evaluatedScope) {
       </div>
 
       ${(() => {
+        const rCount = Number(stats.rCount) || 0;
+        const avgRVal = stats.avgR;
+        const totalRVal = stats.totalR;
+        const avgRLabel = Number.isFinite(avgRVal) ? formatSignedR(avgRVal) : '-';
+        const avgRClass = !Number.isFinite(avgRVal)
+          ? ''
+          : avgRVal > 1e-6
+            ? 'is-good'
+            : avgRVal < -1e-6
+              ? 'is-bad'
+              : '';
+        const avgRSub = rCount > 0
+          ? `Total ${formatSignedR(totalRVal)} • ${rCount}/${stats.totalClosed} ber-SL`
+          : 'Belum ada trade closed ber-SL';
+        const rTooltipParts = ['R-Multiple = Realisasi ÷ Risiko Awal SL (hanya trade dengan SL valid di sisi rugi).'];
+        if (Number.isFinite(stats.avgWinR)) rTooltipParts.push(`Avg Win: ${formatSignedR(stats.avgWinR)}`);
+        if (Number.isFinite(stats.avgLossR)) rTooltipParts.push(`Avg Loss: ${formatSignedR(stats.avgLossR)}`);
+        if (Number.isFinite(stats.bestR)) rTooltipParts.push(`Best: ${formatSignedR(stats.bestR)}`);
+        if (Number.isFinite(stats.worstR)) rTooltipParts.push(`Worst: ${formatSignedR(stats.worstR)}`);
+
+        const curType = stats.currentStreakType;
+        const curCnt = Number(stats.currentStreakCount) || 0;
+        const curStreakLabel = curCnt > 0 && curType ? `${curCnt}${curType === 'win' ? 'W' : 'L'}` : '-';
+        const curStreakClass = curCnt > 0 && curType === 'win' ? 'is-good' : (curCnt > 0 && curType === 'loss' ? 'is-bad' : '');
+        const maxWin = Number(stats.maxWinStreak) || 0;
+        const maxLoss = Number(stats.maxLossStreak) || 0;
+        const bestWorstLabel = stats.decisiveClosed > 0 ? `${maxWin}W / ${maxLoss}L` : '-';
+
+        return `
+      <div class="winrate-analytics-strip" role="group" aria-label="R-Multiple dan Streak">
+        <div class="winrate-metric" title="${escapeHtml(rTooltipParts.join(' • '))}">
+          <div class="winrate-metric-top">
+            <span class="winrate-metric-label">Avg R</span>
+            <span class="winrate-metric-mode">EXP</span>
+          </div>
+          <span class="winrate-metric-val ${avgRClass}">${escapeHtml(avgRLabel)}</span>
+          <span class="winrate-metric-sub">${escapeHtml(avgRSub)}</span>
+        </div>
+
+        <div class="winrate-metric" title="Streak Win/Loss beruntun saat ini secara kronologis. Trade Closed BEP bersifat netral.">
+          <div class="winrate-metric-top">
+            <span class="winrate-metric-label">Streak Aktif</span>
+          </div>
+          <span class="winrate-metric-val ${curStreakClass}">${escapeHtml(curStreakLabel)}</span>
+          <span class="winrate-metric-sub">${curCnt > 0 ? (curType === 'win' ? 'Win beruntun' : 'Loss beruntun') : 'BEP netral'}</span>
+        </div>
+
+        <div class="winrate-metric" title="Rekor kemenangan (W) dan kekalahan (L) beruntun terpanjang dalam riwayat tertutup.">
+          <div class="winrate-metric-top">
+            <span class="winrate-metric-label">Rekor W / L</span>
+          </div>
+          <span class="winrate-metric-val">${escapeHtml(bestWorstLabel)}</span>
+          <span class="winrate-metric-sub">Maks Win / Loss beruntun</span>
+        </div>
+      </div>`;
+      })()}
+
+      ${(() => {
+        const months = Array.isArray(stats.monthlyBreakdown) ? stats.monthlyBreakdown : [];
+        if (stats.totalClosed === 0 && months.length === 0) return '';
+        const visibleMonths = months.slice(-12);
+        const isCompound = mode === 'compound';
+        const getMonthNet = (m) => (isCompound ? m.netCompoundPct : m.netSumPct);
+        const absVals = visibleMonths
+          .map((m) => Math.abs(Number(getMonthNet(m))))
+          .filter((v) => Number.isFinite(v) && v > 0);
+        const maxAbs = absVals.length > 0 ? Math.max(...absVals) : 1;
+        const chevron = monthlyPanelOpen ? '▾' : '▸';
+        const summaryChip = months.length > 0
+          ? `${months.length} bln • ${escapeHtml(modeShort)}`
+          : 'Tanpa tanggal';
+
+        const barsHtml = visibleMonths.length > 0
+          ? `<div class="monthly-bars-grid" role="list" aria-label="Performa closed per bulan">
+              ${visibleMonths.map((m) => {
+                const netVal = getMonthNet(m);
+                const hasVal = Number.isFinite(netVal);
+                const isPos = hasVal && netVal > 1e-9;
+                const isNeg = hasVal && netVal < -1e-9;
+                const ratio = hasVal ? Math.max(8, Math.min(100, (Math.abs(netVal) / maxAbs) * 100)) : 0;
+                const toneClass = isPos ? 'is-pos' : (isNeg ? 'is-neg' : 'is-flat');
+                const activeClass = state.monthFilter === m.monthKey ? ' is-active' : '';
+                const valLabel = hasVal ? formatShortSignedPct(netVal) : '-';
+                const wrText = Number.isFinite(m.winRatePct) ? `${m.winRatePct.toFixed(0)}%` : '-';
+                const rText = Number.isFinite(m.avgR) ? ` | Avg ${formatSignedR(m.avgR)}` : '';
+                const tip = `${m.label}: ${m.winCount} TP • ${m.bepCount} BEP • ${m.lossCount} SL | WR ${wrText} | ${modeShort} ${valLabel}${rText} — Klik untuk filter bulan`;
+                return `<button type="button" class="monthly-bar-btn ${toneClass}${activeClass}" data-month-jump="${escapeHtml(m.monthKey)}" data-month-win="${m.winCount}" data-month-loss="${m.lossCount}" title="${escapeHtml(tip)}" role="listitem">
+                  <span class="monthly-bar-val">${escapeHtml(valLabel)}</span>
+                  <span class="monthly-bar-stage" aria-hidden="true">
+                    <span class="monthly-bar-half is-top">
+                      ${isPos ? `<span class="monthly-bar-fill is-pos" style="height: ${ratio.toFixed(1)}%"></span>` : ''}
+                    </span>
+                    <span class="monthly-bar-axis"></span>
+                    <span class="monthly-bar-half is-bot">
+                      ${isNeg ? `<span class="monthly-bar-fill is-neg" style="height: ${ratio.toFixed(1)}%"></span>` : ''}
+                    </span>
+                  </span>
+                  <span class="monthly-bar-lbl">${escapeHtml(m.shortLabel)}</span>
+                  <span class="monthly-bar-cnt">${m.winCount}/${m.bepCount}/${m.lossCount}</span>
+                </button>`;
+              }).join('')}
+            </div>`
+          : '<div class="monthly-empty">Belum ada trade closed bertanggal valid untuk dikelompokkan per bulan.</div>';
+
+        const undatedNote = stats.undatedClosedCount > 0
+          ? `<div class="monthly-note">${stats.undatedClosedCount} trade closed tidak memiliki tanggal valid.</div>`
+          : '';
+        const legendNote = visibleMonths.length > 0
+          ? `<div class="monthly-note">Format hitungan: TP/BEP/SL • Klik batang bulan untuk filter kartu</div>`
+          : '';
+
+        return `
+      <div class="monthly-panel" role="region" aria-label="Rekap Bulanan">
+        <button type="button" class="monthly-panel-head" data-monthly-action="toggle" aria-expanded="${monthlyPanelOpen ? 'true' : 'false'}">
+          <span class="monthly-panel-title-wrap">
+            <span class="monthly-panel-title">Rekap Bulanan</span>
+            <span class="monthly-panel-chip">${summaryChip}</span>
+          </span>
+          <span class="monthly-panel-caret" aria-hidden="true">${chevron}</span>
+        </button>
+        ${monthlyPanelOpen ? `<div class="monthly-panel-body">${barsHtml}${undatedNote}${legendNote}</div>` : ''}
+      </div>`;
+      })()}
+
+      ${(() => {
         const heatPct = Number.isFinite(stats.portfolioHeatPct) ? stats.portfolioHeatPct : 0;
         const heatRp = Number.isFinite(stats.portfolioHeatRp) ? stats.portfolioHeatRp : 0;
         const heatLevel = stats.heatLevel || 'idle';
@@ -1107,7 +1406,11 @@ function renderWinratePanel(evaluatedScope) {
           metaParts.push(`${stats.activeFilledCount} filled`);
         }
         if (stats.activeWaitingCount > 0) {
-          metaParts.push(`${stats.activeWaitingCount} menunggu entry`);
+          metaParts.push(
+            stats.staleWaitingCount > 0
+              ? `${stats.activeWaitingCount} menunggu (${stats.staleWaitingCount} stale)`
+              : `${stats.activeWaitingCount} menunggu entry`
+          );
         }
         if (Number.isFinite(stats.avgFilledSlPct) && stats.activeAtRiskCount > 0) {
           metaParts.push(`Avg SL -${stats.avgFilledSlPct.toFixed(1)}%`);
@@ -2949,26 +3252,103 @@ function formatCopyFilenameStampWIB(ts = Date.now()) {
 function buildCopyPlanText(item) {
   const { symbol, quote, evalInfo } = getEvaluation(item);
   const cur = quote?.currency || (symbol.endsWith('.JK') ? 'IDR' : '');
-  const planBuys = getSignalBuys(item).map((b) => `${b.label}: ${formatPrice(b.price, b.raw, cur)}`).join(' | ');
-  const avgPart =
-    evalInfo.hasMultiBuy && (evalInfo.filledBuys || []).length > 1
-      ? ` | Avg: ${formatPrice(evalInfo.effectiveAvg, '-', cur)}`
-      : '';
-  const planTargets = getSignalTargets(item).map((t) => `${t.label}: ${formatPrice(t.price, t.raw, cur)}`).join(' | ');
+  const displayTicker = normalizeTickerForLink(item?.Ticker || symbol) || String(item?.Ticker || symbol || '').trim();
+  const isIdx = symbol.endsWith('.JK') || cur === 'IDR';
+  const dirIcon = evalInfo.isLong === false ? '📉' : '📈';
+  const dirTag = evalInfo.isLong === false ? ' [SHORT]' : '';
   const isClosedBepCard =
     evalInfo.status === 'Hit Stoploss' &&
     (evalInfo.isClosedBep === true || String(evalInfo.hitReason || item?.HitReason || '').trim().toUpperCase() === 'BEP');
+  const isClosed = evalInfo.status === 'Target Archived' || evalInfo.status === 'Hit Stoploss' || evalInfo.status === 'Stoploss Hit';
   const statusText = isClosedBepCard ? 'Closed BEP' : evalInfo.status;
-  const bepPart =
-    evalInfo.status !== 'Hit Stoploss' &&
-    evalInfo.status !== 'Target Archived' &&
-    evalInfo.bepActive &&
-    Number.isFinite(evalInfo.bepPrice)
-      ? ` | BEP: ${formatPrice(evalInfo.bepPrice, '-', cur)}`
+  const marketTag = isIdx ? ' (IDX)' : '';
+
+  const hitBuySet = new Set((evalInfo.hitBuys || []).map((b) => String(b?.key || '').toUpperCase()));
+  const hitTpSet = new Set((evalInfo.hitTargets || []).map((t) => String(t?.key || '').toUpperCase()));
+  const refEntry =
+    Number.isFinite(evalInfo.effectiveAvg) && evalInfo.effectiveAvg > 0
+      ? evalInfo.effectiveAvg
+      : parsePrice(item.Entry);
+  const dirSign = evalInfo.isLong === false ? -1 : 1;
+
+  const buyLine = getSignalBuys(item)
+    .map((b) => {
+      const check = hitBuySet.has(String(b.key || '').toUpperCase()) ? ' ✓' : '';
+      return `${b.label}: ${formatPrice(b.price, b.raw, cur)}${check}`;
+    })
+    .join(' | ');
+  const avgLine =
+    evalInfo.hasMultiBuy && (evalInfo.filledBuys || []).length > 1
+      ? `Avg: ${formatPrice(evalInfo.effectiveAvg, '-', cur)}`
       : '';
-  const displayTicker = String(item.Ticker || symbol).trim().replace(/\.JK$/i, '');
-  const plan = `${displayTicker} | ${planBuys}${avgPart} | ${planTargets} | SL: ${formatPrice(parsePrice(item.SL), item.SL, cur)}${bepPart} | Status: ${statusText}`;
-  return { plan, displayTicker };
+
+  const targetLine = getSignalTargets(item)
+    .map((t) => {
+      const check = hitTpSet.has(String(t.key || '').toUpperCase()) ? ' ✓' : '';
+      const pct =
+        Number.isFinite(refEntry) && refEntry > 0 && Number.isFinite(t.price)
+          ? ` (${formatShortSignedPct(((t.price - refEntry) / refEntry) * 100 * dirSign)})`
+          : '';
+      return `${t.label}: ${formatPrice(t.price, t.raw, cur)}${pct}${check}`;
+    })
+    .join(' | ');
+
+  const slNum = parsePrice(item.SL);
+  const slPctText =
+    Number.isFinite(refEntry) && refEntry > 0 && Number.isFinite(slNum) && slNum > 0
+      ? ` (${formatShortSignedPct(((slNum - refEntry) / refEntry) * 100 * dirSign)})`
+      : '';
+  let slLine = `SL: ${formatPrice(slNum, item.SL, cur)}${slPctText}`;
+  if (!isClosed && evalInfo.bepActive && Number.isFinite(evalInfo.bepPrice)) {
+    slLine += ` | 🛡️ BEP: ${formatPrice(evalInfo.bepPrice, '-', cur)}`;
+  }
+
+  const lines = [`${dirIcon} ${displayTicker}${marketTag}${dirTag} — ${statusText}`];
+  if (buyLine) lines.push(avgLine ? `${buyLine} | ${avgLine}` : buyLine);
+  if (targetLine) lines.push(targetLine);
+  lines.push(slLine);
+
+  const rrStr = calcRR(item.Entry, item.TP, item.SL);
+  if (isClosed) {
+    let realized = null;
+    if (isClosedBepCard) realized = 0;
+    else if (evalInfo.status === 'Target Archived') {
+      const refTp = Number.isFinite(evalInfo.targetLevel) ? evalInfo.targetLevel : parsePrice(item.TP);
+      if (Number.isFinite(refEntry) && refEntry > 0 && Number.isFinite(refTp)) {
+        realized = ((refTp - refEntry) / refEntry) * 100 * dirSign;
+      }
+    } else if (Number.isFinite(refEntry) && refEntry > 0 && Number.isFinite(slNum)) {
+      realized = ((slNum - refEntry) / refEntry) * 100 * dirSign;
+    }
+    if (Number.isFinite(realized)) {
+      lines.push(`Realisasi: ${formatShortSignedPct(realized)}${rrStr ? ` | ${rrStr}` : ''}`);
+    }
+  } else {
+    const quoteParts = [];
+    if (quote && Number.isFinite(quote.price)) {
+      const pnlPart = Number.isFinite(evalInfo.pnlPct) && evalInfo.buy1Hit
+        ? ` (${formatShortSignedPct(evalInfo.pnlPct)})`
+        : '';
+      quoteParts.push(`Live: ${formatPrice(quote.price, '-', cur)}${pnlPart}`);
+    }
+    if (rrStr) quoteParts.push(rrStr);
+    if (quoteParts.length > 0) lines.push(quoteParts.join(' | '));
+
+    const waitingInfo = getSignalWaitingDaysInfo(item, evalInfo, Date.now(), DEFAULT_STALE_SIGNAL_DAYS);
+    if (waitingInfo?.isStale) {
+      lines.push(`⏳ Menunggu Buy 1: ${waitingInfo.waitingDays} hari (stale)`);
+    }
+  }
+
+  const periodStr = String(item.Period || '').trim();
+  const startStr = String(item.StartDate || '').trim();
+  if (periodStr) lines.push(`Periode: ${periodStr}`);
+  else if (startStr) lines.push(`Mulai: ${startStr}`);
+
+  const deepLink = buildSignalDeepLink(item, symbol);
+  if (deepLink) lines.push(`🔗 ${deepLink}`);
+
+  return { plan: lines.join('\n'), displayTicker };
 }
 
 function fallbackCopyText(text) {
@@ -5316,6 +5696,18 @@ function ensureCopyPopover() {
         <span class="copy-popover-desc">Kartu PNG + waktu salin</span>
       </span>
     </button>
+    <button type="button" class="copy-popover-item" role="menuitem" data-copy-mode="link">
+      <span class="copy-popover-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+          <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+        </svg>
+      </span>
+      <span class="copy-popover-text">
+        <span class="copy-popover-title">Copy Link</span>
+        <span class="copy-popover-desc">Tautan langsung (?ticker=)</span>
+      </span>
+    </button>
   `;
 
   el.addEventListener('click', (event) => {
@@ -5329,6 +5721,8 @@ function ensureCopyPopover() {
       void copyPlanAsText(targetSignal);
     } else if (mode === 'card') {
       void copyPlanAsSignalCard(targetSignal);
+    } else if (mode === 'link') {
+      void copySignalDeepLink(targetSignal);
     }
   });
 
@@ -5341,7 +5735,7 @@ function positionCopyPopover(triggerBtn, popoverEl) {
   const rect = triggerBtn.getBoundingClientRect();
   const popRect = popoverEl.getBoundingClientRect();
   const popW = popRect.width || 236;
-  const popH = popRect.height || 104;
+  const popH = popRect.height || 152;
   const gap = 6;
   const margin = 12;
 
@@ -5681,10 +6075,21 @@ function createCardMarkup(entry, idx) {
         : '';
 
   const hasActionUrl = Boolean(safeUrl(item.ActionURL));
+  const rawTickerNorm = normalizeTickerForLink(item.Ticker || symbol);
   const safeTickerLabel = escapeHtml(String(item.Ticker || symbol).trim().replace(/\.JK$/i, ''));
+  const waitingInfo = getSignalWaitingDaysInfo(item, evalInfo, Date.now(), DEFAULT_STALE_SIGNAL_DAYS);
+  const stalePillHtml = waitingInfo?.isStale
+    ? `<span class="stale-pill" title="Menunggu Buy 1 selama ${waitingInfo.waitingDays} hari (batas stale ${waitingInfo.staleDays} hari${waitingInfo.startDateYmd ? ` sejak ${escapeHtml(waitingInfo.startDateYmd)}` : ''})">⏳ ${waitingInfo.waitingDays}h</span>`
+    : '';
+  const quickCopyBtnHtml = `<button type="button" class="card-quick-copy-btn" data-action="quick-copy-text" data-idx="${ideaIdx}" title="Salin teks plan ${safeTickerLabel}" aria-label="Salin teks plan ${safeTickerLabel}">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
+              <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+            </svg>
+          </button>`;
 
   return `
-    <article class="idea-card ${cardStateClass}" data-key="${uniqueKey}">
+    <article class="idea-card ${cardStateClass}" data-key="${uniqueKey}" data-ticker="${escapeHtml(rawTickerNorm)}">
       <div class="card-top">
         <div class="ticker-wrap">
           <div class="avatar">
@@ -5696,7 +6101,9 @@ function createCardMarkup(entry, idx) {
           </div>
         </div>
         <div class="card-top-right">
+          ${stalePillHtml}
           ${rr ? `<span class="rr-pill">${escapeHtml(rr)}</span>` : ''}
+          ${quickCopyBtnHtml}
         </div>
       </div>
 
@@ -6483,6 +6890,10 @@ async function refreshData({ notifyArchived = true, notifySheetError = false, fo
     }
 
     renderIdeas();
+    if (pendingDeepLinkTicker) {
+      const finishedRemoteLoad = Boolean(sheetStatus?.ok || state.demoMode || !isSheetConfigured() && !isFirebaseBackendActive());
+      applyPendingDeepLink(finishedRemoteLoad);
+    }
     if (dom.chartModal.classList.contains('open') && state.activeChartSignal) {
       const { symbol: activeSym, quote: activeQuote, evalInfo: activeEval } = getEvaluation(state.activeChartSignal);
       if (activeSym) {
@@ -6504,6 +6915,39 @@ function bindEvents() {
     const tabBtn = event.target.closest('button[data-goto-tab]');
     if (tabBtn) {
       setActiveTab(tabBtn.dataset.gotoTab);
+      return;
+    }
+
+    const monthlyToggle = event.target.closest('button[data-monthly-action="toggle"]');
+    if (monthlyToggle) {
+      writeMonthlyPanelOpen(!monthlyPanelOpen);
+      if (lastWinrateScope !== null) renderWinratePanel(lastWinrateScope);
+      return;
+    }
+
+    const monthJumpBtn = event.target.closest('button[data-month-jump]');
+    if (monthJumpBtn) {
+      const mKey = monthJumpBtn.dataset.monthJump || '';
+      if (!mKey) return;
+      const winCnt = Number(monthJumpBtn.dataset.monthWin) || 0;
+      const lossCnt = Number(monthJumpBtn.dataset.monthLoss) || 0;
+      if (state.currentTab === 'Active') {
+        const nextTab = winCnt > 0 ? 'Archived' : (lossCnt > 0 ? 'Stoploss' : 'Archived');
+        state.currentTab = nextTab;
+        dom.tabButtons.forEach((t) => t.classList.toggle('active', t.dataset.tab === nextTab));
+        if (dom.activeSubfilter) dom.activeSubfilter.hidden = true;
+      }
+      if (searchDebounceTimer) {
+        clearTimeout(searchDebounceTimer);
+        searchDebounceTimer = null;
+      }
+      state.searchQuery = '';
+      if (dom.tickerSearchInput) dom.tickerSearchInput.value = '';
+      if (dom.clearTickerSearchBtn) dom.clearTickerSearchBtn.hidden = true;
+      state.monthFilter = state.monthFilter === mKey ? 'all' : mKey;
+      renderIdeas();
+      const label = state.monthFilter === 'all' ? 'Semua Bulan' : formatMonthKeyLabel(mKey);
+      showToast(`Filter bulan: ${label}`);
       return;
     }
 
@@ -6590,6 +7034,11 @@ function bindEvents() {
 
   // Segarkan Portfolio Heat bila preferensi modal/risiko atau batas heat diubah di tab lain
   window.addEventListener('storage', (event) => {
+    if (event.key === MONTHLY_PANEL_STORAGE_KEY) {
+      monthlyPanelOpen = readMonthlyPanelOpen();
+      if (lastWinrateScope !== null) renderWinratePanel(lastWinrateScope);
+      return;
+    }
     if (
       (event.key === CALC_PREFS_STORAGE_KEY || event.key === HEAT_LIMITS_STORAGE_KEY) &&
       lastWinrateScope !== null
@@ -6817,6 +7266,12 @@ function bindEvents() {
       } else {
         showToast(`Sinyal ${tickerLabel} dihapus`);
       }
+      return;
+    }
+
+    if (action === 'quick-copy-text') {
+      const item = state.signals[Number(btn.dataset.idx)];
+      if (item) await copyPlanAsText(item);
       return;
     }
 
@@ -7828,6 +8283,8 @@ function init() {
       console.warn('Firebase Auth init gagal:', err);
     });
   }
+  updateIdxMarketBadge();
+  setInterval(() => updateIdxMarketBadge(), 30000);
   initPWA({
     showToast,
     onModalChange: syncBodyScrollLock
