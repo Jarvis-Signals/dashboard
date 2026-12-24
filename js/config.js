@@ -20,6 +20,7 @@ export const CONFIG = {
   FIREBASE_SDK_VERSION: '10.14.1',
   FIREBASE_SIGNALS_COLLECTION: 'signals',
   FIREBASE_RECAP_COLLECTION: 'recap',
+  FIREBASE_GLOBAL_IDEAS_COLLECTION: 'global_ideas',
   FIREBASE_CONFIG: {
     apiKey: 'AIzaSyBm_K0E5H9IDV5kH1OURvQR76gKnZWuU6k',
     authDomain: 'dti-folk-trader-72ee9.firebaseapp.com',
