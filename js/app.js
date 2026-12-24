@@ -223,6 +223,7 @@ const state = {
   monthFilter: 'all',
   shareChartIndicators: loadShareChartIndicators(),
   editingSignalId: null,
+  clonedFromId: null,
   onlyWatchlist: false,
   demoMode: !isYahooProxyConfigured(),
   loading: false,
@@ -297,6 +298,9 @@ const dom = {
   activeSortSelect: document.getElementById('activeSortSelect'),
   addSignalTitle: document.getElementById('addSignalTitle'),
   submitSignalBtn: document.getElementById('submitSignalBtn'),
+  auditLogPanel: document.getElementById('auditLogPanel'),
+  auditLogCount: document.getElementById('auditLogCount'),
+  auditLogList: document.getElementById('auditLogList'),
   resetOverrideBtn: document.getElementById('resetOverrideBtn'),
   starFilterBtn: document.getElementById('starFilterBtn'),
   themeBtn: document.getElementById('themeBtn'),
@@ -722,6 +726,8 @@ function syncPeriodInputs(fallbackText = '') {
 function openAddSignalModal() {
   if (!isAdminMode || !dom.addSignalModal) return;
   state.editingSignalId = null;
+  state.clonedFromId = null;
+  hideAuditLogPanel();
   dom.addSignalForm?.reset();
   const editIdEl = document.getElementById('inputEditId');
   if (editIdEl) editIdEl.value = '';
@@ -750,6 +756,7 @@ function openAddSignalModal() {
 function openEditSignalModal(item) {
   if (!isAdminMode || !dom.addSignalModal || !item) return;
   state.editingSignalId = item.id;
+  state.clonedFromId = null;
   dom.addSignalForm?.reset();
   const editIdEl = document.getElementById('inputEditId');
   if (editIdEl) editIdEl.value = item.id || '';
@@ -806,9 +813,136 @@ function openEditSignalModal(item) {
     autoBepEl.checked = Boolean(item.AutoBEP);
   }
 
+  renderAuditLogPanel(item);
   dom.addSignalModal.classList.add('open');
   syncBodyScrollLock();
   document.getElementById('inputTP')?.focus();
+}
+
+function hideAuditLogPanel() {
+  if (!dom.auditLogPanel) return;
+  dom.auditLogPanel.hidden = true;
+  dom.auditLogPanel.open = false;
+  if (dom.auditLogCount) dom.auditLogCount.textContent = '0';
+  if (dom.auditLogList) dom.auditLogList.innerHTML = '';
+}
+
+function renderAuditLogPanel(item) {
+  if (!isAdminMode || !dom.auditLogPanel || !dom.auditLogList || !dom.auditLogCount) {
+    hideAuditLogPanel();
+    return;
+  }
+  const rawLog = Array.isArray(item?.auditLog) ? item.auditLog : [];
+  const entries = rawLog.slice().reverse();
+  dom.auditLogCount.textContent = String(entries.length);
+  dom.auditLogPanel.hidden = false;
+
+  if (entries.length === 0) {
+    dom.auditLogList.innerHTML = '<div class="audit-log-empty">Belum ada riwayat revisi tercatat.</div>';
+    return;
+  }
+
+  const currentUser = getCurrentFirebaseUser();
+  const actionLabels = {
+    create: 'Create',
+    clone: 'Clone',
+    update: 'Update',
+    reopen: 'Reopen',
+    auto_hit: 'Auto Hit',
+    import_restore: 'Import'
+  };
+
+  dom.auditLogList.innerHTML = entries
+    .map((entry) => {
+      const ts = Number.isFinite(entry?.at) ? formatCopyTimestampWIB(entry.at) : '-';
+      const isSelf = Boolean(currentUser?.uid && entry?.byUid && entry.byUid === currentUser.uid);
+      const actor = isSelf ? (currentUser.email || 'Anda') : (entry?.by || 'admin');
+      const actKey = String(entry?.action || 'update');
+      const actLabel = actionLabels[actKey] || actKey;
+      const changes = Array.isArray(entry?.changes) ? entry.changes : [];
+      const diffText = changes.length > 0
+        ? changes.map((c) => `${c.field}: ${c.from === '' ? '—' : c.from} → ${c.to === '' ? '—' : c.to}`).join(', ')
+        : entry?.clonedFrom
+          ? `Salinan dari ${entry.clonedFrom}`
+          : 'Tidak ada diff field';
+      return `
+        <div class="audit-log-item">
+          <div class="audit-log-meta">
+            <span class="audit-log-action is-${escapeHtml(actKey)}">${escapeHtml(actLabel)}</span>
+            <span>${escapeHtml(ts)}</span>
+            <span>• ${escapeHtml(actor)}</span>
+          </div>
+          <div class="audit-log-changes">${escapeHtml(diffText)}</div>
+        </div>`;
+    })
+    .join('');
+}
+
+function openCloneSignalModal(item) {
+  if (!isAdminMode || !dom.addSignalModal || !item) return;
+  state.editingSignalId = null;
+  state.clonedFromId = item.id || null;
+  dom.addSignalForm?.reset();
+  const editIdEl = document.getElementById('inputEditId');
+  if (editIdEl) editIdEl.value = '';
+  if (dom.addSignalTitle) dom.addSignalTitle.textContent = `Clone Sinyal ${item.Ticker || ''}`;
+  if (dom.submitSignalBtn) dom.submitSignalBtn.textContent = 'Simpan Sinyal Baru';
+  if (dom.resetOverrideBtn) dom.resetOverrideBtn.hidden = true;
+  hideAuditLogPanel();
+
+  const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v ?? ''; };
+  setVal('inputTicker', item.Ticker || '');
+  setVal('inputMarket', item.Market === 'RAW' ? 'RAW' : 'IDX');
+  setVal('inputEntry', item.Entry || '');
+  setVal('inputTP', item.TP || '');
+  setVal('inputTP1Label', item.TP1Label || item.TPLabel || '');
+  setVal('inputSL', item.SL || '');
+
+  const hiddenPeriodEl = document.getElementById('inputPeriod');
+  if (hiddenPeriodEl) hiddenPeriodEl.dataset.periodCleared = '';
+  setVal('inputPeriodStart', getWibDateYmd());
+  setVal('inputPeriodEnd', '');
+  syncPeriodInputs('');
+
+  setVal('inputAnalysis', item.Analysis || '');
+  setVal('inputStatus', 'Ongoing');
+  const lockEl = document.getElementById('inputStatusLocked');
+  if (lockEl) lockEl.checked = false;
+
+  const hasBuy2 = Boolean(item.Buy2 && String(item.Buy2).trim() !== '');
+  const hasBuy3 = Boolean(item.Buy3 && String(item.Buy3).trim() !== '');
+  setExtraBuyRowVisible(2, hasBuy2);
+  setExtraBuyRowVisible(3, hasBuy3);
+  if (hasBuy2) {
+    setVal('inputBuy2', item.Buy2);
+    setVal('inputBuy2Label', item.Buy2Label || '');
+  }
+  if (hasBuy3) {
+    setVal('inputBuy3', item.Buy3);
+    setVal('inputBuy3Label', item.Buy3Label || '');
+  }
+
+  const hasTP2 = Boolean(item.TP2 && String(item.TP2).trim() !== '');
+  const hasTP3 = Boolean(item.TP3 && String(item.TP3).trim() !== '');
+  setExtraTargetRowVisible(2, hasTP2);
+  setExtraTargetRowVisible(3, hasTP3);
+  if (hasTP2) {
+    setVal('inputTP2', item.TP2);
+    setVal('inputTP2Label', item.TP2Label || '');
+  }
+  if (hasTP3) {
+    setVal('inputTP3', item.TP3);
+    setVal('inputTP3Label', item.TP3Label || '');
+  }
+  syncAutoBepAvailability();
+  const autoBepEl = document.getElementById('inputAutoBEP');
+  if (autoBepEl && !autoBepEl.disabled) {
+    autoBepEl.checked = Boolean(item.AutoBEP);
+  }
+
+  dom.addSignalModal.classList.add('open');
+  syncBodyScrollLock();
+  document.getElementById('inputTicker')?.focus();
 }
 
 function closeAddSignalModal() {
@@ -819,6 +953,8 @@ function closeAddSignalModal() {
   if (hiddenPeriodEl) hiddenPeriodEl.dataset.periodCleared = '';
   syncPeriodInputs('');
   state.editingSignalId = null;
+  state.clonedFromId = null;
+  hideAuditLogPanel();
   setExtraBuyRowVisible(2, false);
   setExtraBuyRowVisible(3, false);
   setExtraTargetRowVisible(2, false);
@@ -4834,6 +4970,11 @@ function createCardMarkup(entry, idx) {
               : ''
           }
           ${
+            isAdminMode
+              ? `<button type="button" class="btn-icon-outline btn-icon-outline--clone admin-only" data-action="clone" data-idx="${ideaIdx}" title="Clone / Duplikat sinyal" aria-label="Clone sinyal">⧉</button>`
+              : ''
+          }
+          ${
             isAdminMode && (evalInfo.status === 'Target Archived' || evalInfo.status === 'Hit Stoploss') && state.archivedMap[key]
               ? `<button type="button" class="btn-icon-outline admin-only" data-action="unarchive" data-idx="${ideaIdx}" title="Reset status &amp; cek ulang" aria-label="Reset status">↺</button>`
               : ''
@@ -5606,6 +5747,13 @@ function bindEvents() {
       return;
     }
 
+    if (action === 'clone') {
+      if (!isAdminMode) return;
+      const item = state.signals[Number(btn.dataset.idx)];
+      if (item) openCloneSignalModal(item);
+      return;
+    }
+
     if (action === 'unarchive') {
       if (!isAdminMode) return;
       const item = state.signals[Number(btn.dataset.idx)];
@@ -6214,6 +6362,9 @@ function bindEvents() {
         StartDate: todayStr,
         createdAt: Date.now(),
         Period: period || `Mulai ${ymdToDmy(todayStr)}`,
+        PostTradeNote: '',
+        auditLog: [],
+        ...(state.clonedFromId ? { clonedFrom: state.clonedFromId } : {}),
         ActionURL: ''
       };
 

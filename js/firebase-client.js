@@ -241,7 +241,9 @@ function toSignalDoc(raw, existing = null) {
     LogoURL: resolvedLogo,
     // Pertahankan teks Analysis apa adanya (termasuk newline & awalan simbol)
     Analysis: base.Analysis === null || base.Analysis === undefined ? '' : String(base.Analysis),
+    PostTradeNote: base.PostTradeNote === null || base.PostTradeNote === undefined ? '' : String(base.PostTradeNote),
     ActionURL: toStringOrEmpty(base.ActionURL).trim(),
+    auditLog: Array.isArray(base.auditLog) ? base.auditLog.slice(-MAX_AUDIT_LOG_ENTRIES) : [],
     updatedAt: Date.now()
   };
 
@@ -345,7 +347,9 @@ function mapDocToAppSignal(docId, rawData) {
     HitAt: toNumOrNull(d.HitAt),
     LogoURL: resolvedLogo,
     Analysis: d.Analysis === null || d.Analysis === undefined ? '' : String(d.Analysis),
+    PostTradeNote: d.PostTradeNote === null || d.PostTradeNote === undefined ? '' : String(d.PostTradeNote),
     ActionURL: toStringOrEmpty(d.ActionURL),
+    auditLog: Array.isArray(d.auditLog) ? d.auditLog : [],
     updatedAt: toNumOrNull(d.updatedAt)
   };
 
@@ -480,6 +484,62 @@ export async function signOutFirebaseAdmin() {
   }
 }
 
+const MAX_AUDIT_LOG_ENTRIES = 25;
+const AUDIT_TRACKED_FIELDS = [
+  'Entry', 'Buy2', 'Buy3', 'TP', 'TP2', 'TP3', 'SL',
+  'Status', 'Tab', 'StatusLocked', 'AutoBEP', 'Period',
+  'Analysis', 'PostTradeNote'
+];
+
+function maskEmailForAudit(email) {
+  const raw = String(email || '').trim();
+  if (!raw || !raw.includes('@')) return raw || 'admin';
+  const [local, domain] = raw.split('@');
+  const visible = local.slice(0, Math.min(2, local.length));
+  return `${visible}***@${domain}`;
+}
+
+function normalizeAuditVal(v) {
+  if (typeof v === 'boolean') return v;
+  if (v === null || v === undefined) return '';
+  return String(v).trim();
+}
+
+function diffSignalFields(prevDoc, nextDoc) {
+  const prev = prevDoc || {};
+  const next = nextDoc || {};
+  const changes = [];
+  for (const field of AUDIT_TRACKED_FIELDS) {
+    const a = normalizeAuditVal(prev[field]);
+    const b = normalizeAuditVal(next[field]);
+    if (a !== b) {
+      changes.push({ field, from: a, to: b });
+    }
+  }
+  return changes;
+}
+
+function buildAuditEntry({ action, user, changes = [], clonedFrom = '', at = Date.now() }) {
+  const entry = {
+    at,
+    byUid: user?.uid || '',
+    by: maskEmailForAudit(user?.email),
+    action: String(action || 'update'),
+    changes: Array.isArray(changes) ? changes : []
+  };
+  if (clonedFrom) entry.clonedFrom = String(clonedFrom);
+  return entry;
+}
+
+function appendAuditLog(existingLog, entry) {
+  const list = Array.isArray(existingLog) ? existingLog.slice() : [];
+  if (entry) list.push(entry);
+  if (list.length > MAX_AUDIT_LOG_ENTRIES) {
+    return list.slice(list.length - MAX_AUDIT_LOG_ENTRIES);
+  }
+  return list;
+}
+
 function isClosedStatus(status) {
   const s = normalizeSignalStatus(status);
   return s === 'Target Archived' || s === 'Hit Stoploss';
@@ -508,6 +568,14 @@ export async function postFirestoreAction(payload) {
     if (action === 'add') {
       const docId = sanitizeFirestoreDocId(payload.id);
       const sigDoc = toSignalDoc({ ...payload, id: docId });
+      const clonedFrom = toStringOrEmpty(payload.clonedFrom).trim();
+      const createEntry = buildAuditEntry({
+        action: clonedFrom ? 'clone' : 'create',
+        user,
+        changes: [],
+        clonedFrom
+      });
+      sigDoc.auditLog = appendAuditLog([], createEntry);
       const ops = [{ type: 'set', ref: fs.doc(db, sigCol, docId), data: sigDoc }];
       let recapAction = '';
       if (isClosedStatus(sigDoc.Status)) {
@@ -537,6 +605,10 @@ export async function postFirestoreAction(payload) {
       if (payload.clearPeriod) {
         sigDoc.Period = '';
       }
+      const changes = diffSignalFields(existing, sigDoc);
+      sigDoc.auditLog = changes.length > 0
+        ? appendAuditLog(existing?.auditLog, buildAuditEntry({ action: 'update', user, changes }))
+        : appendAuditLog(existing?.auditLog, null);
       const ops = [{ type: 'set', ref: sigRef, data: sigDoc }];
       let recapAction = '';
       if (isClosedStatus(sigDoc.Status)) {
@@ -572,21 +644,34 @@ export async function postFirestoreAction(payload) {
 
     if (action === 'reopen') {
       const docId = sanitizeFirestoreDocId(payload.id);
+      const sigRef = fs.doc(db, sigCol, docId);
+      const snap = await fs.getDoc(sigRef);
+      const existing = snap.exists() ? snap.data() : null;
+      const nextPatch = {
+        Tab: 'Active',
+        Status: 'Ongoing',
+        HitReason: '',
+        HitTargetLabel: '',
+        TargetLevel: '',
+        HitPrice: '',
+        EffectiveAvg: '',
+        HitAt: null,
+        updatedAt: Date.now()
+      };
+      const changes = diffSignalFields(existing, { ...(existing || {}), ...nextPatch });
+      nextPatch.auditLog = appendAuditLog(
+        existing?.auditLog,
+        buildAuditEntry({
+          action: 'reopen',
+          user,
+          changes: changes.length > 0 ? changes : [{ field: 'Status', from: existing?.Status || '', to: 'Ongoing' }]
+        })
+      );
       await commitBatchOps(db, fs, [
         {
           type: 'set',
-          ref: fs.doc(db, sigCol, docId),
-          data: {
-            Tab: 'Active',
-            Status: 'Ongoing',
-            HitReason: '',
-            HitTargetLabel: '',
-            TargetLevel: '',
-            HitPrice: '',
-            EffectiveAvg: '',
-            HitAt: null,
-            updatedAt: Date.now()
-          },
+          ref: sigRef,
+          data: nextPatch,
           opts: { merge: true }
         },
         { type: 'delete', ref: fs.doc(db, recapCol, docId) }
@@ -649,6 +734,11 @@ export async function postFirestoreAction(payload) {
           HitAt: hitAtMs
         };
         if (!alreadyClosedSame) {
+          const hitChanges = diffSignalFields(existing, mergedForRecap);
+          const nextAuditLog = appendAuditLog(
+            existing?.auditLog,
+            buildAuditEntry({ action: 'auto_hit', user, changes: hitChanges })
+          );
           ops.push({
             type: 'set',
             ref: sigRef,
@@ -661,6 +751,7 @@ export async function postFirestoreAction(payload) {
               HitPrice: hitPriceVal,
               EffectiveAvg: effectiveAvgVal,
               HitAt: hitAtMs,
+              auditLog: nextAuditLog,
               updatedAt: Date.now()
             },
             opts: { merge: true }
