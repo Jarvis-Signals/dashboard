@@ -1921,7 +1921,7 @@ function syncPeriodInputs(fallbackText = '') {
 }
 
 function openAddSignalModal() {
-  if (!isAdminMode || !dom.addSignalModal) return;
+  if (!canUseAddSignalModal || !dom.addSignalModal) return;
   state.editingSignalId = null;
   state.clonedFromId = null;
   hideAuditLogPanel();
@@ -1951,7 +1951,8 @@ function openAddSignalModal() {
 }
 
 function openEditSignalModal(item) {
-  if (!isAdminMode || !dom.addSignalModal || !item) return;
+  if (!canUseAddSignalModal || !dom.addSignalModal || !item) return;
+  if (!isAdminMode && !item.isUserLocal) return;
   state.editingSignalId = item.id;
   state.clonedFromId = null;
   dom.addSignalForm?.reset();
@@ -7886,7 +7887,7 @@ function bindEvents() {
   }
 
   // Tambah sinyal custom (khusus dashboard admin)
-  if (isAdminMode && dom.addSignalBtn && dom.addSignalModal && dom.addSignalForm) {
+  if (canUseAddSignalModal && dom.addSignalBtn && dom.addSignalModal && dom.addSignalForm) {
     dom.addSignalBtn.addEventListener('click', openAddSignalModal);
     dom.closeAddSignalBtn?.addEventListener('click', closeAddSignalModal);
     dom.cancelAddSignalBtn?.addEventListener('click', closeAddSignalModal);
