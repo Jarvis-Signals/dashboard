@@ -66,7 +66,9 @@ export const CONFIG = {
 
   // Kontrol akses UI: false = tampilan user (sembunyikan & hapus fitur Buat Target Sinyal)
   // Ubah ke true hanya pada deploy dashboard admin
-  ADMIN_MODE: true
+  ADMIN_MODE: true,
+  // Khusus build user (ADMIN_MODE: false): izinkan tambah/edit/hapus sinyal pribadi di localStorage
+  ALLOW_USER_LOCAL_CUSTOM_SIGNALS: false
 };
 
 export const STORAGE_KEYS = {
