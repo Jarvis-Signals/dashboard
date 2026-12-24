@@ -1811,6 +1811,15 @@ function applyAdminMode() {
 // ========================================================
 // Modals: Tambah Sinyal & Disclaimer
 // ========================================================
+function syncStatusLockUI() {
+  const lockEl = document.getElementById('inputStatusLocked');
+  const badgeEl = document.getElementById('statusLockBadge');
+  if (!lockEl) return; syncStatusLockUI();
+  const locked = Boolean(lockEl.checked);
+  lockEl.setAttribute('aria-checked', String(locked));
+  if (badgeEl) badgeEl.textContent = locked ? 'Terkunci' : 'Otomatis';
+}
+
 function syncAutoBepAvailability() {
   const bepEl = document.getElementById('inputAutoBEP');
   const wrap = document.getElementById('autoBepCheckWrap');
@@ -1939,7 +1948,7 @@ function openAddSignalModal() {
   if (statusEl) statusEl.value = 'Ongoing';
   const lockEl = document.getElementById('inputStatusLocked');
   if (lockEl) lockEl.checked = false;
-  const autoBepEl = document.getElementById('inputAutoBEP');
+  const autoBepEl = document.getElementById('inputAutoBEP'); syncStatusLockUI();
   if (autoBepEl) autoBepEl.checked = false;
   syncAutoBepAvailability();
   const hiddenPeriodEl = document.getElementById('inputPeriod');
@@ -1980,7 +1989,7 @@ function openEditSignalModal(item) {
   const lockEl = document.getElementById('inputStatusLocked');
   if (lockEl) lockEl.checked = Boolean(item.StatusLocked);
 
-  const hasBuy2 = Boolean(item.Buy2 && String(item.Buy2).trim() !== '');
+  const hasBuy2 = Boolean(item.Buy2 && String(item.Buy2).trim() !== ''); syncStatusLockUI();
   const hasBuy3 = Boolean(item.Buy3 && String(item.Buy3).trim() !== '');
   setExtraBuyRowVisible(2, hasBuy2);
   setExtraBuyRowVisible(3, hasBuy3);
@@ -2107,7 +2116,7 @@ function openCloneSignalModal(item) {
   const lockEl = document.getElementById('inputStatusLocked');
   if (lockEl) lockEl.checked = false;
 
-  const hasBuy2 = Boolean(item.Buy2 && String(item.Buy2).trim() !== '');
+  const hasBuy2 = Boolean(item.Buy2 && String(item.Buy2).trim() !== ''); syncStatusLockUI();
   const hasBuy3 = Boolean(item.Buy3 && String(item.Buy3).trim() !== '');
   setExtraBuyRowVisible(2, hasBuy2);
   setExtraBuyRowVisible(3, hasBuy3);
@@ -8390,6 +8399,7 @@ function bindEvents() {
     });
   }
 
+  document.getElementById('inputStatusLocked')?.addEventListener('change', syncStatusLockUI);
   // Export / Import JSON backup sinyal pribadi (khusus user)
   if (canManageLocalUserSignals && dom.exportUserLocalJsonBtn) {
     dom.exportUserLocalJsonBtn.addEventListener('click', () => exportUserLocalSignalsJson());

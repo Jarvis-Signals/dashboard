@@ -370,9 +370,27 @@
           <small id="periodPreview" class="period-preview" aria-live="polite">Format: 22/12/2026 - 25/12/2026</small>
         </div>
 
-        <label class="status-lock-check">
-          <input type="checkbox" id="inputStatusLocked" name="statusLocked" />
-          <span>Kunci status manual (jangan ubah otomatis oleh harga TP/SL)</span>
+        <label class="status-lock-card" for="inputStatusLocked">
+          <span class="status-lock-copy">
+            <span class="status-lock-title-row">
+              <span class="status-lock-title">Kunci Status Manual</span>
+              <span class="status-lock-pill" id="statusLockBadge">Otomatis</span>
+            </span>
+            <span class="status-lock-desc">
+              Jangan ubah otomatis oleh harga TP/SL atau sinkronisasi rekap.
+            </span>
+          </span>
+          <span class="status-lock-control">
+            <input
+              type="checkbox"
+              id="inputStatusLocked"
+              name="statusLocked"
+              class="status-lock-switch"
+              role="switch"
+              aria-checked="false"
+              aria-describedby="statusLockBadge"
+            />
+          </span>
         </label>
 
         <label class="status-lock-check auto-bep-check" id="autoBepCheckWrap">
