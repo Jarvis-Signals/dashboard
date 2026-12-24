@@ -2854,7 +2854,16 @@ const SHEET_HEADER_ALIASES = {
   autoBep: ['autobep', 'auto_bep', 'auto bep', 'trailing bep', 'bep'],
   logoUrl: ['logourl', 'logo', 'logo_url', 'logo url'],
   analysis: ['analysis', 'analisis', 'note', 'catatan', 'keterangan'],
-  actionUrl: ['actionurl', 'action_url', 'action url', 'buyurl', 'buy_url', 'link', 'url']
+  actionUrl: ['actionurl', 'action_url', 'action url', 'buyurl', 'buy_url', 'link', 'url'],
+  effectiveAvg: ['effectiveavg', 'effective_avg', 'effective avg'],
+  targetLevel: ['targetlevel', 'target_level', 'target level'],
+  hitTargetLabel: ['hittargetlabel', 'hit_target_label', 'hit target label'],
+  hitPrice: ['hitprice', 'hit_price', 'hit price'],
+  hitReason: ['hitreason', 'hit_reason', 'hit reason'],
+  hitAt: ['hitat', 'hit_at', 'hit at'],
+  postTradeNote: ['posttradenote', 'post_trade_note', 'post trade note'],
+  createdAtMs: ['createdat'],
+  updatedAtMs: ['updatedat']
 };
 
 export function hasSignalHeader(headerRow) {
@@ -2870,7 +2879,8 @@ export function hasSignalHeader(headerRow) {
   return hasIdentifier && hasPlanCol;
 }
 
-export function normalizeRows(rows) {
+export function normalizeRows(rows, options = {}) {
+  const preserveIds = Boolean(options && options.preserveIds);
   if (!Array.isArray(rows) || rows.length < 2 || !hasSignalHeader(rows[0])) return [];
   const headers = rows[0].map(normalizeSheetHeader);
 
@@ -2902,7 +2912,7 @@ export function normalizeRows(rows) {
 
     const symKey = (rawYahoo || ticker).toUpperCase().replace(/\s+/g, '');
     const baseId = explicitId
-      ? `sheet_id_${explicitId}`
+      ? (preserveIds ? explicitId : `sheet_id_${explicitId}`)
       : `sheet_${symKey}|${normalizePriceKey(entry)}|${normalizePriceKey(tp)}|${normalizePriceKey(sl)}|${normalizeStartDateKey(startDate)}`;
 
     const seenCount = (usedIds.get(baseId) || 0) + 1;
@@ -2918,7 +2928,7 @@ export function normalizeRows(rows) {
       LogoURL: rawLogo
     }).src;
 
-    normalized.push({
+    const item = {
       id,
       isFromSheet: true,
       Tab: getVal(cols, SHEET_HEADER_ALIASES.tab) || 'Active',
@@ -2946,7 +2956,39 @@ export function normalizeRows(rows) {
       LogoURL: resolvedLogo,
       Analysis: getVal(cols, SHEET_HEADER_ALIASES.analysis),
       ActionURL: getVal(cols, SHEET_HEADER_ALIASES.actionUrl)
-    });
+    };
+
+    if (preserveIds) {
+      const effAvg = getVal(cols, SHEET_HEADER_ALIASES.effectiveAvg);
+      const tgtLvl = getVal(cols, SHEET_HEADER_ALIASES.targetLevel);
+      const hitLbl = getVal(cols, SHEET_HEADER_ALIASES.hitTargetLabel);
+      const hitPr = getVal(cols, SHEET_HEADER_ALIASES.hitPrice);
+      const hitRsn = getVal(cols, SHEET_HEADER_ALIASES.hitReason);
+      const hitAtRaw = getVal(cols, SHEET_HEADER_ALIASES.hitAt);
+      const postNote = getVal(cols, SHEET_HEADER_ALIASES.postTradeNote);
+      const createdRaw = getVal(cols, SHEET_HEADER_ALIASES.createdAtMs);
+      const updatedRaw = getVal(cols, SHEET_HEADER_ALIASES.updatedAtMs);
+      if (effAvg) item.EffectiveAvg = effAvg;
+      if (tgtLvl) item.TargetLevel = tgtLvl;
+      if (hitLbl) item.HitTargetLabel = hitLbl;
+      if (hitPr) item.HitPrice = hitPr;
+      if (hitRsn) item.HitReason = hitRsn;
+      if (hitAtRaw) {
+        const hitNum = Number(hitAtRaw);
+        item.HitAt = Number.isFinite(hitNum) && hitNum > 0 ? hitNum : null;
+      }
+      if (postNote) item.PostTradeNote = postNote;
+      if (createdRaw) {
+        const createdNum = Number(createdRaw);
+        if (Number.isFinite(createdNum) && createdNum > 0) item.createdAt = createdNum;
+      }
+      if (updatedRaw) {
+        const updatedNum = Number(updatedRaw);
+        if (Number.isFinite(updatedNum) && updatedNum > 0) item.updatedAt = updatedNum;
+      }
+    }
+
+    normalized.push(item);
   }
 
   return normalized;

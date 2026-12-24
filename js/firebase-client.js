@@ -2,7 +2,11 @@ import { CONFIG } from './config.js';
 import {
   normalizeSignalStatus,
   parsePrice,
-  resolveTickerLogo
+  resolveTickerLogo,
+  parseCSV,
+  hasSignalHeader,
+  normalizeSheetHeader,
+  normalizeRows
 } from './utils.js';
 
 const DEFAULT_SDK_VERSION = '10.14.1';
@@ -928,4 +932,545 @@ export function downloadRowsAsCsv(rows, columns, filename) {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
   return safeRows.length;
+}
+
+const BACKUP_FORMAT_VERSION = 'v33';
+
+function stripClientSignalFlags(row) {
+  if (!row || typeof row !== 'object') return row;
+  const copy = { ...row };
+  delete copy.isFromSheet;
+  delete copy.isFromFirestore;
+  delete copy.isCustom;
+  delete copy._sheetOrig;
+  return copy;
+}
+
+function resolveAuditActor(actor, fallbackUser) {
+  if (actor && typeof actor === 'object') {
+    return {
+      uid: String(actor.uid || fallbackUser?.uid || ''),
+      email: String(actor.email || fallbackUser?.email || '')
+    };
+  }
+  const actorStr = typeof actor === 'string' ? actor.trim() : '';
+  return {
+    uid: String(fallbackUser?.uid || ''),
+    email: actorStr || String(fallbackUser?.email || '')
+  };
+}
+
+function buildDeterministicImportId(row, idx = 0) {
+  const explicit = toStringOrEmpty(row?.id).trim();
+  if (explicit) return sanitizeFirestoreDocId(explicit);
+  const sym = (toStringOrEmpty(row?.YahooSymbol) || toStringOrEmpty(row?.Ticker)).trim().toUpperCase().replace(/\s+/g, '');
+  const entry = toStringOrEmpty(row?.Entry).trim();
+  const tp = toStringOrEmpty(row?.TP).trim();
+  const sl = toStringOrEmpty(row?.SL).trim();
+  const sd = toStringOrEmpty(row?.StartDate).trim();
+  return sanitizeFirestoreDocId(`import_${sym || 'SIG'}|${entry}|${tp}|${sl}|${sd}|${idx}`);
+}
+
+export function parseSignalsCsvForImport(csvText) {
+  const rawText = String(csvText ?? '').replace(/^\uFEFF/, '');
+  if (!rawText.trim()) {
+    return { ok: false, error: 'File CSV kosong.', signals: [], invalidRows: [], warnings: [], totalDataRows: 0 };
+  }
+
+  const parsedRows = parseCSV(rawText);
+  if (parsedRows.length === 0 || !hasSignalHeader(parsedRows[0])) {
+    return {
+      ok: false,
+      error: 'Header CSV tidak dikenali. Wajib memiliki kolom Ticker/YahooSymbol serta minimal Entry/TP/SL/Status.',
+      signals: [],
+      invalidRows: [],
+      warnings: [],
+      totalDataRows: Math.max(0, parsedRows.length - 1)
+    };
+  }
+
+  const headerRow = parsedRows[0];
+  const headers = headerRow.map(normalizeSheetHeader);
+  const getColVal = (arr, aliases) => {
+    for (const name of aliases) {
+      const idx = headers.indexOf(name);
+      if (idx !== -1 && arr[idx] !== undefined) return String(arr[idx]).trim();
+    }
+    return '';
+  };
+
+  const validRawRows = [];
+  const invalidRows = [];
+  const warnings = [];
+  const seenExplicitIds = new Set();
+
+  for (let i = 1; i < parsedRows.length; i++) {
+    const cols = parsedRows[i];
+    const rowNum = i + 1; // 1-indexed baris data CSV (header = baris 1)
+    if (!Array.isArray(cols) || !cols.some((c) => String(c || '').trim() !== '')) continue;
+
+    const ticker = getColVal(cols, ['ticker', 'emiten', 'kode', 'kode saham', 'stock']);
+    const yahoo = getColVal(cols, ['yahoosymbol', 'yahoo_symbol', 'yahoo symbol', 'symbol', 'simbol', 'tvsymbol']);
+    if (!ticker && !yahoo) {
+      invalidRows.push({ row: rowNum, reason: 'Ticker dan YahooSymbol kosong' });
+      continue;
+    }
+
+    const entryRaw = getColVal(cols, ['entry', 'buy', 'buy1', 'buy 1', 'buy_1', 'entry1', 'entry 1', 'entry price', 'entry_price', 'harga beli', 'buy area']);
+    const tpRaw = getColVal(cols, ['tp', 'take profit', 'takeprofit', 'take_profit', 'target', 'target price', 'target_price', 'tp1', 'tp 1', 'target 1']);
+    const slRaw = getColVal(cols, ['sl', 'stop loss', 'stoploss', 'stop_loss', 'cut loss', 'cutloss']);
+
+    if (entryRaw && !Number.isFinite(parsePrice(entryRaw))) {
+      invalidRows.push({ row: rowNum, reason: `Nilai Entry tidak valid ("${entryRaw}")` });
+      continue;
+    }
+    if (tpRaw && !Number.isFinite(parsePrice(tpRaw))) {
+      invalidRows.push({ row: rowNum, reason: `Nilai TP tidak valid ("${tpRaw}")` });
+      continue;
+    }
+    if (slRaw && !Number.isFinite(parsePrice(slRaw))) {
+      invalidRows.push({ row: rowNum, reason: `Nilai SL tidak valid ("${slRaw}")` });
+      continue;
+    }
+
+    const explicitId = getColVal(cols, ['id', 'signal_id', 'signal id', 'signalid', 'kode sinyal']);
+    if (explicitId) {
+      const sanId = sanitizeFirestoreDocId(explicitId);
+      if (seenExplicitIds.has(sanId)) {
+        warnings.push(`Baris ${rowNum}: ID duplikat "${explicitId}" akan diberi akhiran #n`);
+      } else {
+        seenExplicitIds.add(sanId);
+      }
+    }
+
+    validRawRows.push(cols);
+  }
+
+  if (validRawRows.length === 0) {
+    return {
+      ok: false,
+      error: 'Tidak ada baris sinyal valid di dalam file CSV.',
+      signals: [],
+      invalidRows,
+      warnings,
+      totalDataRows: parsedRows.length - 1
+    };
+  }
+
+  const normalized = normalizeRows([headerRow, ...validRawRows], { preserveIds: true }).map((item, idx) => ({
+    ...stripClientSignalFlags(item),
+    id: buildDeterministicImportId(item, idx)
+  }));
+
+  return {
+    ok: true,
+    signals: normalized,
+    invalidRows,
+    warnings,
+    totalDataRows: parsedRows.length - 1
+  };
+}
+
+export function validateJsonBackupForImport(parsed) {
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { ok: false, error: 'Struktur JSON tidak valid (harus berupa objek dengan array "signals").' };
+  }
+  if (!Array.isArray(parsed.signals)) {
+    return { ok: false, error: 'File JSON tidak memiliki array "signals" yang valid.' };
+  }
+  if (parsed.recap !== undefined && !Array.isArray(parsed.recap)) {
+    return { ok: false, error: 'Properti "recap" pada file JSON harus berupa array.' };
+  }
+
+  const validSignals = [];
+  const invalidRows = [];
+  const warnings = [];
+  const seenSigIds = new Set();
+
+  for (let i = 0; i < parsed.signals.length; i++) {
+    const raw = parsed.signals[i];
+    const rowNum = i + 1;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      invalidRows.push({ row: rowNum, reason: 'Entri signals bukan objek' });
+      continue;
+    }
+    const ticker = toStringOrEmpty(raw.Ticker).trim();
+    const yahoo = toStringOrEmpty(raw.YahooSymbol).trim();
+    if (!ticker && !yahoo) {
+      invalidRows.push({ row: rowNum, reason: 'Ticker dan YahooSymbol kosong' });
+      continue;
+    }
+    const entryRaw = toStringOrEmpty(raw.Entry).trim();
+    const tpRaw = toStringOrEmpty(raw.TP).trim();
+    const slRaw = toStringOrEmpty(raw.SL).trim();
+    if (entryRaw && !Number.isFinite(parsePrice(entryRaw))) {
+      invalidRows.push({ row: rowNum, reason: `Nilai Entry tidak valid ("${entryRaw}")` });
+      continue;
+    }
+    if (tpRaw && !Number.isFinite(parsePrice(tpRaw))) {
+      invalidRows.push({ row: rowNum, reason: `Nilai TP tidak valid ("${tpRaw}")` });
+      continue;
+    }
+    if (slRaw && !Number.isFinite(parsePrice(slRaw))) {
+      invalidRows.push({ row: rowNum, reason: `Nilai SL tidak valid ("${slRaw}")` });
+      continue;
+    }
+
+    const docId = buildDeterministicImportId(raw, i);
+    if (seenSigIds.has(docId)) {
+      warnings.push(`signals[${i}]: ID duplikat "${docId}" (data terakhir akan dipakai)`);
+    }
+    seenSigIds.add(docId);
+
+    validSignals.push({
+      ...stripClientSignalFlags(raw),
+      id: docId
+    });
+  }
+
+  if (validSignals.length === 0) {
+    return {
+      ok: false,
+      error: 'Tidak ada dokumen valid di dalam array "signals".',
+      signals: [],
+      recap: null,
+      invalidRows,
+      warnings
+    };
+  }
+
+  let validRecap = null;
+  if (Array.isArray(parsed.recap)) {
+    validRecap = [];
+    for (let i = 0; i < parsed.recap.length; i++) {
+      const r = parsed.recap[i];
+      if (!r || typeof r !== 'object' || Array.isArray(r)) {
+        warnings.push(`recap[${i}]: dilewati karena bukan objek`);
+        continue;
+      }
+      const rid = toStringOrEmpty(r.id).trim();
+      const rt = toStringOrEmpty(r.Ticker).trim();
+      const ry = toStringOrEmpty(r.YahooSymbol).trim();
+      if (!rid && !rt && !ry) {
+        warnings.push(`recap[${i}]: dilewati karena id/Ticker kosong`);
+        continue;
+      }
+      validRecap.push({
+        ...stripClientSignalFlags(r),
+        id: buildDeterministicImportId(r, i)
+      });
+    }
+  }
+
+  return {
+    ok: true,
+    meta: parsed.meta && typeof parsed.meta === 'object' ? parsed.meta : null,
+    signals: validSignals,
+    recap: validRecap,
+    hasExplicitRecap: Array.isArray(parsed.recap),
+    invalidRows,
+    warnings
+  };
+}
+
+export function downloadJsonBackup(signalsRows, recapRows, filename) {
+  const safeSignals = Array.isArray(signalsRows) ? signalsRows.map(stripClientSignalFlags) : [];
+  const safeRecap = Array.isArray(recapRows) ? recapRows.map(stripClientSignalFlags) : [];
+  const payload = {
+    meta: {
+      version: BACKUP_FORMAT_VERSION,
+      exportedAt: new Date().toISOString(),
+      projectId: String(CONFIG.FIREBASE_CONFIG?.projectId || '').trim(),
+      signalsCol: getSignalsCollectionName(),
+      recapCol: getRecapCollectionName(),
+      signalsCount: safeSignals.length,
+      recapCount: safeRecap.length
+    },
+    signals: safeSignals,
+    recap: safeRecap
+  };
+
+  const jsonContent = JSON.stringify(payload, null, 2);
+  const blob = new Blob([jsonContent], { type: 'application/json;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename || 'dti-backup.json';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return {
+    signalsCount: safeSignals.length,
+    recapCount: safeRecap.length,
+    meta: payload.meta
+  };
+}
+
+export async function previewRestorePayload(incomingSignals, incomingRecap = null) {
+  if (!isFirebaseBackendActive()) {
+    return { ok: false, error: 'Backend Firebase belum aktif.' };
+  }
+  if (!getCurrentFirebaseUser()) {
+    return { ok: false, authRequired: true, error: 'Silakan login Admin Firebase terlebih dahulu.' };
+  }
+  if (!Array.isArray(incomingSignals) || incomingSignals.length === 0) {
+    return { ok: false, error: 'Tidak ada dokumen signals untuk dipratinjau.' };
+  }
+
+  const sigCol = getSignalsCollectionName();
+  const recapCol = getRecapCollectionName();
+
+  try {
+    const { db, fs } = await loadFirestoreSdk();
+    const [existingSigSnap, existingRecapSnap] = await Promise.all([
+      fs.getDocs(fs.collection(db, sigCol)),
+      fs.getDocs(fs.collection(db, recapCol))
+    ]);
+
+    const existingSigIds = new Set();
+    existingSigSnap.forEach((d) => existingSigIds.add(d.id));
+
+    const existingRecapIds = new Set();
+    existingRecapSnap.forEach((d) => existingRecapIds.add(d.id));
+
+    const incomingSigIds = new Set();
+    const derivedClosedIds = new Set();
+    for (let i = 0; i < incomingSignals.length; i++) {
+      const row = incomingSignals[i];
+      if (!row || (!row.Ticker && !row.YahooSymbol)) continue;
+      const id = buildDeterministicImportId(row, i);
+      incomingSigIds.add(id);
+      if (isClosedStatus(row.Status)) {
+        derivedClosedIds.add(id);
+      }
+    }
+
+    let newCount = 0;
+    let updateCount = 0;
+    for (const id of incomingSigIds) {
+      if (existingSigIds.has(id)) updateCount++;
+      else newCount++;
+    }
+
+    let deleteCount = 0;
+    for (const id of existingSigIds) {
+      if (!incomingSigIds.has(id)) deleteCount++;
+    }
+
+    const hasExplicitRecap = Array.isArray(incomingRecap);
+    const targetRecapIds = new Set();
+    if (hasExplicitRecap) {
+      for (let i = 0; i < incomingRecap.length; i++) {
+        const r = incomingRecap[i];
+        if (!r || (!r.id && !r.Ticker && !r.YahooSymbol)) continue;
+        targetRecapIds.add(buildDeterministicImportId(r, i));
+      }
+    } else {
+      for (const id of derivedClosedIds) targetRecapIds.add(id);
+    }
+
+    let recapNewCount = 0;
+    let recapUpdateCount = 0;
+    for (const id of targetRecapIds) {
+      if (existingRecapIds.has(id)) recapUpdateCount++;
+      else recapNewCount++;
+    }
+
+    let recapDeleteCount = 0;
+    for (const id of existingRecapIds) {
+      if (!targetRecapIds.has(id)) recapDeleteCount++;
+    }
+
+    return {
+      ok: true,
+      signalsCol: sigCol,
+      recapCol,
+      existingSignalsCount: existingSigIds.size,
+      existingRecapCount: existingRecapIds.size,
+      incomingSignalsCount: incomingSigIds.size,
+      incomingRecapCount: targetRecapIds.size,
+      hasExplicitRecap,
+      newCount,
+      updateCount,
+      deleteCount,
+      recapNewCount,
+      recapUpdateCount,
+      recapDeleteCount
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      code: err?.code || '',
+      error: getFirebaseErrorMessage(err, 'Gagal membaca dokumen Firestore untuk pratinjau')
+    };
+  }
+}
+
+export async function commitRestoreBatch({ signals, recap = null, mode = 'merge', actor = null } = {}) {
+  if (!isFirebaseBackendActive()) {
+    return { ok: false, error: 'Backend Firebase belum aktif.' };
+  }
+  const user = getCurrentFirebaseUser();
+  if (!user) {
+    return { ok: false, authRequired: true, error: 'Silakan login Admin Firebase terlebih dahulu.' };
+  }
+  if (!Array.isArray(signals) || signals.length === 0) {
+    return { ok: false, error: 'Data signals kosong; import dibatalkan demi keamanan.' };
+  }
+
+  const writeMode = String(mode || 'merge').trim().toLowerCase() === 'replace' ? 'replace' : 'merge';
+  const sigCol = getSignalsCollectionName();
+  const recapCol = getRecapCollectionName();
+  const auditUser = resolveAuditActor(actor, user);
+  const nowMs = Date.now();
+  const hasExplicitRecap = Array.isArray(recap);
+
+  try {
+    const { db, fs } = await loadFirestoreSdk();
+    const [existingSigSnap, existingRecapSnap] = await Promise.all([
+      fs.getDocs(fs.collection(db, sigCol)),
+      fs.getDocs(fs.collection(db, recapCol))
+    ]);
+
+    const existingSigMap = new Map();
+    existingSigSnap.forEach((d) => existingSigMap.set(d.id, d.data()));
+
+    const existingRecapMap = new Map();
+    existingRecapSnap.forEach((d) => existingRecapMap.set(d.id, d.data()));
+
+    // Deduplikasi berdasarkan docId (entri terakhir menang)
+    const incomingSigMap = new Map();
+    for (let i = 0; i < signals.length; i++) {
+      const row = signals[i];
+      if (!row || (!row.Ticker && !row.YahooSymbol)) continue;
+      const docId = buildDeterministicImportId(row, i);
+      incomingSigMap.set(docId, row);
+    }
+
+    if (incomingSigMap.size === 0) {
+      return { ok: false, error: 'Tidak ada dokumen signals valid untuk ditulis.' };
+    }
+
+    const ops = [];
+    const writtenSigDocs = new Map();
+    const derivedClosedIds = new Set();
+    let signalsCreated = 0;
+    let signalsUpdated = 0;
+    let signalsDeleted = 0;
+    let recapWritten = 0;
+    let recapDeleted = 0;
+
+    for (const [docId, rawRow] of incomingSigMap.entries()) {
+      const existing = existingSigMap.get(docId) || null;
+      const sigDoc = toSignalDoc({ ...rawRow, id: docId }, existing);
+      const baseAuditLog = Array.isArray(rawRow.auditLog) && rawRow.auditLog.length > 0
+        ? rawRow.auditLog
+        : existing?.auditLog;
+      const changes = existing ? diffSignalFields(existing, sigDoc) : [];
+      sigDoc.auditLog = appendAuditLog(
+        baseAuditLog,
+        buildAuditEntry({ action: 'import_restore', user: auditUser, changes, at: nowMs })
+      );
+      sigDoc.updatedAt = nowMs;
+
+      ops.push({ type: 'set', ref: fs.doc(db, sigCol, docId), data: sigDoc });
+      writtenSigDocs.set(docId, { sigDoc, rawRow });
+
+      if (existing) signalsUpdated++;
+      else signalsCreated++;
+
+      if (isClosedStatus(sigDoc.Status)) {
+        derivedClosedIds.add(docId);
+      }
+    }
+
+    const targetRecapIds = new Set();
+    if (hasExplicitRecap) {
+      const incomingRecapMap = new Map();
+      for (let i = 0; i < recap.length; i++) {
+        const r = recap[i];
+        if (!r || (!r.id && !r.Ticker && !r.YahooSymbol)) continue;
+        const docId = buildDeterministicImportId(r, i);
+        incomingRecapMap.set(docId, r);
+      }
+
+      for (const [docId, rawRecap] of incomingRecapMap.entries()) {
+        const existingRecap = existingRecapMap.get(docId) || null;
+        const baseRecapLog = Array.isArray(rawRecap.auditLog) && rawRecap.auditLog.length > 0
+          ? rawRecap.auditLog
+          : existingRecap?.auditLog;
+        const recapDoc = {
+          ...stripClientSignalFlags(rawRecap),
+          id: docId,
+          updatedAt: nowMs,
+          auditLog: appendAuditLog(
+            baseRecapLog,
+            buildAuditEntry({ action: 'import_restore', user: auditUser, changes: [], at: nowMs })
+          )
+        };
+        ops.push({ type: 'set', ref: fs.doc(db, recapCol, docId), data: recapDoc });
+        targetRecapIds.add(docId);
+        recapWritten++;
+      }
+    } else {
+      for (const [docId, { sigDoc, rawRow }] of writtenSigDocs.entries()) {
+        if (isClosedStatus(sigDoc.Status)) {
+          const existingRecap = existingRecapMap.get(docId) || null;
+          const recapDoc = toRecapDoc(sigDoc, { ...(existingRecap || {}), ...rawRow });
+          recapDoc.updatedAt = nowMs;
+          recapDoc.auditLog = appendAuditLog(
+            existingRecap?.auditLog,
+            buildAuditEntry({ action: 'import_restore', user: auditUser, changes: [], at: nowMs })
+          );
+          ops.push({ type: 'set', ref: fs.doc(db, recapCol, docId), data: recapDoc });
+          targetRecapIds.add(docId);
+          recapWritten++;
+        } else if (existingRecapMap.has(docId)) {
+          // Jika sinyal di-import ulang menjadi Ongoing/Hold, bersihkan recap lamanya
+          ops.push({ type: 'delete', ref: fs.doc(db, recapCol, docId) });
+          recapDeleted++;
+        }
+      }
+    }
+
+    if (writeMode === 'replace') {
+      for (const oldSigId of existingSigMap.keys()) {
+        if (!incomingSigMap.has(oldSigId)) {
+          ops.push({ type: 'delete', ref: fs.doc(db, sigCol, oldSigId) });
+          signalsDeleted++;
+        }
+      }
+      for (const oldRecapId of existingRecapMap.keys()) {
+        if (!targetRecapIds.has(oldRecapId)) {
+          ops.push({ type: 'delete', ref: fs.doc(db, recapCol, oldRecapId) });
+          recapDeleted++;
+        }
+      }
+    }
+
+    await commitBatchOps(db, fs, ops);
+
+    return {
+      ok: true,
+      mode: writeMode,
+      signalsCol: sigCol,
+      recapCol,
+      signalsWritten: incomingSigMap.size,
+      signalsCreated,
+      signalsUpdated,
+      signalsDeleted,
+      recapWritten,
+      recapDeleted,
+      totalOps: ops.length,
+      chunks: Math.ceil(ops.length / BATCH_CHUNK_LIMIT)
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      code: err?.code || '',
+      permissionDenied: err?.code === 'permission-denied',
+      error: getFirebaseErrorMessage(err, 'Gagal melakukan restore batch ke Cloud Firestore')
+    };
+  }
 }

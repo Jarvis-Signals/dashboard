@@ -980,3 +980,61 @@
   letter-spacing: 0.01em;
   line-height: 1.2;
 }
+/* ========================================================
+   UI Revamp — Sync Kalkulator Saham with Global Tokens
+   (v32.10)
+   ======================================================== */
+.calc-header-back,
+.calc-mini-btn {
+  background: var(--input-bg);
+  border-color: var(--border-strong);
+  color: var(--text-main);
+}
+
+.calc-input {
+  border-color: var(--input-border);
+  border-radius: var(--radius-sm);
+  background: var(--input-bg);
+  color-scheme: dark;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+}
+
+[data-theme="light"] .calc-input {
+  color-scheme: light;
+}
+
+.calc-input::placeholder {
+  color: var(--input-placeholder);
+  opacity: 1;
+}
+
+.calc-input:focus,
+.calc-input:focus-visible {
+  outline: 2px solid transparent;
+  outline-offset: 0;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+
+.calc-chip {
+  background: var(--input-bg);
+  border-color: var(--border-strong);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .calc-header-back:hover,
+  .calc-mini-btn:hover {
+    border-color: var(--primary);
+    color: var(--primary);
+    background: var(--primary-soft);
+  }
+
+  .calc-input:hover:not(:focus) {
+    border-color: var(--input-border-hover);
+  }
+
+  .calc-chip:hover:not(.active) {
+    border-color: var(--input-border-hover);
+    color: var(--text-main);
+  }
+}

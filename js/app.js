@@ -65,6 +65,11 @@ import {
   migrateRowsToFirestore,
   fetchRecapDocsFromFirestore,
   downloadRowsAsCsv,
+  downloadJsonBackup,
+  parseSignalsCsvForImport,
+  validateJsonBackupForImport,
+  previewRestorePayload,
+  commitRestoreBatch,
   SIGNAL_CSV_COLUMNS,
   RECAP_CSV_COLUMNS
 } from './firebase-client.js';
@@ -224,6 +229,7 @@ const state = {
   shareChartIndicators: loadShareChartIndicators(),
   editingSignalId: null,
   clonedFromId: null,
+  pendingImport: null,
   onlyWatchlist: false,
   demoMode: !isYahooProxyConfigured(),
   loading: false,
@@ -272,6 +278,25 @@ const dom = {
   fbSyncRecapBtn: document.getElementById('fbSyncRecapBtn'),
   fbExportSignalsCsvBtn: document.getElementById('fbExportSignalsCsvBtn'),
   fbExportRecapCsvBtn: document.getElementById('fbExportRecapCsvBtn'),
+  fbExportBackupJsonBtn: document.getElementById('fbExportBackupJsonBtn'),
+  fbImportSignalsCsvBtn: document.getElementById('fbImportSignalsCsvBtn'),
+  fbRestoreBackupJsonBtn: document.getElementById('fbRestoreBackupJsonBtn'),
+  fbImportCsvFile: document.getElementById('fbImportCsvFile'),
+  fbRestoreJsonFile: document.getElementById('fbRestoreJsonFile'),
+  fbImportPreview: document.getElementById('fbImportPreview'),
+  fbImportPreviewTitle: document.getElementById('fbImportPreviewTitle'),
+  fbImportPreviewFile: document.getElementById('fbImportPreviewFile'),
+  fbPreviewValidCount: document.getElementById('fbPreviewValidCount'),
+  fbPreviewNewCount: document.getElementById('fbPreviewNewCount'),
+  fbPreviewUpdateCount: document.getElementById('fbPreviewUpdateCount'),
+  fbPreviewDeleteStat: document.getElementById('fbPreviewDeleteStat'),
+  fbPreviewDeleteCount: document.getElementById('fbPreviewDeleteCount'),
+  fbPreviewRecapInfo: document.getElementById('fbPreviewRecapInfo'),
+  fbPreviewInvalidInfo: document.getElementById('fbPreviewInvalidInfo'),
+  fbReplaceConfirmWrap: document.getElementById('fbReplaceConfirmWrap'),
+  fbReplaceConfirmCheck: document.getElementById('fbReplaceConfirmCheck'),
+  fbConfirmImportBtn: document.getElementById('fbConfirmImportBtn'),
+  fbCancelImportBtn: document.getElementById('fbCancelImportBtn'),
   fbLogoutBtn: document.getElementById('fbLogoutBtn'),
   fbAdminLog: document.getElementById('fbAdminLog'),
   addSignalBtn: document.getElementById('addSignalBtn'),
@@ -1497,6 +1522,11 @@ function updateFirebaseAdminUI() {
       ? 'SHEET_ID kosong di js/config.js'
       : 'Impor seluruh sinyal Google Sheets ke Cloud Firestore';
   }
+  const canBackupOps = fbActive && Boolean(user);
+  if (dom.fbExportBackupJsonBtn) dom.fbExportBackupJsonBtn.disabled = !canBackupOps;
+  if (dom.fbImportSignalsCsvBtn) dom.fbImportSignalsCsvBtn.disabled = !canBackupOps;
+  if (dom.fbRestoreBackupJsonBtn) dom.fbRestoreBackupJsonBtn.disabled = !canBackupOps;
+  if (!user) clearPendingImport();
 }
 
 function openFirebaseAdminModal(initialMsg = '', tone = '') {
@@ -1508,6 +1538,125 @@ function openFirebaseAdminModal(initialMsg = '', tone = '') {
   if (!getCurrentFirebaseUser() && dom.fbEmailInput) {
     setTimeout(() => dom.fbEmailInput?.focus(), 40);
   }
+}
+
+const MAX_IMPORT_FILE_BYTES = 10 * 1024 * 1024; // batas 10 MB di klien
+
+function getSelectedImportMode() {
+  const checked = dom.fbImportPreview?.querySelector('input[name="fbImportMode"]:checked');
+  return checked?.value === 'replace' ? 'replace' : 'merge';
+}
+
+function clearPendingImport() {
+  state.pendingImport = null;
+  if (dom.fbImportCsvFile) dom.fbImportCsvFile.value = '';
+  if (dom.fbRestoreJsonFile) dom.fbRestoreJsonFile.value = '';
+  if (dom.fbReplaceConfirmCheck) dom.fbReplaceConfirmCheck.checked = false;
+  if (dom.fbImportPreview) {
+    dom.fbImportPreview.hidden = true;
+    const mergeRadio = dom.fbImportPreview.querySelector('input[name="fbImportMode"][value="merge"]');
+    if (mergeRadio) mergeRadio.checked = true;
+  }
+  if (dom.fbConfirmImportBtn) {
+    dom.fbConfirmImportBtn.disabled = false;
+    dom.fbConfirmImportBtn.classList.remove('fb-btn--danger-solid');
+    dom.fbConfirmImportBtn.textContent = 'Konfirmasi Import';
+  }
+}
+
+function syncImportPreviewModeUI() {
+  const pending = state.pendingImport;
+  if (!pending || !dom.fbImportPreview) return;
+  const isReplace = getSelectedImportMode() === 'replace';
+  const prev = pending.preview || {};
+
+  if (dom.fbPreviewDeleteStat) dom.fbPreviewDeleteStat.hidden = !isReplace;
+  if (dom.fbPreviewDeleteCount) {
+    const delSig = Number(prev.deleteCount || 0);
+    const delRec = Number(prev.recapDeleteCount || 0);
+    dom.fbPreviewDeleteCount.textContent = delRec > 0 ? `${delSig} sig / ${delRec} rec` : String(delSig);
+  }
+  if (dom.fbReplaceConfirmWrap) dom.fbReplaceConfirmWrap.hidden = !isReplace;
+  if (!isReplace && dom.fbReplaceConfirmCheck) dom.fbReplaceConfirmCheck.checked = false;
+
+  if (dom.fbConfirmImportBtn) {
+    dom.fbConfirmImportBtn.classList.toggle('fb-btn--danger-solid', isReplace);
+    dom.fbConfirmImportBtn.textContent = isReplace ? 'Replace Total & Simpan' : 'Konfirmasi Import';
+    dom.fbConfirmImportBtn.disabled = isReplace ? !dom.fbReplaceConfirmCheck?.checked : false;
+  }
+}
+
+function showImportPreviewPanel(pending) {
+  state.pendingImport = pending;
+  const prev = pending.preview || {};
+  if (dom.fbImportPreviewTitle) {
+    dom.fbImportPreviewTitle.textContent = pending.kind === 'json'
+      ? 'Pratinjau Restore Backup JSON'
+      : 'Pratinjau Import CSV Signals';
+  }
+  if (dom.fbImportPreviewFile) {
+    const metaVer = pending.meta?.version ? ` • ${pending.meta.version}` : '';
+    const metaDate = pending.meta?.exportedAt ? ` • ${String(pending.meta.exportedAt).slice(0, 19).replace('T', ' ')}` : '';
+    dom.fbImportPreviewFile.textContent = `${pending.fileName || '-'}${metaVer}${metaDate}`;
+  }
+  if (dom.fbPreviewValidCount) dom.fbPreviewValidCount.textContent = String(pending.signals.length);
+  if (dom.fbPreviewNewCount) dom.fbPreviewNewCount.textContent = String(prev.newCount ?? 0);
+  if (dom.fbPreviewUpdateCount) dom.fbPreviewUpdateCount.textContent = String(prev.updateCount ?? 0);
+
+  if (dom.fbPreviewRecapInfo) {
+    const recapCount = Number(prev.incomingRecapCount ?? 0);
+    if (pending.kind === 'json') {
+      dom.fbPreviewRecapInfo.hidden = false;
+      dom.fbPreviewRecapInfo.textContent = prev.hasExplicitRecap
+        ? `Recap di backup: ${recapCount} dokumen (${prev.recapNewCount ?? 0} baru, ${prev.recapUpdateCount ?? 0} update${prev.recapDeleteCount ? `, ${prev.recapDeleteCount} berpotensi dihapus jika Replace` : ''}).`
+        : `Recap tidak ada di JSON — ${recapCount} dokumen recap akan dibuat otomatis dari sinyal TP/SL.`;
+    } else if (recapCount > 0) {
+      dom.fbPreviewRecapInfo.hidden = false;
+      dom.fbPreviewRecapInfo.textContent = `${recapCount} sinyal TP/SL pada CSV akan disinkronkan ke koleksi "${prev.recapCol || getRecapCollectionName()}".`;
+    } else {
+      dom.fbPreviewRecapInfo.hidden = true;
+      dom.fbPreviewRecapInfo.textContent = '';
+    }
+  }
+
+  const issueLines = [];
+  if (Array.isArray(pending.invalidRows) && pending.invalidRows.length > 0) {
+    const sample = pending.invalidRows.slice(0, 5).map((r) => `baris ${r.row}: ${r.reason}`).join('; ');
+    const more = pending.invalidRows.length > 5 ? ` (+${pending.invalidRows.length - 5} lainnya)` : '';
+    issueLines.push(`${pending.invalidRows.length} baris dilewati (${sample}${more}).`);
+  }
+  if (Array.isArray(pending.warnings) && pending.warnings.length > 0) {
+    const sampleW = pending.warnings.slice(0, 3).join('; ');
+    const moreW = pending.warnings.length > 3 ? ` (+${pending.warnings.length - 3} lainnya)` : '';
+    issueLines.push(`Catatan: ${sampleW}${moreW}`);
+  }
+  if (dom.fbPreviewInvalidInfo) {
+    dom.fbPreviewInvalidInfo.hidden = issueLines.length === 0;
+    dom.fbPreviewInvalidInfo.textContent = issueLines.join(' ');
+  }
+
+  if (dom.fbImportPreview) {
+    const mergeRadio = dom.fbImportPreview.querySelector('input[name="fbImportMode"][value="merge"]');
+    if (mergeRadio) mergeRadio.checked = true;
+    dom.fbImportPreview.hidden = false;
+  }
+  if (dom.fbReplaceConfirmCheck) dom.fbReplaceConfirmCheck.checked = false;
+  syncImportPreviewModeUI();
+}
+
+function formatImportIssuesLog(invalidRows, warnings) {
+  const parts = [];
+  if (Array.isArray(invalidRows) && invalidRows.length > 0) {
+    const details = invalidRows.slice(0, 8).map((r) => `  - baris ${r.row}: ${r.reason}`).join('\n');
+    const tail = invalidRows.length > 8 ? `\n  - ... (+${invalidRows.length - 8} baris lainnya)` : '';
+    parts.push(`Baris tidak valid (${invalidRows.length}):\n${details}${tail}`);
+  }
+  if (Array.isArray(warnings) && warnings.length > 0) {
+    const wDetails = warnings.slice(0, 5).map((w) => `  - ${w}`).join('\n');
+    const wTail = warnings.length > 5 ? `\n  - ... (+${warnings.length - 5} catatan lainnya)` : '';
+    parts.push(`Peringatan (${warnings.length}):\n${wDetails}${wTail}`);
+  }
+  return parts.length > 0 ? `\n${parts.join('\n')}` : '';
 }
 
 function closeFirebaseAdminModal() {
@@ -6037,6 +6186,252 @@ function bindEvents() {
         setFbAdminLog(`Berhasil mengunduh ${count} baris recap (dti-recap-${ymd}.csv).`, 'ok');
       } catch (err) {
         setFbAdminLog(`Gagal export CSV recap: ${err?.message || err}`, 'err');
+      }
+    });
+
+    dom.fbExportBackupJsonBtn?.addEventListener('click', async () => {
+      if (!isFirebaseBackendActive()) {
+        setFbAdminLog('Export Backup JSON membutuhkan backend Firestore aktif.', 'err');
+        return;
+      }
+      if (!getCurrentFirebaseUser()) {
+        setFbAdminLog('Silakan login Admin Firebase terlebih dahulu.', 'err');
+        return;
+      }
+      dom.fbExportBackupJsonBtn.disabled = true;
+      setFbAdminLog('Menyiapkan backup JSON lengkap (signals + recap)...', '');
+      try {
+        const [signalsRows, recapRows] = await Promise.all([
+          fetchFirestoreSignals(),
+          fetchRecapDocsFromFirestore()
+        ]);
+        const ymd = getWibDateYmd();
+        const fileName = `dti-backup-${ymd}.json`;
+        const res = downloadJsonBackup(signalsRows, recapRows, fileName);
+        setFbAdminLog(
+          `Backup JSON berhasil diunduh (${fileName})\n• ${res.signalsCount} sinyal • ${res.recapCount} recap • versi ${res.meta.version}`,
+          'ok'
+        );
+        showToast(`Backup JSON diunduh: ${res.signalsCount} signals & ${res.recapCount} recap`);
+      } catch (err) {
+        setFbAdminLog(`Gagal export backup JSON: ${err?.message || err}`, 'err');
+      } finally {
+        updateFirebaseAdminUI();
+      }
+    });
+
+    dom.fbImportSignalsCsvBtn?.addEventListener('click', () => {
+      if (!isFirebaseBackendActive()) {
+        setFbAdminLog('Import CSV membutuhkan backend Firestore aktif.', 'err');
+        return;
+      }
+      if (!getCurrentFirebaseUser()) {
+        setFbAdminLog('Silakan login Admin Firebase terlebih dahulu.', 'err');
+        return;
+      }
+      if (dom.fbImportCsvFile) {
+        dom.fbImportCsvFile.value = '';
+        dom.fbImportCsvFile.click();
+      }
+    });
+
+    dom.fbRestoreBackupJsonBtn?.addEventListener('click', () => {
+      if (!isFirebaseBackendActive()) {
+        setFbAdminLog('Restore JSON membutuhkan backend Firestore aktif.', 'err');
+        return;
+      }
+      if (!getCurrentFirebaseUser()) {
+        setFbAdminLog('Silakan login Admin Firebase terlebih dahulu.', 'err');
+        return;
+      }
+      if (dom.fbRestoreJsonFile) {
+        dom.fbRestoreJsonFile.value = '';
+        dom.fbRestoreJsonFile.click();
+      }
+    });
+
+    dom.fbImportCsvFile?.addEventListener('change', async (event) => {
+      const file = event.target?.files?.[0];
+      if (!file) return;
+      clearPendingImport();
+      if (!isFirebaseBackendActive() || !getCurrentFirebaseUser()) {
+        setFbAdminLog('Backend Firestore harus aktif & Admin sudah login sebelum import CSV.', 'err');
+        return;
+      }
+      if (file.size === 0) {
+        setFbAdminLog('File CSV kosong.', 'err');
+        return;
+      }
+      if (file.size > MAX_IMPORT_FILE_BYTES) {
+        setFbAdminLog(`Ukuran file CSV terlalu besar (${(file.size / 1024 / 1024).toFixed(1)} MB). Batas maksimal 10 MB.`, 'err');
+        return;
+      }
+      setFbAdminLog(`Membaca & memvalidasi CSV "${file.name}"...`, '');
+      try {
+        const text = await file.text();
+        const parsed = parseSignalsCsvForImport(text);
+        if (!parsed.ok) {
+          setFbAdminLog(`${parsed.error}${formatImportIssuesLog(parsed.invalidRows, parsed.warnings)}`, 'err');
+          return;
+        }
+        setFbAdminLog(`Membandingkan ${parsed.signals.length} baris CSV dengan Cloud Firestore...`, '');
+        const preview = await previewRestorePayload(parsed.signals, null);
+        if (!preview.ok) {
+          setFbAdminLog(preview.error || 'Gagal membuat pratinjau CSV.', 'err');
+          return;
+        }
+        showImportPreviewPanel({
+          kind: 'csv',
+          fileName: file.name,
+          signals: parsed.signals,
+          recap: null,
+          invalidRows: parsed.invalidRows,
+          warnings: parsed.warnings,
+          meta: null,
+          preview
+        });
+        setFbAdminLog(
+          `Pratinjau CSV siap: ${parsed.signals.length} baris valid (${preview.newCount} baru, ${preview.updateCount} update).${formatImportIssuesLog(parsed.invalidRows, parsed.warnings)}`,
+          ''
+        );
+      } catch (err) {
+        setFbAdminLog(`Gagal membaca file CSV: ${err?.message || err}`, 'err');
+      } finally {
+        if (dom.fbImportCsvFile) dom.fbImportCsvFile.value = '';
+      }
+    });
+
+    dom.fbRestoreJsonFile?.addEventListener('change', async (event) => {
+      const file = event.target?.files?.[0];
+      if (!file) return;
+      clearPendingImport();
+      if (!isFirebaseBackendActive() || !getCurrentFirebaseUser()) {
+        setFbAdminLog('Backend Firestore harus aktif & Admin sudah login sebelum restore JSON.', 'err');
+        return;
+      }
+      if (file.size === 0) {
+        setFbAdminLog('File JSON kosong.', 'err');
+        return;
+      }
+      if (file.size > MAX_IMPORT_FILE_BYTES) {
+        setFbAdminLog(`Ukuran file JSON terlalu besar (${(file.size / 1024 / 1024).toFixed(1)} MB). Batas maksimal 10 MB.`, 'err');
+        return;
+      }
+      setFbAdminLog(`Membaca & memvalidasi JSON "${file.name}"...`, '');
+      try {
+        const text = (await file.text()).replace(/^\uFEFF/, '');
+        let jsonData;
+        try {
+          jsonData = JSON.parse(text);
+        } catch (parseErr) {
+          setFbAdminLog(`File JSON rusak / gagal di-parse: ${parseErr?.message || parseErr}`, 'err');
+          return;
+        }
+        const validated = validateJsonBackupForImport(jsonData);
+        if (!validated.ok) {
+          setFbAdminLog(`${validated.error}${formatImportIssuesLog(validated.invalidRows, validated.warnings)}`, 'err');
+          return;
+        }
+        setFbAdminLog(`Membandingkan ${validated.signals.length} sinyal backup dengan Cloud Firestore...`, '');
+        const preview = await previewRestorePayload(validated.signals, validated.recap);
+        if (!preview.ok) {
+          setFbAdminLog(preview.error || 'Gagal membuat pratinjau backup JSON.', 'err');
+          return;
+        }
+        showImportPreviewPanel({
+          kind: 'json',
+          fileName: file.name,
+          signals: validated.signals,
+          recap: validated.recap,
+          invalidRows: validated.invalidRows,
+          warnings: validated.warnings,
+          meta: validated.meta,
+          preview
+        });
+        setFbAdminLog(
+          `Pratinjau backup JSON siap: ${validated.signals.length} signals (${preview.newCount} baru, ${preview.updateCount} update), ${preview.incomingRecapCount} recap.${formatImportIssuesLog(validated.invalidRows, validated.warnings)}`,
+          ''
+        );
+      } catch (err) {
+        setFbAdminLog(`Gagal membaca file JSON: ${err?.message || err}`, 'err');
+      } finally {
+        if (dom.fbRestoreJsonFile) dom.fbRestoreJsonFile.value = '';
+      }
+    });
+
+    dom.fbImportPreview?.addEventListener('change', (event) => {
+      if (event.target?.name === 'fbImportMode' || event.target === dom.fbReplaceConfirmCheck) {
+        syncImportPreviewModeUI();
+      }
+    });
+
+    dom.fbCancelImportBtn?.addEventListener('click', () => {
+      clearPendingImport();
+      setFbAdminLog('Pratinjau import dibatalkan.', '');
+    });
+
+    dom.fbConfirmImportBtn?.addEventListener('click', async () => {
+      const pending = state.pendingImport;
+      if (!pending) return;
+      if (!isFirebaseBackendActive()) {
+        setFbAdminLog('Backend Firestore tidak aktif.', 'err');
+        return;
+      }
+      const user = getCurrentFirebaseUser();
+      if (!user) {
+        setFbAdminLog('Sesi Admin berakhir. Silakan login kembali.', 'err');
+        return;
+      }
+
+      const mode = getSelectedImportMode();
+      const prev = pending.preview || {};
+      if (mode === 'replace') {
+        if (!dom.fbReplaceConfirmCheck?.checked) {
+          setFbAdminLog('Centang konfirmasi Replace Total terlebih dahulu.', 'err');
+          return;
+        }
+        const okReplace = confirm(
+          `PERINGATAN REPLACE TOTAL!\n\n` +
+          `• Signals baru: ${prev.newCount ?? 0}, update: ${prev.updateCount ?? 0}, HAPUS: ${prev.deleteCount ?? 0}\n` +
+          `• Recap hapus: ${prev.recapDeleteCount ?? 0}\n\n` +
+          `Dokumen yang tidak ada di "${pending.fileName}" akan dihapus permanen. Lanjutkan?`
+        );
+        if (!okReplace) return;
+      }
+
+      dom.fbConfirmImportBtn.disabled = true;
+      if (dom.fbCancelImportBtn) dom.fbCancelImportBtn.disabled = true;
+      if (dom.fbImportSignalsCsvBtn) dom.fbImportSignalsCsvBtn.disabled = true;
+      if (dom.fbRestoreBackupJsonBtn) dom.fbRestoreBackupJsonBtn.disabled = true;
+      setFbAdminLog(`Menulis batch (${mode.toUpperCase()}) ke Cloud Firestore...`, '');
+
+      try {
+        const res = await commitRestoreBatch({
+          signals: pending.signals,
+          recap: pending.recap,
+          mode,
+          actor: { uid: user.uid, email: user.email }
+        });
+        if (!res.ok) {
+          setFbAdminLog(`${res.error || 'Gagal commit import ke Firestore.'}`, 'err');
+          return;
+        }
+        const issuesText = formatImportIssuesLog(pending.invalidRows, pending.warnings);
+        clearPendingImport();
+        const summary = [
+          `Import / Restore (${res.mode.toUpperCase()}) selesai dalam ${res.chunks} batch (${res.totalOps} ops)!`,
+          `• Signals (${res.signalsCol}): ${res.signalsWritten} ditulis (${res.signalsCreated} baru, ${res.signalsUpdated} update${res.signalsDeleted ? `, ${res.signalsDeleted} dihapus` : ''})`,
+          `• Recap (${res.recapCol}): ${res.recapWritten} ditulis${res.recapDeleted ? `, ${res.recapDeleted} dihapus` : ''}`
+        ].join('\n');
+        setFbAdminLog(`${summary}${issuesText}`, 'ok');
+        showToast(`Restore selesai: ${res.signalsWritten} signals & ${res.recapWritten} recap`);
+        await refreshData({ notifyArchived: false, forceFetch: true });
+      } catch (err) {
+        setFbAdminLog(`Gagal commit import: ${err?.message || err}`, 'err');
+      } finally {
+        if (dom.fbCancelImportBtn) dom.fbCancelImportBtn.disabled = false;
+        syncImportPreviewModeUI();
+        updateFirebaseAdminUI();
       }
     });
   }

@@ -233,16 +233,46 @@
             </div>
           </div>
 
-          <div id="buy2Row" class="extra-tp-row" hidden>
-            <input type="text" id="inputBuy2Label" name="buy2Label" placeholder="Label (mis. Buy 2 Support)" maxlength="24" aria-label="Label Buy 2" />
-            <input type="number" id="inputBuy2" name="buy2" placeholder="Harga Buy 2" step="any" min="0.0001" aria-label="Harga Buy 2" />
-            <button type="button" class="icon-btn extra-buy-remove-btn" data-remove-buy="2" title="Hapus Buy 2" aria-label="Hapus Buy 2">✕</button>
+          <div id="buy2Row" class="extra-tp-row extra-tp-row--buy" hidden>
+            <div class="extra-tp-row-head">
+              <span class="extra-tp-badge">Buy 2</span>
+              <button type="button" class="icon-btn extra-buy-remove-btn" data-remove-buy="2" title="Hapus Buy 2" aria-label="Hapus Buy 2">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+                  <path d="M18 6L6 18M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+            <div class="extra-tp-fields">
+              <label class="extra-tp-field" for="inputBuy2Label">
+                <span>Label (opsional)</span>
+                <input type="text" id="inputBuy2Label" name="buy2Label" placeholder="mis. Buy 2 Support" maxlength="24" autocomplete="off" aria-label="Label Buy 2" />
+              </label>
+              <label class="extra-tp-field" for="inputBuy2">
+                <span>Harga Buy 2</span>
+                <input type="number" id="inputBuy2" name="buy2" placeholder="2250" step="any" min="0.0001" inputmode="decimal" aria-label="Harga Buy 2" />
+              </label>
+            </div>
           </div>
 
-          <div id="buy3Row" class="extra-tp-row" hidden>
-            <input type="text" id="inputBuy3Label" name="buy3Label" placeholder="Label (mis. Buy 3 Bottom)" maxlength="24" aria-label="Label Buy 3" />
-            <input type="number" id="inputBuy3" name="buy3" placeholder="Harga Buy 3" step="any" min="0.0001" aria-label="Harga Buy 3" />
-            <button type="button" class="icon-btn extra-buy-remove-btn" data-remove-buy="3" title="Hapus Buy 3" aria-label="Hapus Buy 3">✕</button>
+          <div id="buy3Row" class="extra-tp-row extra-tp-row--buy" hidden>
+            <div class="extra-tp-row-head">
+              <span class="extra-tp-badge">Buy 3</span>
+              <button type="button" class="icon-btn extra-buy-remove-btn" data-remove-buy="3" title="Hapus Buy 3" aria-label="Hapus Buy 3">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+                  <path d="M18 6L6 18M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+            <div class="extra-tp-fields">
+              <label class="extra-tp-field" for="inputBuy3Label">
+                <span>Label (opsional)</span>
+                <input type="text" id="inputBuy3Label" name="buy3Label" placeholder="mis. Buy 3 Bottom" maxlength="24" autocomplete="off" aria-label="Label Buy 3" />
+              </label>
+              <label class="extra-tp-field" for="inputBuy3">
+                <span>Harga Buy 3</span>
+                <input type="number" id="inputBuy3" name="buy3" placeholder="2200" step="any" min="0.0001" inputmode="decimal" aria-label="Harga Buy 3" />
+              </label>
+            </div>
           </div>
         </div>
 
@@ -261,16 +291,46 @@
             </div>
           </div>
 
-          <div id="tp2Row" class="extra-tp-row" hidden>
-            <input type="text" id="inputTP2Label" name="tp2Label" placeholder="Label (mis. TP 2 Resist)" maxlength="24" aria-label="Label Target 2" />
-            <input type="number" id="inputTP2" name="tp2" placeholder="Harga TP 2" step="any" min="0.0001" aria-label="Harga Target 2" />
-            <button type="button" class="icon-btn extra-tp-remove-btn" data-remove-tp="2" title="Hapus Target 2" aria-label="Hapus Target 2">✕</button>
+          <div id="tp2Row" class="extra-tp-row extra-tp-row--tp" hidden>
+            <div class="extra-tp-row-head">
+              <span class="extra-tp-badge">TP 2</span>
+              <button type="button" class="icon-btn extra-tp-remove-btn" data-remove-tp="2" title="Hapus Target 2" aria-label="Hapus Target 2">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+                  <path d="M18 6L6 18M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+            <div class="extra-tp-fields">
+              <label class="extra-tp-field" for="inputTP2Label">
+                <span>Label (opsional)</span>
+                <input type="text" id="inputTP2Label" name="tp2Label" placeholder="mis. TP 2 Resist" maxlength="24" autocomplete="off" aria-label="Label Target 2" />
+              </label>
+              <label class="extra-tp-field" for="inputTP2">
+                <span>Harga TP 2</span>
+                <input type="number" id="inputTP2" name="tp2" placeholder="2450" step="any" min="0.0001" inputmode="decimal" aria-label="Harga Target 2" />
+              </label>
+            </div>
           </div>
 
-          <div id="tp3Row" class="extra-tp-row" hidden>
-            <input type="text" id="inputTP3Label" name="tp3Label" placeholder="Label (mis. TP 3 Swing)" maxlength="24" aria-label="Label Target 3" />
-            <input type="number" id="inputTP3" name="tp3" placeholder="Harga TP 3" step="any" min="0.0001" aria-label="Harga Target 3" />
-            <button type="button" class="icon-btn extra-tp-remove-btn" data-remove-tp="3" title="Hapus Target 3" aria-label="Hapus Target 3">✕</button>
+          <div id="tp3Row" class="extra-tp-row extra-tp-row--tp" hidden>
+            <div class="extra-tp-row-head">
+              <span class="extra-tp-badge">TP 3</span>
+              <button type="button" class="icon-btn extra-tp-remove-btn" data-remove-tp="3" title="Hapus Target 3" aria-label="Hapus Target 3">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+                  <path d="M18 6L6 18M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+            <div class="extra-tp-fields">
+              <label class="extra-tp-field" for="inputTP3Label">
+                <span>Label (opsional)</span>
+                <input type="text" id="inputTP3Label" name="tp3Label" placeholder="mis. TP 3 Swing" maxlength="24" autocomplete="off" aria-label="Label Target 3" />
+              </label>
+              <label class="extra-tp-field" for="inputTP3">
+                <span>Harga TP 3</span>
+                <input type="number" id="inputTP3" name="tp3" placeholder="2550" step="any" min="0.0001" inputmode="decimal" aria-label="Harga Target 3" />
+              </label>
+            </div>
           </div>
         </div>
 
@@ -519,7 +579,62 @@
           <button id="fbSyncRecapBtn" type="button" class="fb-btn">Sinkronkan Ulang Recap</button>
           <button id="fbExportSignalsCsvBtn" type="button" class="fb-btn">Export CSV Signals</button>
           <button id="fbExportRecapCsvBtn" type="button" class="fb-btn">Export CSV Recap</button>
+          <button id="fbExportBackupJsonBtn" type="button" class="fb-btn fb-btn--span-2">Export Backup JSON (Signals + Recap)</button>
+          <button id="fbImportSignalsCsvBtn" type="button" class="fb-btn">Import CSV Signals</button>
+          <button id="fbRestoreBackupJsonBtn" type="button" class="fb-btn">Restore Backup JSON</button>
         </div>
+        <input type="file" id="fbImportCsvFile" accept=".csv,text/csv" hidden />
+        <input type="file" id="fbRestoreJsonFile" accept=".json,application/json" hidden />
+
+        <div id="fbImportPreview" class="fb-import-preview" hidden>
+          <div class="fb-import-preview-head">
+            <strong id="fbImportPreviewTitle">Pratinjau Import</strong>
+            <span id="fbImportPreviewFile" class="fb-import-file">-</span>
+          </div>
+          <div class="fb-import-stats">
+            <div class="fb-import-stat">
+              <span class="fb-import-stat-label">Baris Valid</span>
+              <strong id="fbPreviewValidCount">0</strong>
+            </div>
+            <div class="fb-import-stat">
+              <span class="fb-import-stat-label">Dokumen Baru</span>
+              <strong id="fbPreviewNewCount" class="c-success">0</strong>
+            </div>
+            <div class="fb-import-stat">
+              <span class="fb-import-stat-label">Overwrite / Update</span>
+              <strong id="fbPreviewUpdateCount">0</strong>
+            </div>
+            <div id="fbPreviewDeleteStat" class="fb-import-stat" hidden>
+              <span class="fb-import-stat-label">Akan Dihapus</span>
+              <strong id="fbPreviewDeleteCount" class="c-danger">0</strong>
+            </div>
+          </div>
+          <div id="fbPreviewRecapInfo" class="fb-import-note" hidden></div>
+          <div id="fbPreviewInvalidInfo" class="fb-import-note is-warn" hidden></div>
+
+          <fieldset class="fb-import-modes">
+            <legend>Mode Tulis Firestore</legend>
+            <label class="fb-import-mode-option">
+              <input type="radio" name="fbImportMode" value="merge" checked />
+              <span><strong>Merge / Upsert</strong> (aman — tambah &amp; perbarui tanpa menghapus data lain)</span>
+            </label>
+            <label class="fb-import-mode-option">
+              <input type="radio" name="fbImportMode" value="replace" />
+              <span><strong>Replace Total</strong> (ganti seluruh koleksi &amp; hapus dokumen yang tidak ada di backup)</span>
+            </label>
+          </fieldset>
+
+          <label id="fbReplaceConfirmWrap" class="fb-replace-confirm" hidden>
+            <input type="checkbox" id="fbReplaceConfirmCheck" />
+            <span>Saya paham mode <strong>Replace Total</strong> akan menghapus permanen dokumen yang tidak ada di file backup.</span>
+          </label>
+
+          <div class="fb-import-actions">
+            <button id="fbCancelImportBtn" type="button" class="fb-btn">Batal</button>
+            <button id="fbConfirmImportBtn" type="button" class="fb-btn fb-btn--primary">Konfirmasi Import</button>
+          </div>
+        </div>
+
         <div class="fb-actions-footer">
           <button id="fbLogoutBtn" type="button" class="fb-btn fb-btn--danger">Logout Admin</button>
         </div>
