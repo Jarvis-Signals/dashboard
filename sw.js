@@ -1,14 +1,14 @@
-const CACHE_NAME = 'dti-shell-v71';
+const CACHE_NAME = 'dti-shell-v69';
 
 const CORE_ASSETS = [
   './',
   './index.html',
   './kalkulator.html',
-  './mappingidea.html',
+  './globalideas.html',
   './manifest.webmanifest',
   './css/styles.css',
   './css/calculator.css',
-  './css/mapping-idea.css',
+  './css/global-ideas.css',
   './js/config.js',
   './js/utils.js',
   './js/api.js',
@@ -17,8 +17,8 @@ const CORE_ASSETS = [
   './js/perf-chart.js',
   './js/app.js',
   './js/calculator.js',
-  './js/mapping-idea-firebase.js',
-  './js/mapping-idea.js'
+  './js/global-ideas-firebase.js',
+  './js/global-ideas.js'
 ];
 
 const OPTIONAL_ASSETS = [
