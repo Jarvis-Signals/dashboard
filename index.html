@@ -38,7 +38,7 @@
             </svg>
             <span class="fb-auth-dot" aria-hidden="true"></span>
           </button>
-          <button id="addSignalBtn" type="button" class="icon-btn icon-btn--accent admin-only" title="Buat Target Sinyal Baru" aria-label="Buat Target Sinyal Baru" hidden>
+          <button id="addSignalBtn" type="button" class="icon-btn icon-btn--accent" title="Buat Target Sinyal Baru" aria-label="Buat Target Sinyal Baru" hidden>
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
               <path d="M12 5v14M5 12h14" />
             </svg>
@@ -140,6 +140,15 @@
               hidden
             >✕</button>
           </div>
+          <div id="userLocalStatsWrap" class="user-local-stats-wrap" hidden>
+            <label class="user-local-stats-toggle" title="Sertakan sinyal pribadi (lokal) ke Winrate Performance, R-Multiple, Rekap Bulanan &amp; Portfolio Heat">
+              <input type="checkbox" id="includeLocalInStatsToggle" />
+              <span>Sertakan Pribadi di Statistik</span>
+            </label>
+            <button type="button" id="exportUserLocalJsonBtn" class="user-local-io-btn" title="Export backup sinyal pribadi ke file JSON">Export JSON</button>
+            <button type="button" id="importUserLocalJsonBtn" class="user-local-io-btn" title="Import backup sinyal pribadi dari file JSON (merge)">Import JSON</button>
+            <input type="file" id="importUserLocalJsonInput" accept="application/json,.json" hidden />
+          </div>
           <div id="monthFilterWrap" class="subfilter-month" hidden>
             <label class="subfilter-sort-label" for="monthFilterSelect">Bulan:</label>
             <select id="monthFilterSelect" class="subfilter-sort-select" aria-label="Filter bulan sinyal closed" title="Filter berdasarkan bulan hit/sinyal">
@@ -181,7 +190,7 @@
   </main>
 
   <!-- Modal Tambah Sinyal / Target Price Baru -->
-  <div id="addSignalModal" class="modal-backdrop admin-only" role="dialog" aria-modal="true" aria-labelledby="addSignalTitle" hidden>
+  <div id="addSignalModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="addSignalTitle" hidden>
     <div class="modal modal--wide">
       <div class="modal-head-row">
         <h3 id="addSignalTitle" class="modal-title-primary">Buat Target Sinyal</h3>
