@@ -49,7 +49,7 @@ const PAD_B = 28;
 const state = {
   range: '1M',
   calcMode: 'sum',       // 'sum' (cocok dengan Net Winrate) | 'compound' (majemuk)
-  includeActive: false,  // false = closed only | true = closed + floating Ongoing/Hold
+  includeActive: false,  // false = closed only | true = closed + floating posisi buy1Hit (Ongoing/Hold)
   visible: { signal: true, ihsg: true },
   ihsgCache: new Map(),  // yahooRange -> { points, source, fetchedAt }
   lastScope: [],
@@ -301,6 +301,8 @@ function normalizeSignalEvent(entry, lastTimelineDay) {
         .trim()
         .toUpperCase() === 'BEP');
   const isClosed = isWin || isLoss;
+  const isEntryHit = evalInfo.buy1Hit === true;
+  if (!isClosed && !isEntryHit) return null;
 
   let refPrice = NaN;
   if (isWin) {
@@ -329,6 +331,11 @@ function normalizeSignalEvent(entry, lastTimelineDay) {
 
   const startSec = parseStartTimestampSec(item);
   const startDay = Number.isFinite(startSec) ? toWibDayKey(startSec) : getPeriodStartDay(item.Period);
+  const buy1HitMs = Number(evalInfo.buy1HitAt);
+  const buy1HitDay = Number.isFinite(buy1HitMs) && buy1HitMs > 0
+    ? toWibDayKey(Math.floor(buy1HitMs / 1000))
+    : '';
+  const floatingStartDay = !isClosed ? (buy1HitDay || startDay || '') : '';
 
   let eventDay = lastTimelineDay;
   if (isClosed) {
@@ -359,7 +366,10 @@ function normalizeSignalEvent(entry, lastTimelineDay) {
     isWin,
     isBep,
     isLoss,
+    isEntryHit,
     startDay: startDay || '',
+    buy1HitDay,
+    floatingStartDay,
     eventDay,
     dailyCloses,
   };
@@ -375,8 +385,10 @@ function computeSeries(evaluatedScope, timeline) {
         closedInRange: 0,
         closedTotal: 0,
         activeCount: 0,
+        waitingEntryCount: 0,
         allTimeClosedSum: 0,
         closedCountByDay: [],
+        activeCountByDay: [],
         tickersByDay: [],
       },
     };
@@ -388,7 +400,28 @@ function computeSeries(evaluatedScope, timeline) {
   const ihsg = timeline.map((pt) => ((pt.close / baseIhsg) - 1) * 100);
 
   const events = [];
+  let waitingEntryCount = 0;
   for (const entry of Array.isArray(evaluatedScope) ? evaluatedScope : []) {
+    const item = entry?.item;
+    const evalInfo = entry?.evalInfo;
+    if (item && evalInfo) {
+      const status = String(evalInfo.status || '').trim();
+      const isClosedStatus =
+        status === 'Target Archived' ||
+        status === 'Hit Stoploss' ||
+        status === 'Stoploss Hit';
+      if (!isClosedStatus && evalInfo.buy1Hit !== true) {
+        const rawEntry = parsePrice(item.Entry);
+        const effEntry =
+          Number.isFinite(evalInfo.effectiveAvg) && evalInfo.effectiveAvg > 0
+            ? evalInfo.effectiveAvg
+            : rawEntry;
+        if (Number.isFinite(effEntry) && effEntry > 0) {
+          waitingEntryCount++;
+        }
+        continue;
+      }
+    }
     const ev = normalizeSignalEvent(entry, lastDay);
     if (ev) events.push(ev);
   }
@@ -406,6 +439,7 @@ function computeSeries(evaluatedScope, timeline) {
 
   const signal = new Array(n).fill(0);
   const closedCountByDay = new Array(n).fill(0);
+  const activeCountByDay = new Array(n).fill(0);
   const tickersByDay = Array.from({ length: n }, () => []);
 
   let evIdx = 0;
@@ -414,6 +448,25 @@ function computeSeries(evaluatedScope, timeline) {
   let realizedCount = 0;
 
   const lastKnownClose = new Map();
+  if (state.includeActive && activeEvents.length > 0) {
+    for (let j = 0; j < activeEvents.length; j++) {
+      const ae = activeEvents[j];
+      if (!ae.dailyCloses) continue;
+      let latestDay = '';
+      let latestClose = NaN;
+      for (const [cDay, cVal] of ae.dailyCloses.entries()) {
+        if (ae.floatingStartDay && cDay < ae.floatingStartDay) continue;
+        if (cDay >= firstDay) continue;
+        if (cDay > latestDay) {
+          latestDay = cDay;
+          latestClose = cVal;
+        }
+      }
+      if (Number.isFinite(latestClose)) {
+        lastKnownClose.set(j, latestClose);
+      }
+    }
+  }
 
   for (let i = 0; i < n; i++) {
     const day = timeline[i].day;
@@ -431,6 +484,7 @@ function computeSeries(evaluatedScope, timeline) {
 
     let floatingSum = 0;
     let floatingFactor = 1;
+    let activeOnDay = 0;
 
     if (state.includeActive && activeEvents.length > 0) {
       for (let j = 0; j < activeEvents.length; j++) {
@@ -438,9 +492,10 @@ function computeSeries(evaluatedScope, timeline) {
         if (i === n - 1) {
           floatingSum += ae.pct;
           floatingFactor = Math.max(0.01, floatingFactor * (1 + ae.pct / 100));
+          activeOnDay++;
           continue;
         }
-        if (ae.startDay && day < ae.startDay) continue;
+        if (ae.floatingStartDay && day < ae.floatingStartDay) continue;
         if (ae.dailyCloses && ae.dailyCloses.has(day)) {
           lastKnownClose.set(j, ae.dailyCloses.get(day));
         }
@@ -450,10 +505,13 @@ function computeSeries(evaluatedScope, timeline) {
           if (Number.isFinite(dayPct) && Math.abs(dayPct) <= 500) {
             floatingSum += dayPct;
             floatingFactor = Math.max(0.01, floatingFactor * (1 + dayPct / 100));
+            activeOnDay++;
           }
         }
       }
     }
+
+    activeCountByDay[i] = activeOnDay;
 
     if (state.calcMode === 'compound') {
       signal[i] = (runningEq * floatingFactor - 1) * 100;
@@ -469,8 +527,10 @@ function computeSeries(evaluatedScope, timeline) {
       closedInRange: closedInRange.length,
       closedTotal: closedAll.length,
       activeCount: activeEvents.length,
+      waitingEntryCount,
       allTimeClosedSum,
       closedCountByDay,
+      activeCountByDay,
       tickersByDay,
     },
   };
@@ -794,9 +854,21 @@ function updateHoverReadout(container) {
     const tipDate = tooltip.querySelector('[data-perf-tip-date]');
     if (tipDate) {
       const closedCnt = meta.closedCountByDay[idx] ?? 0;
-      tipDate.textContent = closedCnt > 0
-        ? `${formatDayShort(timeline[idx]?.day)} · ${closedCnt} closed`
-        : formatDayShort(timeline[idx]?.day);
+      const activeCnt = state.includeActive ? (meta.activeCountByDay?.[idx] ?? 0) : 0;
+      const parts = [formatDayShort(timeline[idx]?.day)];
+      if (closedCnt > 0) parts.push(`${closedCnt} closed`);
+      if (activeCnt > 0) parts.push(`${activeCnt} float`);
+      tipDate.textContent = parts.join(' · ');
+    }
+    const tipNote = tooltip.querySelector('[data-perf-tip-note]');
+    if (tipNote) {
+      if (state.includeActive && meta.waitingEntryCount > 0) {
+        tipNote.textContent = `${meta.waitingEntryCount} menunggu entry`;
+        tipNote.hidden = false;
+      } else {
+        tipNote.textContent = '';
+        tipNote.hidden = true;
+      }
     }
     const tipSig = tooltip.querySelector('[data-perf-tip-val="signal"]');
     if (tipSig) tipSig.textContent = formatSignedPct(sigVal, 1);
@@ -852,7 +924,7 @@ function paintPerfChart(container) {
     const val = m.key === 'signal' ? sigVal : ihsgVal;
     const active = state.visible[m.key];
     const activeTag = m.key === 'signal' && state.includeActive
-      ? '<span class="perf-series-tag">+Active</span>'
+      ? '<span class="perf-series-tag">+Floating</span>'
       : '';
     return `
       <button type="button" class="perf-legend-btn perf-kpi-card is-${m.key} ${active ? 'is-on' : 'is-off'}" data-perf-series="${m.key}" aria-pressed="${active}">
@@ -866,12 +938,20 @@ function paintPerfChart(container) {
     `;
   }).join('');
 
-  const isEmptyClosed = meta.closedInRange === 0 && !state.includeActive;
-  const hintText = isEmptyClosed
-    ? meta.closedTotal > 0
+  const waitingSuffix = meta.waitingEntryCount > 0 ? ` • ${meta.waitingEntryCount} menunggu entry` : '';
+  const isEmptyView = meta.closedInRange === 0 && (!state.includeActive || meta.activeCount === 0);
+  let hintText = '';
+  if (!state.includeActive && meta.closedInRange === 0) {
+    hintText = meta.closedTotal > 0
       ? `0 closed di periode ini (All-time ${formatSignedPct(meta.allTimeClosedSum, 1)})`
-      : 'Belum ada sinyal closed (TP/SL)'
-    : `${state.calcMode === 'compound' ? 'Compound' : 'Sum'} • ${meta.closedInRange} closed${state.includeActive ? ` + ${meta.activeCount} active` : ''}`;
+      : 'Belum ada sinyal closed (TP/SL)';
+  } else if (state.includeActive && meta.closedInRange === 0 && meta.activeCount === 0) {
+    hintText = `0 closed & 0 hit entry${waitingSuffix}`;
+  } else {
+    const floatPart = state.includeActive ? ` + ${meta.activeCount} floating${waitingSuffix}` : '';
+    hintText = `${state.calcMode === 'compound' ? 'Compound' : 'Sum'} • ${meta.closedInRange} closed${floatPart}`;
+  }
+  const floatingBtnTitle = `Floating hanya posisi yang sudah hit entry (Ongoing & Hold, untung/rugi sejak tanggal entry)${waitingSuffix}`;
 
   const miniSummaryHtml = isMin
     ? `<span class="perf-mini-summary">Signal <strong>${formatSignedPct(sigVal, 1)}</strong> · IHSG <strong>${formatSignedPct(ihsgVal, 1)}</strong> · Alpha <strong class="${alpha >= 0 ? 'c-success' : 'c-danger'}">${formatSignedPct(alpha, 1)}</strong></span>`
@@ -894,6 +974,7 @@ function paintPerfChart(container) {
         <span class="perf-tooltip-label">Alpha</span>
         <strong data-perf-tip-val="alpha" class="${alpha >= 0 ? 'c-success' : 'c-danger'}">${formatSignedPct(alpha, 1)}</strong>
       </div>
+      <div class="perf-tooltip-note" data-perf-tip-note hidden></div>
     </div>
   `;
 
@@ -950,7 +1031,7 @@ function paintPerfChart(container) {
             <button type="button" class="perf-chip ${state.calcMode === 'sum' ? 'is-active' : ''}" data-perf-mode="sum" aria-pressed="${state.calcMode === 'sum'}" title="Penjumlahan % (cocok dengan Net % di panel Winrate)">Sum %</button>
             <button type="button" class="perf-chip ${state.calcMode === 'compound' ? 'is-active' : ''}" data-perf-mode="compound" aria-pressed="${state.calcMode === 'compound'}" title="Ekuitas majemuk berurutan">Compound</button>
           </div>
-          <button type="button" class="perf-chip perf-floating-chip ${state.includeActive ? 'is-active' : ''}" data-perf-active-toggle aria-pressed="${state.includeActive}">
+          <button type="button" class="perf-chip perf-floating-chip ${state.includeActive ? 'is-active' : ''}" data-perf-active-toggle aria-pressed="${state.includeActive}" title="${escapeHtml(floatingBtnTitle)}">
             <span class="perf-floating-dot" aria-hidden="true"></span>
             <span>+ Floating (${meta.activeCount})</span>
           </button>
@@ -963,7 +1044,7 @@ function paintPerfChart(container) {
 
         <div class="perf-foot">
           <span class="perf-foot-date" data-perf-date>${escapeHtml(`${formatDayShort(timeline[lastIdx]?.day)} • ${meta.closedCountByDay[lastIdx] ?? 0} closed`)}</span>
-          <span class="perf-foot-hint ${isEmptyClosed ? 'is-empty' : ''}">${escapeHtml(hintText)}</span>
+          <span class="perf-foot-hint ${isEmptyView ? 'is-empty' : ''}">${escapeHtml(hintText)}</span>
         </div>
       </div>
     </div>
