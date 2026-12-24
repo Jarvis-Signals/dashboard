@@ -7010,6 +7010,11 @@ function ensureFirestoreRealtime() {
         finish();
 
         // Real-time push setelah snapshot awal: langsung perbarui UI tanpa refresh manual
+        if (dom.statusText && /mengambil harga|memuat harga/i.test(dom.statusText.textContent || '')) {
+          dom.statusText.textContent = 'Live • Firestore';
+          updateTimestamp();
+          syncMarketSocketDot();
+        }
         if (!isFirst && !state.loading) {
           const missingQuote = state.signals.some((item) => {
             const sym = resolveYahooSymbol(item, CONFIG.DEFAULT_SUFFIX);
@@ -7164,6 +7169,26 @@ async function loadSignalList({ forceFetch = false } = {}) {
   rebuildSignalsFromBase(baseSignals);
 }
 
+function resetLoadingStatusBar(fallbackText = '') {
+  state.loading = false;
+  dom.refreshBtn?.classList.remove('spinning');
+  if (!dom.statusText) return;
+  const cur = (dom.statusText.textContent || '').trim();
+  if (!cur || /mengambil harga|memuat harga|sinkron/i.test(cur)) {
+    if (fallbackText) {
+      dom.statusText.textContent = fallbackText;
+    } else if (state.firestoreLiveConnected) {
+      dom.statusText.textContent = 'Live • Firestore';
+    } else if (state.demoMode || !isYahooProxyConfigured()) {
+      dom.statusText.textContent = 'Mode Demo';
+    } else {
+      dom.statusText.textContent = 'Siap';
+    }
+  }
+  updateTimestamp();
+  syncMarketSocketDot();
+}
+
 function applyImmediateClosedSignalState(signalId, fields, extra = {}) {
   if (!signalId || !fields) return;
   const status = normalizeSignalStatus(fields.Status);
@@ -7202,6 +7227,13 @@ function applyImmediateClosedSignalState(signalId, fields, extra = {}) {
       ...extra,
       Tab: nextTab
     };
+  }
+  if (dom.statusText && /mengambil harga|memuat harga/i.test(dom.statusText.textContent || '')) {
+    dom.statusText.textContent = state.firestoreLiveConnected
+      ? 'Live • Firestore'
+      : (state.demoMode || !isYahooProxyConfigured() ? 'Mode Demo' : 'Live');
+    updateTimestamp();
+    syncMarketSocketDot();
   }
   renderIdeas();
 }
@@ -8521,6 +8553,9 @@ function bindEvents() {
         } else {
           evaluateAndPersistAll(false);
           renderIdeas();
+          resetLoadingStatusBar(
+            state.sheetStatus?.source === 'firebase' ? 'Live • Firestore' : 'Live'
+          );
         }
         return;
       }
@@ -8605,6 +8640,9 @@ function bindEvents() {
       } else {
         evaluateAndPersistAll(true);
         renderIdeas();
+        resetLoadingStatusBar(
+          state.sheetStatus?.source === 'firebase' ? 'Live • Firestore' : 'Live'
+        );
       }
     });
   }
