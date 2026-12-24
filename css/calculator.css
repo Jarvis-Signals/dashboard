@@ -1038,3 +1038,24 @@
     color: var(--text-main);
   }
 }
+
+/* v32.16: Catatan Proteksi BEP pada banner prefill sinyal */
+.prefill-bep-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: #f59e0b;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+
+[data-theme="light"] .prefill-bep-note {
+  color: #b45309;
+  background: rgba(217, 119, 6, 0.12);
+  border-color: rgba(180, 83, 9, 0.35);
+}
