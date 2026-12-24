@@ -2471,6 +2471,116 @@ export function getIdxMarketStatus(nowMs = Date.now()) {
   };
 }
 
+function formatCountdownId(totalSec) {
+  const sec = Math.max(0, Math.floor(totalSec));
+  const days = Math.floor(sec / 86400);
+  const hours = Math.floor((sec % 86400) / 3600);
+  const mins = Math.floor((sec % 3600) / 60);
+  const remSec = sec % 60;
+  const parts = [];
+  if (days > 0) parts.push(`${days}h`);
+  if (hours > 0 || days > 0) parts.push(`${hours}j`);
+  if (mins > 0 || hours > 0 || days > 0) parts.push(`${mins}m`);
+  parts.push(`${remSec}d`);
+  return parts.join(' ');
+}
+
+/**
+ * Mengembalikan info lengkap jam WIB (HH:mm:ss), tanggal, jadwal sesi BEI,
+ * dan hitung mundur menuju transisi sesi berikutnya.
+ */
+export function getIdxSessionScheduleInfo(nowMs = Date.now()) {
+  const ts = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+  const status = getIdxMarketStatus(ts);
+  const wib = new Date(ts + 7 * 3600 * 1000);
+  const day = wib.getUTCDay();
+  const dateNum = wib.getUTCDate();
+  const monthIdx = wib.getUTCMonth();
+  const year = wib.getUTCFullYear();
+  const hour = wib.getUTCHours();
+  const minute = wib.getUTCMinutes();
+  const second = wib.getUTCSeconds();
+  const secsNow = hour * 3600 + minute * 60 + second;
+
+  const hh = String(hour).padStart(2, '0');
+  const mm = String(minute).padStart(2, '0');
+  const ss = String(second).padStart(2, '0');
+  const clockWib = `${hh}:${mm}:${ss}`;
+  const dateLabelId = `${DAY_NAMES_ID[day] || ''}, ${dateNum} ${MONTH_NAMES_ID[monthIdx] || ''} ${year}`;
+
+  const isFriday = day === 5;
+  const isWeekend = day === 0 || day === 6;
+  const scheduleDayTag = isFriday ? 'Jadwal Jumat' : 'Senin–Kamis';
+  const s1EndMin = isFriday ? 11 * 60 + 30 : 12 * 60;
+  const s2StartMin = isFriday ? 14 * 60 : 13 * 60 + 30;
+  const s1EndLabel = isFriday ? '11:30' : '12:00';
+  const s2StartLabel = isFriday ? '14:00' : '13:30';
+
+  const scheduleRows = [
+    { code: 'pre-open', name: 'Pre-Opening', time: '08:45 – 09:00' },
+    { code: 'session-1', name: 'Sesi I', time: `09:00 – ${s1EndLabel}` },
+    { code: 'break', name: 'Istirahat Siang', time: `${s1EndLabel} – ${s2StartLabel}` },
+    { code: 'session-2', name: 'Sesi II', time: `${s2StartLabel} – 15:49` },
+    { code: 'pre-close', name: 'Pre-Closing', time: '15:50 – 16:00' },
+    { code: 'post-close', name: 'Post-Trading', time: '16:00 – 16:15' }
+  ];
+
+  let nextEvent = null;
+  if (!isWeekend && secsNow < 16 * 3600 + 15 * 60) {
+    const milestones = [
+      { sec: (8 * 60 + 45) * 60, label: 'Pre-Opening', atLabel: '08:45 WIB' },
+      { sec: 9 * 3600, label: 'Sesi I buka', atLabel: '09:00 WIB' },
+      { sec: s1EndMin * 60, label: 'Istirahat Siang', atLabel: `${s1EndLabel} WIB` },
+      { sec: s2StartMin * 60, label: 'Sesi II buka', atLabel: `${s2StartLabel} WIB` },
+      { sec: (15 * 60 + 50) * 60, label: 'Pre-Closing', atLabel: '15:50 WIB' },
+      { sec: 16 * 3600, label: 'Post-Trading', atLabel: '16:00 WIB' },
+      { sec: (16 * 60 + 15) * 60, label: 'Bursa Tutup', atLabel: '16:15 WIB' }
+    ];
+    const hit = milestones.find((m) => m.sec > secsNow);
+    if (hit) {
+      const remainingSec = hit.sec - secsNow;
+      nextEvent = {
+        label: hit.label,
+        atLabel: hit.atLabel,
+        remainingSec,
+        countdownText: formatCountdownId(remainingSec)
+      };
+    }
+  } else {
+    let daysAhead = 1;
+    let targetLabel = 'Pre-Opening besok';
+    if (day === 5) {
+      daysAhead = 3;
+      targetLabel = 'Pre-Opening Senin';
+    } else if (day === 6) {
+      daysAhead = 2;
+      targetLabel = 'Pre-Opening Senin';
+    } else if (day === 0) {
+      daysAhead = 1;
+      targetLabel = 'Pre-Opening Senin';
+    }
+    const targetSec = daysAhead * 86400 + (8 * 60 + 45) * 60;
+    const remainingSec = Math.max(0, targetSec - secsNow);
+    nextEvent = {
+      label: targetLabel,
+      atLabel: '08:45 WIB',
+      remainingSec,
+      countdownText: formatCountdownId(remainingSec)
+    };
+  }
+
+  return {
+    status,
+    clockWib,
+    dateLabelId,
+    isFriday,
+    isWeekend,
+    scheduleDayTag,
+    scheduleRows,
+    nextEvent
+  };
+}
+
 /**
  * Menghitung usia tunggu sinyal aktif yang belum menyentuh Buy 1.
  * Mengembalikan null bila sinyal sudah closed, sudah filled, atau tidak punya tanggal mulai valid.

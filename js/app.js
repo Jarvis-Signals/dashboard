@@ -36,6 +36,7 @@ import {
   formatMonthKeyShortLabel,
   DEFAULT_STALE_SIGNAL_DAYS,
   getIdxMarketStatus,
+  getIdxSessionScheduleInfo,
   getSignalWaitingDaysInfo,
   collectUniqueMonthKeys,
   calculateWinrateStats,
@@ -237,6 +238,7 @@ const state = {
   onlyWatchlist: false,
   demoMode: !isYahooProxyConfigured(),
   loading: false,
+  refreshQueued: false,
   lastRefreshAt: 0,
   sheetStatus: {
     configured: isFirebaseBackendActive() || isSheetConfigured(),
@@ -312,7 +314,24 @@ const dom = {
   statusStrip: document.getElementById('statusStrip'),
   statusText: document.getElementById('statusText'),
   idxMarketBadge: document.getElementById('idxMarketBadge'),
+  idxMarketLabel: document.getElementById('idxMarketLabel'),
   lastUpdated: document.getElementById('lastUpdated'),
+  marketSocketDot: document.getElementById('marketSocketDot'),
+  idxSessionModal: document.getElementById('idxSessionModal'),
+  closeIdxSessionBtn: document.getElementById('closeIdxSessionBtn'),
+  idxSessionStatusPill: document.getElementById('idxSessionStatusPill'),
+  idxSessionClockText: document.getElementById('idxSessionClockText'),
+  idxSessionDateText: document.getElementById('idxSessionDateText'),
+  idxSessionDetailText: document.getElementById('idxSessionDetailText'),
+  idxSessionCountdown: document.getElementById('idxSessionCountdown'),
+  idxScheduleDayTag: document.getElementById('idxScheduleDayTag'),
+  idxSchedS1Time: document.getElementById('idxSchedS1Time'),
+  idxSchedBreakTime: document.getElementById('idxSchedBreakTime'),
+  idxSchedS2Time: document.getElementById('idxSchedS2Time'),
+  idxScheduleList: document.getElementById('idxScheduleList'),
+  idxSessionConnText: document.getElementById('idxSessionConnText'),
+  idxSessionLastSync: document.getElementById('idxSessionLastSync'),
+  idxSessionDisclaimer: document.getElementById('idxSessionDisclaimer'),
   countActive: document.getElementById('countActive'),
   countArchived: document.getElementById('countArchived'),
   countStoploss: document.getElementById('countStoploss'),
@@ -320,6 +339,11 @@ const dom = {
   activeStatusChips: document.getElementById('activeStatusChips'),
   tickerSearchInput: document.getElementById('tickerSearchInput'),
   clearTickerSearchBtn: document.getElementById('clearTickerSearchBtn'),
+  userLocalStatsWrap: document.getElementById('userLocalStatsWrap'),
+  includeLocalInStatsToggle: document.getElementById('includeLocalInStatsToggle'),
+  exportUserLocalJsonBtn: document.getElementById('exportUserLocalJsonBtn'),
+  importUserLocalJsonBtn: document.getElementById('importUserLocalJsonBtn'),
+  importUserLocalJsonInput: document.getElementById('importUserLocalJsonInput'),
   monthFilterWrap: document.getElementById('monthFilterWrap'),
   monthFilterSelect: document.getElementById('monthFilterSelect'),
   subCountAll: document.getElementById('subCountAll'),
@@ -327,6 +351,7 @@ const dom = {
   subCountHold: document.getElementById('subCountHold'),
   activeSortSelect: document.getElementById('activeSortSelect'),
   addSignalTitle: document.getElementById('addSignalTitle'),
+  addSignalSub: document.getElementById('addSignalSub'),
   submitSignalBtn: document.getElementById('submitSignalBtn'),
   auditLogPanel: document.getElementById('auditLogPanel'),
   auditLogCount: document.getElementById('auditLogCount'),
@@ -363,6 +388,166 @@ const dom = {
 };
 
 const isAdminMode = Boolean(CONFIG.ADMIN_MODE);
+const canManageLocalUserSignals = !isAdminMode && Boolean(CONFIG.ALLOW_USER_LOCAL_CUSTOM_SIGNALS);
+const canUseAddSignalModal = isAdminMode || canManageLocalUserSignals;
+const USER_LOCAL_SIGNALS_STORAGE_KEY = 'dti_user_custom_signals_v1';
+const USER_INCLUDE_LOCAL_STATS_KEY = 'dti_user_include_local_stats_v1';
+
+function readIncludeLocalInStats() {
+  try {
+    return localStorage.getItem(USER_INCLUDE_LOCAL_STATS_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writeIncludeLocalInStats(enabled) {
+  try {
+    localStorage.setItem(USER_INCLUDE_LOCAL_STATS_KEY, enabled ? '1' : '0');
+  } catch {
+    // Abaikan jika localStorage diblokir
+  }
+}
+
+function loadUserLocalSignals() {
+  if (!canManageLocalUserSignals) return [];
+  const arr = readJSON(USER_LOCAL_SIGNALS_STORAGE_KEY, []);
+  return Array.isArray(arr) ? arr : [];
+}
+
+
+function normalizeImportedUserLocalSignal(raw, index = 0) {
+  if (!raw || typeof raw !== 'object') return null;
+  const rawTicker = String(raw.Ticker || raw.ticker || raw.YahooSymbol || '').trim().toUpperCase();
+  if (!rawTicker) return null;
+  const market = String(raw.Market || raw.market || 'IDX').trim() || 'IDX';
+  const entryNum = parsePrice(raw.Entry ?? raw.entry);
+  const tpNum = parsePrice(raw.TP ?? raw.tp);
+  if (!Number.isFinite(entryNum) || entryNum <= 0 || !Number.isFinite(tpNum) || tpNum <= 0) {
+    return null;
+  }
+  const tempItem = { Ticker: rawTicker, Market: market };
+  const yahooSymbol = String(raw.YahooSymbol || '').trim() || resolveYahooSymbol(tempItem, CONFIG.DEFAULT_SUFFIX);
+  if (!yahooSymbol) return null;
+
+  const nowMs = Date.now();
+  const safeId = String(raw.id || '').trim() || `userlocal-${nowMs}-${index}-${Math.random().toString(36).slice(2, 6)}`;
+  const slNum = parsePrice(raw.SL ?? raw.sl);
+  const buy2Num = parsePrice(raw.Buy2 ?? raw.buy2);
+  const buy3Num = parsePrice(raw.Buy3 ?? raw.buy3);
+  const tp2Num = parsePrice(raw.TP2 ?? raw.tp2);
+  const tp3Num = parsePrice(raw.TP3 ?? raw.tp3);
+
+  return {
+    id: safeId,
+    Ticker: rawTicker.replace(/\.JK$/i, ''),
+    YahooSymbol: yahooSymbol,
+    Market: market,
+    Entry: String(entryNum),
+    Buy2: Number.isFinite(buy2Num) && buy2Num > 0 ? String(buy2Num) : '',
+    Buy2Label: String(raw.Buy2Label || '').trim(),
+    Buy3: Number.isFinite(buy3Num) && buy3Num > 0 ? String(buy3Num) : '',
+    Buy3Label: String(raw.Buy3Label || '').trim(),
+    TP: String(tpNum),
+    TP1Label: String(raw.TP1Label || '').trim(),
+    TP2: Number.isFinite(tp2Num) && tp2Num > 0 ? String(tp2Num) : '',
+    TP2Label: String(raw.TP2Label || '').trim(),
+    TP3: Number.isFinite(tp3Num) && tp3Num > 0 ? String(tp3Num) : '',
+    TP3Label: String(raw.TP3Label || '').trim(),
+    SL: Number.isFinite(slNum) && slNum > 0 ? String(slNum) : '',
+    Status: normalizeSignalStatus(raw.Status || 'Ongoing'),
+    StatusLocked: Boolean(raw.StatusLocked),
+    AutoBEP: Boolean(raw.AutoBEP),
+    Period: String(raw.Period || '').trim(),
+    StartDate: String(raw.StartDate || '').trim() || getWibDateYmd(),
+    Analysis: String(raw.Analysis || '').trim(),
+    ActionURL: String(raw.ActionURL || '').trim(),
+    createdAt: Number.isFinite(Number(raw.createdAt)) ? Number(raw.createdAt) : nowMs,
+    updatedAt: Number.isFinite(Number(raw.updatedAt)) ? Number(raw.updatedAt) : nowMs,
+    isCustom: true,
+    isUserLocal: true
+  };
+}
+
+function exportUserLocalSignalsJson() {
+  if (!canManageLocalUserSignals) return;
+  const list = loadUserLocalSignals();
+  if (!list.length) {
+    showToast('Belum ada sinyal pribadi untuk di-export.');
+    return;
+  }
+  const payload = {
+    app: 'Daily Trading Ideas',
+    version: 'v32.19',
+    type: 'user_local_signals_backup',
+    exportedAt: new Date().toISOString(),
+    count: list.length,
+    signals: list
+  };
+  const jsonStr = JSON.stringify(payload, null, 2);
+  const blob = new Blob([jsonStr], { type: 'application/json;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const ymd = getWibDateYmd() || 'backup';
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `dti-sinyal-pribadi-${ymd}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  showToast(`Export ${list.length} sinyal pribadi (JSON) berhasil.`);
+}
+
+async function importUserLocalSignalsJsonFile(file) {
+  if (!canManageLocalUserSignals || !file) return;
+  try {
+    const text = await file.text();
+    const parsed = JSON.parse(text);
+    const rawList = Array.isArray(parsed)
+      ? parsed
+      : (Array.isArray(parsed?.signals) ? parsed.signals : null);
+    if (!rawList) {
+      showToast('Format JSON tidak valid (diharapkan array sinyal atau objek { signals: [] }).', 3800);
+      return;
+    }
+
+    const normalized = rawList
+      .map((item, idx) => normalizeImportedUserLocalSignal(item, idx))
+      .filter(Boolean);
+    if (!normalized.length) {
+      showToast('Tidak ada sinyal pribadi yang valid ditemukan di file JSON.', 3600);
+      return;
+    }
+
+    const existing = loadUserLocalSignals();
+    const byId = new Map(existing.map((item) => [String(item.id), item]));
+    let added = 0;
+    let updated = 0;
+    for (const item of normalized) {
+      const idKey = String(item.id);
+      if (byId.has(idKey)) updated++;
+      else added++;
+      byId.set(idKey, item);
+    }
+
+    const merged = Array.from(byId.values()).sort((a, b) => (Number(b.updatedAt || b.createdAt || 0) - Number(a.updatedAt || a.createdAt || 0)));
+    saveUserLocalSignals(merged);
+
+    const nonLocalSignals = state.signals.filter((s) => !s?.isUserLocal);
+    state.signals = [...merged, ...nonLocalSignals];
+    lastCardsMarkup = '';
+    renderIdeas();
+    showToast(`Import selesai: ${added} baru, ${updated} diperbarui (total ${merged.length} pribadi).`, 3800);
+  } catch (err) {
+    console.warn('Import JSON sinyal pribadi gagal:', err);
+    showToast('Gagal membaca file JSON. Pastikan formatnya valid.', 3800);
+  }
+}
+
+function saveUserLocalSignals(list) {
+  if (!canManageLocalUserSignals) return;
+  writeJSON(USER_LOCAL_SIGNALS_STORAGE_KEY, Array.isArray(list) ? list : []);
+}
 let toastTimer = null;
 let searchDebounceTimer = null;
 let copyPopoverEl = null;
@@ -409,21 +594,173 @@ function showToast(msg, duration = 2600) {
   toastTimer = setTimeout(() => dom.toast.classList.remove('show'), duration);
 }
 
+let lastDataUpdateTs = null;
+let lastIdxBadgeMinuteKey = null;
+let liveClockTimer = null;
+
+function formatWibTimeHms(nowMs = Date.now()) {
+  const ts = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+  const wib = new Date(ts + 7 * 3600 * 1000);
+  const hh = String(wib.getUTCHours()).padStart(2, '0');
+  const mm = String(wib.getUTCMinutes()).padStart(2, '0');
+  const ss = String(wib.getUTCSeconds()).padStart(2, '0');
+  return `${hh}:${mm}:${ss}`;
+}
+
+function getMarketSocketInfo() {
+  const isOffline = !navigator.onLine || Boolean(dom.statusStrip?.classList.contains('offline'));
+  if (isOffline) {
+    return { tone: 'offline', label: 'Offline • menampilkan data tersimpan' };
+  }
+  const hasSheetWarn = Boolean(dom.statusStrip?.classList.contains('sheet-warn'));
+  if (hasSheetWarn) {
+    return { tone: 'warn', label: 'Sinkronisasi backend terganggu (pakai cache/default)' };
+  }
+  const isDemo = Boolean(dom.statusStrip?.classList.contains('demo'));
+  if (isDemo) {
+    return { tone: 'warn', label: 'Mode Demo (proxy Yahoo Finance belum aktif)' };
+  }
+  const statusTxt = (dom.statusText?.textContent || '').trim();
+  if (statusTxt.startsWith('Memuat')) {
+    return { tone: 'connecting', label: 'Menghubungkan ke data pasar...' };
+  }
+  if (isAdminMode) {
+    const user = state.firebaseUser || getCurrentFirebaseUser();
+    if (user) {
+      return { tone: 'live', label: `Terhubung • Login Admin (${user.email || user.uid})` };
+    }
+    return { tone: 'live', label: isFirebaseBackendActive() ? 'Terhubung • Admin (Belum Login)' : 'Terhubung • Mode Admin' };
+  }
+  return { tone: 'live', label: 'Terhubung • Data Live' };
+}
+
+function syncMarketSocketDot() {
+  const info = getMarketSocketInfo();
+  if (dom.marketSocketDot) {
+    dom.marketSocketDot.className = `market-socket-dot is-${info.tone}`;
+    dom.marketSocketDot.setAttribute('aria-label', `Status koneksi: ${info.label}`);
+    dom.marketSocketDot.title = `Status koneksi: ${info.label}`;
+  }
+  if (dom.idxSessionConnText) {
+    dom.idxSessionConnText.textContent = info.label;
+  }
+}
+
 function updateIdxMarketBadge(nowMs = Date.now()) {
   if (!dom.idxMarketBadge) return;
   const status = getIdxMarketStatus(nowMs);
-  dom.idxMarketBadge.textContent = status.shortLabel;
-  dom.idxMarketBadge.className = `idx-market-badge is-${status.tone}`;
-  dom.idxMarketBadge.title = `${status.label} (${status.dayName}, ${status.timeWib})\n${status.detail}\n${status.disclaimer}`;
+  if (dom.idxMarketLabel) {
+    dom.idxMarketLabel.textContent = status.shortLabel;
+  } else {
+    dom.idxMarketBadge.textContent = status.shortLabel;
+  }
+  dom.idxMarketBadge.className = `idx-market-badge btn-session-market is-${status.tone}`;
+  const tooltip = `${status.label} (${status.dayName}, ${status.timeWib})\n${status.detail}\nKlik untuk lihat jadwal sesi BEI.`;
+  dom.idxMarketBadge.title = tooltip;
+  dom.idxMarketBadge.setAttribute('aria-label', `${status.label}. Klik untuk lihat jadwal sesi BEI.`);
   dom.idxMarketBadge.hidden = false;
 }
 
+function renderIdxSessionModal(nowMs = Date.now()) {
+  if (!dom.idxSessionModal) return;
+  const info = getIdxSessionScheduleInfo(nowMs);
+  const { status } = info;
+  if (dom.idxSessionStatusPill) {
+    dom.idxSessionStatusPill.textContent = status.shortLabel;
+    dom.idxSessionStatusPill.className = `idx-session-pill is-${status.tone}`;
+  }
+  if (dom.idxSessionClockText) dom.idxSessionClockText.textContent = info.clockWib;
+  if (dom.idxSessionDateText) dom.idxSessionDateText.textContent = info.dateLabelId;
+  if (dom.idxSessionDetailText) dom.idxSessionDetailText.textContent = status.detail;
+  if (dom.idxSessionCountdown) {
+    if (info.nextEvent) {
+      dom.idxSessionCountdown.textContent = `${info.nextEvent.label} (${info.nextEvent.atLabel}) • ${info.nextEvent.countdownText}`;
+      dom.idxSessionCountdown.hidden = false;
+    } else {
+      dom.idxSessionCountdown.hidden = true;
+    }
+  }
+  if (dom.idxScheduleDayTag) dom.idxScheduleDayTag.textContent = info.scheduleDayTag;
+  const s1Row = info.scheduleRows.find((r) => r.code === 'session-1');
+  const breakRow = info.scheduleRows.find((r) => r.code === 'break');
+  const s2Row = info.scheduleRows.find((r) => r.code === 'session-2');
+  if (dom.idxSchedS1Time && s1Row) dom.idxSchedS1Time.textContent = s1Row.time;
+  if (dom.idxSchedBreakTime && breakRow) dom.idxSchedBreakTime.textContent = breakRow.time;
+  if (dom.idxSchedS2Time && s2Row) dom.idxSchedS2Time.textContent = s2Row.time;
+  if (dom.idxScheduleList) {
+    dom.idxScheduleList.querySelectorAll('li[data-session-code]').forEach((li) => {
+      const isActive = li.dataset.sessionCode === status.code;
+      li.classList.toggle('is-active', isActive);
+      li.classList.remove('tone-open', 'tone-warn', 'tone-closed');
+      if (isActive) li.classList.add(`tone-${status.tone}`);
+    });
+  }
+  if (dom.idxSessionLastSync) {
+    dom.idxSessionLastSync.textContent = lastDataUpdateTs !== null
+      ? `${formatWibTimeHms(lastDataUpdateTs)} WIB`
+      : 'Belum ada data';
+  }
+  if (dom.idxSessionDisclaimer) dom.idxSessionDisclaimer.textContent = status.disclaimer;
+  syncMarketSocketDot();
+}
+
+function updateLiveClock(forceBadge = false) {
+  const nowMs = Date.now();
+  const hms = formatWibTimeHms(nowMs);
+  if (dom.lastUpdated) {
+    dom.lastUpdated.textContent = hms;
+    const syncLabel = lastDataUpdateTs !== null
+      ? `Update data terakhir: ${formatWibTimeHms(lastDataUpdateTs)} WIB`
+      : 'Belum ada pembaruan data';
+    dom.lastUpdated.title = `Waktu Jakarta: ${hms} WIB\n${syncLabel}`;
+    dom.lastUpdated.setAttribute('aria-label', `Jam ${hms} WIB`);
+  }
+  const minuteKey = Math.floor((nowMs + 7 * 3600 * 1000) / 60000);
+  if (forceBadge || minuteKey !== lastIdxBadgeMinuteKey) {
+    lastIdxBadgeMinuteKey = minuteKey;
+    updateIdxMarketBadge(nowMs);
+  }
+  if (dom.idxSessionModal?.classList.contains('open')) {
+    renderIdxSessionModal(nowMs);
+  }
+}
+
+function stopLiveClock() {
+  if (liveClockTimer !== null) {
+    clearInterval(liveClockTimer);
+    liveClockTimer = null;
+  }
+}
+
+function startLiveClock() {
+  stopLiveClock();
+  updateLiveClock(true);
+  liveClockTimer = setInterval(() => updateLiveClock(false), 1000);
+}
+
+function openIdxSessionModal() {
+  if (!dom.idxSessionModal) return;
+  renderIdxSessionModal(Date.now());
+  dom.idxSessionModal.hidden = false;
+  dom.idxSessionModal.classList.add('open');
+  dom.idxMarketBadge?.setAttribute('aria-expanded', 'true');
+  syncBodyScrollLock();
+  dom.closeIdxSessionBtn?.focus();
+}
+
+function closeIdxSessionModal({ returnFocus = false } = {}) {
+  if (!dom.idxSessionModal) return;
+  dom.idxSessionModal.classList.remove('open');
+  dom.idxSessionModal.hidden = true;
+  dom.idxMarketBadge?.setAttribute('aria-expanded', 'false');
+  syncBodyScrollLock();
+  if (returnFocus) dom.idxMarketBadge?.focus();
+}
+
 function updateTimestamp(ts = Date.now()) {
-  dom.lastUpdated.textContent = new Date(ts).toLocaleTimeString('id-ID', {
-    hour: '2-digit',
-    minute: '2-digit'
-  });
-  updateIdxMarketBadge(ts);
+  lastDataUpdateTs = Number.isFinite(Number(ts)) ? Number(ts) : Date.now();
+  updateLiveClock(true);
+  syncMarketSocketDot();
 }
 
 function setActiveTab(nextTab) {
@@ -1621,6 +1958,22 @@ function applyAdminMode() {
   dom.closeFirebaseAdminBtn = null;
   dom.fbLoginForm = null;
   dom.fbActionsPanel = null;
+  if (canManageLocalUserSignals) {
+    dom.addSignalBtn?.removeAttribute('hidden');
+    dom.addSignalBtn?.setAttribute('title', 'Tambah Sinyal Pribadi (disimpan lokal di browser ini)');
+    dom.addSignalBtn?.setAttribute('aria-label', 'Tambah Sinyal Pribadi');
+    dom.addSignalModal?.removeAttribute('hidden');
+    const titleEl = document.getElementById('addSignalTitle');
+    if (titleEl) titleEl.textContent = 'Tambah Sinyal Pribadi (Lokal)';
+    syncAddSignalModalCopy(true);
+    if (dom.includeLocalInStatsToggle) {
+      dom.includeLocalInStatsToggle.checked = readIncludeLocalInStats();
+    }
+    return;
+  }
+
+  dom.addSignalBtn?.remove();
+  dom.addSignalModal?.remove();
   dom.addSignalBtn = null;
   dom.addSignalModal = null;
   dom.closeAddSignalBtn = null;
@@ -1631,18 +1984,55 @@ function applyAdminMode() {
 // ========================================================
 // Modals: Tambah Sinyal & Disclaimer
 // ========================================================
+const ADD_SIGNAL_SUB_ADMIN_HTML = 'Saat Firebase aktif &amp; login Admin, sinyal tersimpan real-time di Cloud Firestore. Saat harga Yahoo Finance menyentuh <strong>Take Profit</strong>, status otomatis berubah menjadi <strong>Target Archived</strong> dan pindah ke tab <strong>Archived</strong>. Saat menyentuh <strong>Stop Loss</strong>, status berubah menjadi <strong>Hit Stoploss</strong> dan pindah ke tab <strong>Stoploss</strong>.';
+const ADD_SIGNAL_SUB_USER_LOCAL_HTML = 'Sinyal pribadi disimpan lokal di browser ini (tidak mengubah data publik). Saat harga Yahoo Finance menyentuh <strong>Take Profit</strong>, status otomatis menjadi <strong>Target Archived</strong>, dan saat menyentuh <strong>Stop Loss</strong> menjadi <strong>Hit Stoploss</strong>.';
+
+function syncAddSignalModalCopy(isUserLocalMode) {
+  if (!dom.addSignalSub) return;
+  dom.addSignalSub.innerHTML = isUserLocalMode ? ADD_SIGNAL_SUB_USER_LOCAL_HTML : ADD_SIGNAL_SUB_ADMIN_HTML;
+}
+
+function syncStatusLockUI() {
+  const lockEl = document.getElementById('inputStatusLocked');
+  const badgeEl = document.getElementById('statusLockBadge');
+  if (!lockEl) return;
+  const locked = Boolean(lockEl.checked);
+  const cardEl = lockEl.closest('.status-lock-card');
+  lockEl.setAttribute('aria-checked', String(locked));
+  cardEl?.classList.toggle('is-checked', locked);
+  if (badgeEl) badgeEl.textContent = locked ? 'Terkunci' : 'Otomatis';
+}
+
+function syncAutoBepBadge() {
+  const bepEl = document.getElementById('inputAutoBEP');
+  const badgeEl = document.getElementById('autoBepBadge');
+  const wrap = document.getElementById('autoBepCheckWrap');
+  if (!bepEl) return;
+  const isDisabled = Boolean(bepEl.disabled);
+  const isChecked = !isDisabled && Boolean(bepEl.checked);
+  bepEl.setAttribute('aria-disabled', String(isDisabled));
+  bepEl.setAttribute('aria-checked', String(isChecked));
+  wrap?.classList.toggle('is-checked', isChecked);
+  if (badgeEl) {
+    badgeEl.textContent = isDisabled ? 'Perlu TP 2/3' : (isChecked ? 'Aktif' : 'Nonaktif');
+  }
+}
+
 function syncAutoBepAvailability() {
   const bepEl = document.getElementById('inputAutoBEP');
   const wrap = document.getElementById('autoBepCheckWrap');
   const hint = document.getElementById('autoBepHint');
   if (!bepEl) return;
-  const tp2Val = document.getElementById('inputTP2')?.value.trim() || '';
-  const tp3Val = document.getElementById('inputTP3')?.value.trim() || '';
-  const hasMultiTp = Boolean(tp2Val || tp3Val);
+  const tp2Raw = document.getElementById('inputTP2')?.value.trim() || '';
+  const tp3Raw = document.getElementById('inputTP3')?.value.trim() || '';
+  const tp2Num = tp2Raw ? parseFloat(tp2Raw) : NaN;
+  const tp3Num = tp3Raw ? parseFloat(tp3Raw) : NaN;
+  const hasMultiTp = (Number.isFinite(tp2Num) && tp2Num > 0) || (Number.isFinite(tp3Num) && tp3Num > 0);
   bepEl.disabled = !hasMultiTp;
   if (!hasMultiTp) bepEl.checked = false;
   wrap?.classList.toggle('is-disabled', !hasMultiTp);
   if (hint) hint.hidden = hasMultiTp;
+  syncAutoBepBadge();
 }
 
 function setExtraTargetRowVisible(slot, visible) {
@@ -1741,15 +2131,21 @@ function syncPeriodInputs(fallbackText = '') {
 }
 
 function openAddSignalModal() {
-  if (!isAdminMode || !dom.addSignalModal) return;
+  if (!canUseAddSignalModal || !dom.addSignalModal) return;
   state.editingSignalId = null;
   state.clonedFromId = null;
   hideAuditLogPanel();
   dom.addSignalForm?.reset();
   const editIdEl = document.getElementById('inputEditId');
   if (editIdEl) editIdEl.value = '';
-  if (dom.addSignalTitle) dom.addSignalTitle.textContent = 'Buat Target Sinyal';
-  if (dom.submitSignalBtn) dom.submitSignalBtn.textContent = 'Simpan & Pantau Harga';
+  const isUserLocalMode = canManageLocalUserSignals && !isAdminMode;
+  if (dom.addSignalTitle) {
+    dom.addSignalTitle.textContent = isUserLocalMode ? 'Tambah Sinyal Pribadi (Lokal)' : 'Buat Target Sinyal';
+  }
+  syncAddSignalModalCopy(isUserLocalMode);
+  if (dom.submitSignalBtn) {
+    dom.submitSignalBtn.textContent = isUserLocalMode ? 'Simpan Sinyal Pribadi' : 'Simpan & Pantau Harga';
+  }
   if (dom.resetOverrideBtn) dom.resetOverrideBtn.hidden = true;
   setExtraBuyRowVisible(2, false);
   setExtraBuyRowVisible(3, false);
@@ -1759,6 +2155,7 @@ function openAddSignalModal() {
   if (statusEl) statusEl.value = 'Ongoing';
   const lockEl = document.getElementById('inputStatusLocked');
   if (lockEl) lockEl.checked = false;
+  syncStatusLockUI();
   const autoBepEl = document.getElementById('inputAutoBEP');
   if (autoBepEl) autoBepEl.checked = false;
   syncAutoBepAvailability();
@@ -1771,13 +2168,20 @@ function openAddSignalModal() {
 }
 
 function openEditSignalModal(item) {
-  if (!isAdminMode || !dom.addSignalModal || !item) return;
+  if (!canUseAddSignalModal || !dom.addSignalModal || !item) return;
+  if (!isAdminMode && !item.isUserLocal) return;
   state.editingSignalId = item.id;
   state.clonedFromId = null;
   dom.addSignalForm?.reset();
   const editIdEl = document.getElementById('inputEditId');
   if (editIdEl) editIdEl.value = item.id || '';
-  if (dom.addSignalTitle) dom.addSignalTitle.textContent = `Edit Sinyal ${item.Ticker || ''}`;
+  const isUserLocalMode = canManageLocalUserSignals && !isAdminMode;
+  if (dom.addSignalTitle) {
+    dom.addSignalTitle.textContent = isUserLocalMode
+      ? `Edit Sinyal Pribadi ${item.Ticker || ''}`
+      : `Edit Sinyal ${item.Ticker || ''}`;
+  }
+  syncAddSignalModalCopy(isUserLocalMode);
   if (dom.submitSignalBtn) dom.submitSignalBtn.textContent = 'Simpan Perubahan';
   if (dom.resetOverrideBtn) dom.resetOverrideBtn.hidden = !item.hasOverride;
 
@@ -1798,6 +2202,7 @@ function openEditSignalModal(item) {
   setVal('inputStatus', normalizeSignalStatus(item.Status));
   const lockEl = document.getElementById('inputStatusLocked');
   if (lockEl) lockEl.checked = Boolean(item.StatusLocked);
+  syncStatusLockUI();
 
   const hasBuy2 = Boolean(item.Buy2 && String(item.Buy2).trim() !== '');
   const hasBuy3 = Boolean(item.Buy3 && String(item.Buy3).trim() !== '');
@@ -1829,6 +2234,7 @@ function openEditSignalModal(item) {
   if (autoBepEl && !autoBepEl.disabled) {
     autoBepEl.checked = Boolean(item.AutoBEP);
   }
+  syncAutoBepBadge();
 
   renderAuditLogPanel(item);
   dom.addSignalModal.classList.add('open');
@@ -1903,6 +2309,7 @@ function openCloneSignalModal(item) {
   const editIdEl = document.getElementById('inputEditId');
   if (editIdEl) editIdEl.value = '';
   if (dom.addSignalTitle) dom.addSignalTitle.textContent = `Clone Sinyal ${item.Ticker || ''}`;
+  syncAddSignalModalCopy(false);
   if (dom.submitSignalBtn) dom.submitSignalBtn.textContent = 'Simpan Sinyal Baru';
   if (dom.resetOverrideBtn) dom.resetOverrideBtn.hidden = true;
   hideAuditLogPanel();
@@ -1925,6 +2332,7 @@ function openCloneSignalModal(item) {
   setVal('inputStatus', 'Ongoing');
   const lockEl = document.getElementById('inputStatusLocked');
   if (lockEl) lockEl.checked = false;
+  syncStatusLockUI();
 
   const hasBuy2 = Boolean(item.Buy2 && String(item.Buy2).trim() !== '');
   const hasBuy3 = Boolean(item.Buy3 && String(item.Buy3).trim() !== '');
@@ -1956,6 +2364,7 @@ function openCloneSignalModal(item) {
   if (autoBepEl && !autoBepEl.disabled) {
     autoBepEl.checked = Boolean(item.AutoBEP);
   }
+  syncAutoBepBadge();
 
   dom.addSignalModal.classList.add('open');
   syncBodyScrollLock();
@@ -1976,6 +2385,8 @@ function closeAddSignalModal() {
   setExtraBuyRowVisible(3, false);
   setExtraTargetRowVisible(2, false);
   setExtraTargetRowVisible(3, false);
+  syncStatusLockUI();
+  syncAutoBepAvailability();
   syncBodyScrollLock();
 }
 
@@ -2519,6 +2930,7 @@ function updateFirebaseAdminUI() {
   if (dom.fbImportSignalsCsvBtn) dom.fbImportSignalsCsvBtn.disabled = !canBackupOps;
   if (dom.fbRestoreBackupJsonBtn) dom.fbRestoreBackupJsonBtn.disabled = !canBackupOps;
   if (!user) clearPendingImport();
+  syncMarketSocketDot();
 }
 
 function openFirebaseAdminModal(initialMsg = '', tone = '') {
@@ -2674,7 +3086,7 @@ function syncArchivedStateWithSheet(sheetRows) {
     liveMap.set(getSignalKey(item), item);
   }
 
-  const localCustomIds = new Set(isAdminMode ? loadCustomSignals().map((c) => String(c.id)) : []);
+  const localCustomIds = new Set(isAdminMode ? loadCustomSignals().map((c) => String(c.id)) : (canManageLocalUserSignals ? loadUserLocalSignals().map((c) => String(c.id)) : []));
   const shouldSyncKey = (key) => key.startsWith('sheet_') || (!key.startsWith('default_') && !localCustomIds.has(key));
 
   let changed = false;
@@ -6101,6 +6513,7 @@ function createCardMarkup(entry, idx) {
           </div>
         </div>
         <div class="card-top-right">
+          ${item.isUserLocal ? `<span class="local-pill" title="Sinyal pribadi tersimpan lokal di browser ini">Pribadi</span>` : ''}
           ${stalePillHtml}
           ${rr ? `<span class="rr-pill">${escapeHtml(rr)}</span>` : ''}
           ${quickCopyBtnHtml}
@@ -6222,8 +6635,8 @@ function createCardMarkup(entry, idx) {
             </svg>
           </button>
                     ${
-            isAdminMode
-              ? `<button type="button" class="btn-icon-outline btn-icon-outline--edit admin-only" data-action="edit" data-idx="${ideaIdx}" title="Edit Target 2/3 &amp; Status" aria-label="Edit sinyal">✎</button>`
+            isAdminMode || (canManageLocalUserSignals && item.isUserLocal)
+              ? `<button type="button" class="btn-icon-outline btn-icon-outline--edit" data-action="edit" data-idx="${ideaIdx}" title="${item.isUserLocal ? 'Edit sinyal pribadi' : 'Edit Target 2/3 &amp; Status'}" aria-label="Edit sinyal">✎</button>`
               : ''
           }
           ${
@@ -6237,8 +6650,8 @@ function createCardMarkup(entry, idx) {
               : ''
           }
           ${
-            isAdminMode
-              ? `<button type="button" class="btn-icon-outline btn-icon-outline--danger admin-only" data-action="delete" data-idx="${ideaIdx}" title="Hapus sinyal" aria-label="Hapus sinyal">✕</button>`
+            isAdminMode || (canManageLocalUserSignals && item.isUserLocal)
+              ? `<button type="button" class="btn-icon-outline btn-icon-outline--danger" data-action="delete" data-idx="${ideaIdx}" title="${item.isUserLocal ? 'Hapus sinyal pribadi' : 'Hapus sinyal'}" aria-label="Hapus sinyal">✕</button>`
               : ''
           }
         </div>
@@ -6365,8 +6778,17 @@ function renderIdeas() {
       )
     : evaluatedAll;
 
-  renderWinratePanel(scopeEntries);
-  void renderCumulativePerfChart(dom.perfChartPanel, scopeEntries);
+  const hasUserLocalSignals = canManageLocalUserSignals && evaluatedAll.some(({ item }) => Boolean(item?.isUserLocal));
+  if (dom.userLocalStatsWrap) {
+    dom.userLocalStatsWrap.hidden = !hasUserLocalSignals;
+  }
+  const includeLocalInStats = !canManageLocalUserSignals || readIncludeLocalInStats();
+  const statsScopeEntries = includeLocalInStats
+    ? scopeEntries
+    : scopeEntries.filter(({ item }) => !item?.isUserLocal);
+
+  renderWinratePanel(statsScopeEntries);
+  void renderCumulativePerfChart(dom.perfChartPanel, statsScopeEntries);
 
   const activeScope = scopeEntries.filter(({ evalInfo }) => evalInfo.tab !== 'Archived' && evalInfo.tab !== 'Stoploss');
   const ongoingInScope = activeScope.filter(({ evalInfo }) => evalInfo.status !== 'Hold').length;
@@ -6491,7 +6913,7 @@ function renderIdeas() {
 // Load Daftar Sinyal & Sinkronisasi Harga Yahoo Finance
 // ========================================================
 function rebuildSignalsFromBase(baseRows) {
-  const custom = isAdminMode ? loadCustomSignals() : [];
+  const custom = isAdminMode ? loadCustomSignals() : (canManageLocalUserSignals ? loadUserLocalSignals() : []);
   const overrides = isAdminMode ? loadSignalOverrides() : {};
   const mappedBase = baseRows.map((item) => {
     const sheetOrig = {
@@ -6744,7 +7166,10 @@ async function loadSignalList({ forceFetch = false } = {}) {
 }
 
 async function refreshData({ notifyArchived = true, notifySheetError = false, forceFetch = false } = {}) {
-  if (state.loading) return;
+  if (state.loading) {
+    if (forceFetch) state.refreshQueued = true;
+    return;
+  }
   state.loading = true;
   state.lastRefreshAt = Date.now();
   dom.refreshBtn.classList.add('spinning');
@@ -6780,6 +7205,7 @@ async function refreshData({ notifyArchived = true, notifySheetError = false, fo
         showToast(sheetStatus.error, 3800);
       }
       updateTimestamp();
+      syncMarketSocketDot();
       renderIdeas();
       return;
     }
@@ -6888,6 +7314,7 @@ async function refreshData({ notifyArchived = true, notifySheetError = false, fo
       }
       if (sheetStatus.ok && (sheetStatus.source === 'sheet' || sheetStatus.source === 'firebase')) updateTimestamp();
     }
+    syncMarketSocketDot();
 
     renderIdeas();
     if (pendingDeepLinkTicker) {
@@ -6903,6 +7330,10 @@ async function refreshData({ notifyArchived = true, notifySheetError = false, fo
   } finally {
     state.loading = false;
     dom.refreshBtn.classList.remove('spinning');
+    if (state.refreshQueued) {
+      state.refreshQueued = false;
+      void refreshData({ notifyArchived: false, forceFetch: true });
+    }
   }
 }
 
@@ -7127,9 +7558,10 @@ function bindEvents() {
     }
 
     if (action === 'edit') {
-      if (!isAdminMode) return;
       const item = state.signals[Number(btn.dataset.idx)];
-      if (item) openEditSignalModal(item);
+      if (!item) return;
+      if (!isAdminMode && !(canManageLocalUserSignals && item.isUserLocal)) return;
+      openEditSignalModal(item);
       return;
     }
 
@@ -7206,9 +7638,24 @@ function bindEvents() {
     }
 
     if (action === 'delete') {
-      if (!isAdminMode) return;
       const item = state.signals[Number(btn.dataset.idx)];
       if (!item) return;
+      if (canManageLocalUserSignals && item.isUserLocal && !isAdminMode) {
+        const tickerLabel = item.Ticker || item.YahooSymbol || 'sinyal';
+        if (!confirm(`Hapus sinyal pribadi ${tickerLabel} dari browser ini?`)) return;
+        const nextLocal = loadUserLocalSignals().filter((c) => c.id !== item.id);
+        saveUserLocalSignals(nextLocal);
+        const key = getSignalKey(item);
+        delete state.archivedMap[key];
+        writeJSON(STORAGE_KEYS.archivedState, state.archivedMap);
+        delete state.buyHitsMap[key];
+        persistBuyHitsMap();
+        state.signals = state.signals.filter((s) => s.id !== item.id);
+        renderIdeas();
+        showToast(`Sinyal pribadi ${tickerLabel} dihapus`);
+        return;
+      }
+      if (!isAdminMode) return;
       const tickerLabel = item.Ticker || item.YahooSymbol || 'sinyal';
       const backendTarget = isFirebaseBackendActive() ? 'Cloud Firestore' : 'Google Sheets';
       if (isFirebaseBackendActive() && !item.isCustom && !getCurrentFirebaseUser()) {
@@ -7680,7 +8127,7 @@ function bindEvents() {
   }
 
   // Tambah sinyal custom (khusus dashboard admin)
-  if (isAdminMode && dom.addSignalBtn && dom.addSignalModal && dom.addSignalForm) {
+  if (canUseAddSignalModal && dom.addSignalBtn && dom.addSignalModal && dom.addSignalForm) {
     dom.addSignalBtn.addEventListener('click', openAddSignalModal);
     dom.closeAddSignalBtn?.addEventListener('click', closeAddSignalModal);
     dom.cancelAddSignalBtn?.addEventListener('click', closeAddSignalModal);
@@ -7865,6 +8312,51 @@ function bindEvents() {
         Analysis: analysis
       };
 
+      if (canManageLocalUserSignals && !isAdminMode) {
+        const nowIso = getWibDateYmd();
+        const nowMs = Date.now();
+        if (editId) {
+          const existingLocal = loadUserLocalSignals().find((c) => c.id === editId);
+          if (!existingLocal) {
+            showToast('Sinyal pribadi tidak ditemukan.');
+            return;
+          }
+          const updatedLocal = loadUserLocalSignals().map((c) =>
+            c.id === editId
+              ? { ...c, ...fields, Period: period || (periodCleared ? '' : (c.Period || '')), isCustom: true, isUserLocal: true, updatedAt: nowMs }
+              : c
+          );
+          saveUserLocalSignals(updatedLocal);
+          state.signals = state.signals.map((s) =>
+            s.id === editId
+              ? { ...s, ...fields, Period: period || (periodCleared ? '' : (s.Period || '')), isCustom: true, isUserLocal: true, updatedAt: nowMs }
+              : s
+          );
+          closeAddSignalModal();
+          renderIdeas();
+          showToast(`Sinyal pribadi ${fields.Ticker} diperbarui`);
+          await refreshData({ notifyArchived: false, forceFetch: true });
+          return;
+        }
+        const newLocalSignal = {
+          id: `userlocal-${nowMs}-${Math.random().toString(36).slice(2, 7)}`,
+          ...fields,
+          Period: period || '',
+          StartDate: nowIso,
+          createdAt: nowMs,
+          updatedAt: nowMs,
+          isCustom: true,
+          isUserLocal: true
+        };
+        const nextLocal = [newLocalSignal, ...loadUserLocalSignals()];
+        saveUserLocalSignals(nextLocal);
+        state.signals = [newLocalSignal, ...state.signals];
+        closeAddSignalModal();
+        renderIdeas();
+        showToast(`Sinyal pribadi ${fields.Ticker} disimpan lokal!`);
+        return;
+      }
+
       if (editId) {
         const fbActiveEdit = isFirebaseBackendActive();
         if (isAdminMode && fbActiveEdit && !getCurrentFirebaseUser()) {
@@ -7987,7 +8479,7 @@ function bindEvents() {
         } else {
           showToast(`Sinyal ${fields.Ticker} diperbarui (${status})`);
         }
-        await refreshData({ notifyArchived: false });
+        await refreshData({ notifyArchived: false, forceFetch: true });
         return;
       }
 
@@ -8130,6 +8622,32 @@ function bindEvents() {
     });
   }
 
+  // Toggle opsional user: sertakan sinyal pribadi (lokal) ke Winrate & Portfolio Heat
+  if (dom.includeLocalInStatsToggle) {
+    dom.includeLocalInStatsToggle.checked = readIncludeLocalInStats();
+    dom.includeLocalInStatsToggle.addEventListener('change', () => {
+      writeIncludeLocalInStats(dom.includeLocalInStatsToggle.checked);
+      renderIdeas();
+    });
+  }
+
+  document.getElementById('inputStatusLocked')?.addEventListener('change', syncStatusLockUI);
+  document.getElementById('inputAutoBEP')?.addEventListener('change', syncAutoBepBadge);
+  // Export / Import JSON backup sinyal pribadi (khusus user)
+  if (canManageLocalUserSignals && dom.exportUserLocalJsonBtn) {
+    dom.exportUserLocalJsonBtn.addEventListener('click', () => exportUserLocalSignalsJson());
+  }
+  if (canManageLocalUserSignals && dom.importUserLocalJsonBtn && dom.importUserLocalJsonInput) {
+    dom.importUserLocalJsonBtn.addEventListener('click', () => {
+      dom.importUserLocalJsonInput.value = '';
+      dom.importUserLocalJsonInput.click();
+    });
+    dom.importUserLocalJsonInput.addEventListener('change', (event) => {
+      const file = event.target?.files?.[0];
+      if (file) void importUserLocalSignalsJsonFile(file);
+    });
+  }
+
   // Urutan kartu sinyal cerdas (Active, Archived, Stoploss — tersimpan di localStorage)
   if (dom.activeSortSelect) {
     dom.activeSortSelect.value = state.activeSort;
@@ -8200,6 +8718,12 @@ function bindEvents() {
     if (event.target === dom.disclaimerModal) closeDisclaimerModal();
   });
 
+  dom.idxMarketBadge?.addEventListener('click', openIdxSessionModal);
+  dom.closeIdxSessionBtn?.addEventListener('click', () => closeIdxSessionModal({ returnFocus: true }));
+  dom.idxSessionModal?.addEventListener('click', (event) => {
+    if (event.target === dom.idxSessionModal) closeIdxSessionModal({ returnFocus: true });
+  });
+
   // Modal Chart
   if (dom.shareChartBtn) {
     dom.shareChartBtn.addEventListener('click', openShareChartModal);
@@ -8248,6 +8772,7 @@ function bindEvents() {
       if (dom.chartModal.classList.contains('open')) closeChartModal();
       if (dom.firebaseAdminModal?.classList.contains('open')) closeFirebaseAdminModal();
       if (dom.addSignalModal?.classList.contains('open')) closeAddSignalModal();
+      if (dom.idxSessionModal?.classList.contains('open')) closeIdxSessionModal({ returnFocus: true });
       if (dom.disclaimerModal.classList.contains('open')) closeDisclaimerModal();
     }
   });
@@ -8258,6 +8783,7 @@ function bindEvents() {
     dom.statusStrip.classList.add('offline');
     dom.statusStrip.title = '';
     dom.statusText.textContent = 'Offline • menampilkan data tersimpan';
+    syncMarketSocketDot();
   });
 
   window.addEventListener('online', () => {
@@ -8283,8 +8809,15 @@ function init() {
       console.warn('Firebase Auth init gagal:', err);
     });
   }
-  updateIdxMarketBadge();
-  setInterval(() => updateIdxMarketBadge(), 30000);
+  startLiveClock();
+  syncMarketSocketDot();
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      startLiveClock();
+    } else {
+      stopLiveClock();
+    }
+  });
   initPWA({
     showToast,
     onModalChange: syncBodyScrollLock

@@ -20,6 +20,7 @@ export const CONFIG = {
   FIREBASE_SDK_VERSION: '10.14.1',
   FIREBASE_SIGNALS_COLLECTION: 'signals',
   FIREBASE_RECAP_COLLECTION: 'recap',
+  FIREBASE_GLOBAL_IDEAS_COLLECTION: 'global_ideas',
   FIREBASE_CONFIG: {
     apiKey: 'AIzaSyBm_K0E5H9IDV5kH1OURvQR76gKnZWuU6k',
     authDomain: 'dti-folk-trader-72ee9.firebaseapp.com',
@@ -66,7 +67,9 @@ export const CONFIG = {
 
   // Kontrol akses UI: false = tampilan user (sembunyikan & hapus fitur Buat Target Sinyal)
   // Ubah ke true hanya pada deploy dashboard admin
-  ADMIN_MODE: true
+  ADMIN_MODE: true,
+  // Khusus build user (ADMIN_MODE: false): izinkan tambah/edit/hapus sinyal pribadi di localStorage
+  ALLOW_USER_LOCAL_CUSTOM_SIGNALS: false
 };
 
 export const STORAGE_KEYS = {
