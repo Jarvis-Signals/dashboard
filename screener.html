@@ -335,7 +335,7 @@
             <div class="sc-detail-sub" id="detailModalSub">-</div>
           </div>
         </div>
-        <div class="sc-detail-head-actions">
+        <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
           <button id="detailBookmarkBtn" type="button" class="sc-star-btn" title="Simpan ke favorit lokal" aria-label="Simpan favorit">☆</button>
           <button id="closeDetailBtn" type="button" class="icon-btn" aria-label="Tutup detail">✕</button>
         </div>
@@ -344,11 +344,11 @@
       <div class="sc-detail-body">
         <div class="sc-detail-price-strip">
           <div>
-            <div class="sc-detail-price-row">
+            <div style="display:flex;align-items:baseline;gap:8px">
               <span class="sc-detail-price-big" id="detailPrice">-</span>
-              <span id="detailChange" class="sc-detail-change-pill">-</span>
+              <span id="detailChange" style="font-size:0.84rem;font-weight:700">-</span>
             </div>
-            <div id="detailMetaDate" class="sc-detail-meta-date">-</div>
+            <div id="detailMetaDate" style="font-size:0.69rem;color:var(--text-muted);margin-top:2px">-</div>
           </div>
           <div class="sc-tf-switch" role="group" aria-label="Timeframe Detail">
             <button type="button" class="sc-tf-btn is-active" data-detail-tf="1d">1D Harian</button>
@@ -365,18 +365,8 @@
             <strong id="detailChartLabel">Grafik Candlestick &amp; Moving Averages</strong>
             <div class="sc-btn-group">
               <button id="loadChartBtn" type="button" class="sc-btn">Tampilkan Chart</button>
-              <button id="toggleChartVisBtn" type="button" class="sc-btn" data-chart-hidden="0" hidden>Sembunyikan Chart</button>
               <button id="toggleMaBtn" type="button" class="sc-btn" data-ma-on="1" hidden>EMA20 / SMA50 / 200</button>
             </div>
-          </div>
-          <div id="chartRangeBar" class="sc-chart-range-bar" role="group" aria-label="Rentang waktu chart" hidden>
-            <button type="button" class="sc-range-btn" data-chart-range="1d">1D</button>
-            <button type="button" class="sc-range-btn" data-chart-range="5d">5D</button>
-            <button type="button" class="sc-range-btn" data-chart-range="1m">1M</button>
-            <button type="button" class="sc-range-btn" data-chart-range="3m">3M</button>
-            <button type="button" class="sc-range-btn" data-chart-range="6m">6M</button>
-            <button type="button" class="sc-range-btn is-active" data-chart-range="ytd">YTD</button>
-            <button type="button" class="sc-range-btn" data-chart-range="1y">1Y</button>
           </div>
           <div id="detailChartMount" class="sc-chart-mount">
             Klik <strong>Tampilkan Chart</strong> untuk memuat grafik candlestick interaktif (Yahoo Finance).
@@ -395,7 +385,6 @@
 
         <div class="sc-detail-actions">
           <a id="detailCalcLink" href="./kalkulator" class="sc-btn sc-btn--primary">Buka di Kalkulator</a>
-          <button id="detailShareCardBtn" type="button" class="sc-btn">Share Card</button>
           <button id="detailCopyBtn" type="button" class="sc-btn">Salin Ringkasan</button>
           <button id="detailRefreshBtn" type="button" class="sc-btn">Refresh Live</button>
           <a id="detailYahooLink" href="https://finance.yahoo.com" target="_blank" rel="noopener noreferrer" class="sc-btn">Yahoo Finance ↗</a>

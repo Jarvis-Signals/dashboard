@@ -33,8 +33,6 @@ const state = {
   records: [],
   customRecords: new Map(), // ticker -> record (Cek Bebas)
   candlesCache: new Map(),  // ticker -> raw daily candles array (in-memory session)
-  chartRange: 'ytd',
-  chartHidden: false,
   bookmarks: new Set(),
   sourceMode: 'pending',    // 'eod' | 'cache' | 'live' | 'pending'
   marketDate: null,
@@ -76,8 +74,8 @@ function cacheDom() {
     'detailModal', 'detailLogoBox', 'detailModalTitle', 'detailModalSub',
     'detailBookmarkBtn', 'closeDetailBtn', 'detailPrice', 'detailChange',
     'detailMetaDate', 'detailGaugeGrid', 'detailChartLabel', 'loadChartBtn',
-    'toggleMaBtn', 'toggleChartVisBtn', 'chartRangeBar', 'detailChartMount', 'detailTabContent',
-    'detailCalcLink', 'detailShareCardBtn', 'detailCopyBtn', 'detailRefreshBtn', 'detailYahooLink',
+    'toggleMaBtn', 'detailChartMount', 'detailTabContent',
+    'detailCalcLink', 'detailCopyBtn', 'detailRefreshBtn', 'detailYahooLink',
     'toast'
   ];
   ids.forEach((id) => {
@@ -888,142 +886,6 @@ function destroyDetailChart() {
   state.chartLoadedTicker = null;
 }
 
-
-function applyChartTimeRange(chart, candles, rangeKey) {
-  if (!chart || !Array.isArray(candles) || !candles.length) return;
-  const key = String(rangeKey || 'ytd').toLowerCase();
-  if (key === '1y' || key === 'all') {
-    chart.timeScale().fitContent();
-    return;
-  }
-  const last = candles[candles.length - 1];
-  const lastStr = String(last.time || '');
-  const lastDate = new Date(`${lastStr}T00:00:00Z`);
-  if (Number.isNaN(lastDate.getTime())) {
-    chart.timeScale().fitContent();
-    return;
-  }
-  let fromDate = new Date(lastDate);
-  if (key === '1d') {
-    const startIdx = Math.max(0, candles.length - 2);
-    chart.timeScale().setVisibleRange({ from: candles[startIdx].time, to: last.time });
-    return;
-  }
-  if (key === '5d') fromDate.setUTCDate(fromDate.getUTCDate() - 7);
-  else if (key === '1m') fromDate.setUTCMonth(fromDate.getUTCMonth() - 1);
-  else if (key === '3m') fromDate.setUTCMonth(fromDate.getUTCMonth() - 3);
-  else if (key === '6m') fromDate.setUTCMonth(fromDate.getUTCMonth() - 6);
-  else if (key === 'ytd') fromDate = new Date(Date.UTC(lastDate.getUTCFullYear(), 0, 1));
-  else {
-    chart.timeScale().fitContent();
-    return;
-  }
-  const fromIso = fromDate.toISOString().slice(0, 10);
-  const firstCand = candles.find((c) => c.time >= fromIso) || candles[0];
-  chart.timeScale().setVisibleRange({ from: firstCand.time, to: last.time });
-}
-
-async function generateTechnicalShareCardBlob(rec, tf) {
-  const w = 1080;
-  const h = 1080;
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d');
-
-  // Background gradient
-  const bg = ctx.createLinearGradient(0, 0, w, h);
-  bg.addColorStop(0, '#0b1220');
-  bg.addColorStop(1, '#111c33');
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, w, h);
-
-  // Subtle card frame
-  ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
-  ctx.lineWidth = 2;
-  ctx.strokeRect(48, 48, w - 96, h - 96);
-
-  // Header brand
-  ctx.fillStyle = '#38bdf8';
-  ctx.font = '700 26px Inter, -apple-system, sans-serif';
-  ctx.fillText('CEK TEKNIKAL · DAILY TRADING IDEAS', 88, 118);
-
-  ctx.fillStyle = '#94a3b8';
-  ctx.font = '500 22px Inter, -apple-system, sans-serif';
-  ctx.fillText(`Timeframe: ${(state.detailTimeframe || '1d').toUpperCase()} · Data ${rec.marketDate || '-'}`, 88, 154);
-
-  // Ticker & Company
-  ctx.fillStyle = '#f8fafc';
-  ctx.font = '800 84px Inter, -apple-system, sans-serif';
-  ctx.fillText(String(rec.ticker || '-'), 88, 270);
-
-  ctx.fillStyle = '#cbd5e1';
-  ctx.font = '500 30px Inter, -apple-system, sans-serif';
-  const sub = `${rec.name || rec.ticker} · ${rec.sector || 'IDX'}`.slice(0, 44);
-  ctx.fillText(sub, 88, 316);
-
-  // Price & Change
-  ctx.fillStyle = '#ffffff';
-  ctx.font = '800 72px Inter, -apple-system, sans-serif';
-  ctx.fillText(formatPrice(rec.price, '-', 'IDR'), 88, 430);
-
-  const chgVal = Number(rec.changePct);
-  const chgColor = chgVal > 0 ? '#10b981' : chgVal < 0 ? '#ef4444' : '#94a3b8';
-  ctx.fillStyle = chgColor;
-  ctx.font = '700 38px Inter, -apple-system, sans-serif';
-  ctx.fillText(formatChg(rec.changePct), 88, 480);
-
-  // Overall Rating Pill
-  const ratingText = String(tf?.summary?.rating || 'Neutral');
-  const rColor = /Strong Buy/i.test(ratingText) ? '#10b981'
-    : /Buy/i.test(ratingText) ? '#22c55e'
-    : /Strong Sell/i.test(ratingText) ? '#ef4444'
-    : /Sell/i.test(ratingText) ? '#f97316' : '#f59e0b';
-  ctx.fillStyle = rColor;
-  ctx.fillRect(88, 520, 320, 66);
-  ctx.fillStyle = '#0b1220';
-  ctx.font = '800 34px Inter, -apple-system, sans-serif';
-  ctx.fillText(ratingText.toUpperCase(), 116, 565);
-
-  ctx.fillStyle = '#cbd5e1';
-  ctx.font = '600 28px Inter, -apple-system, sans-serif';
-  ctx.fillText(`Beli ${tf?.summary?.buy ?? 0}  ·  Netral ${tf?.summary?.neutral ?? 0}  ·  Jual ${tf?.summary?.sell ?? 0}`, 435, 562);
-
-  // Metric Grid (2x3)
-  const metrics = [
-    ['Moving Averages', `${tf?.maSummary?.rating || '-'} (${tf?.maSummary?.buy ?? 0}/${tf?.maSummary?.neutral ?? 0}/${tf?.maSummary?.sell ?? 0})`],
-    ['Oscillators', `${tf?.oscSummary?.rating || '-'} (${tf?.oscSummary?.buy ?? 0}/${tf?.oscSummary?.neutral ?? 0}/${tf?.oscSummary?.sell ?? 0})`],
-    ['RSI (14)', tf?.metrics?.rsi != null ? tf.metrics.rsi.toFixed(2) : '-'],
-    ['MACD (12,26,9)', tf?.metrics?.macd != null ? tf.metrics.macd.toFixed(2) : '-'],
-    ['ADX (14)', tf?.metrics?.adx != null ? tf.metrics.adx.toFixed(1) : '-'],
-    ['Rasio Vol (vs 20H)', rec.volRatio != null ? `${rec.volRatio.toFixed(2)}x` : '-']
-  ];
-
-  metrics.forEach(([label, val], idx) => {
-    const col = idx % 2;
-    const row = Math.floor(idx / 2);
-    const x = 88 + col * 462;
-    const y = 630 + row * 116;
-    ctx.fillStyle = 'rgba(30, 41, 59, 0.72)';
-    ctx.fillRect(x, y, 440, 96);
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.18)';
-    ctx.strokeRect(x, y, 440, 96);
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = '500 22px Inter, -apple-system, sans-serif';
-    ctx.fillText(label, x + 22, y + 36);
-    ctx.fillStyle = '#f8fafc';
-    ctx.font = '700 30px Inter, -apple-system, sans-serif';
-    ctx.fillText(val, x + 22, y + 74);
-  });
-
-  // Footer
-  ctx.fillStyle = '#64748b';
-  ctx.font = '500 20px Inter, -apple-system, sans-serif';
-  ctx.fillText('Bukan ajakan beli/jual. Analisis teknikal otomatis berbasis data Yahoo Finance.', 88, 1004);
-
-  return new Promise((resolve) => canvas.toBlob((blob) => resolve(blob), 'image/png'));
-}
-
 async function renderDetailChart(ticker) {
   if (!dom.detailChartMount) return;
   dom.detailChartMount.textContent = 'Memuat candlestick & indikator...';
@@ -1101,26 +963,12 @@ async function renderDetailChart(ticker) {
       addMA('SMA', 200, '#a855f7');
     }
 
-    applyChartTimeRange(chart, candles, state.chartRange || 'ytd');
+    chart.timeScale().fitContent();
     state.chartInstance = chart;
     state.chartLoadedTicker = ticker;
     if (dom.toggleMaBtn) {
       dom.toggleMaBtn.hidden = false;
       dom.toggleMaBtn.textContent = state.showMaOverlay ? 'Sembunyikan MA' : 'Tampilkan MA';
-    }
-    if (dom.toggleChartVisBtn) {
-      dom.toggleChartVisBtn.hidden = false;
-      dom.toggleChartVisBtn.textContent = state.chartHidden ? 'Tampilkan Lagi' : 'Sembunyikan Chart';
-      dom.toggleChartVisBtn.dataset.chartHidden = state.chartHidden ? '1' : '0';
-    }
-    if (dom.chartRangeBar) {
-      dom.chartRangeBar.hidden = false;
-      dom.chartRangeBar.querySelectorAll('[data-chart-range]').forEach((b) => {
-        b.classList.toggle('is-active', b.dataset.chartRange === (state.chartRange || 'ytd'));
-      });
-    }
-    if (dom.detailChartMount) {
-      dom.detailChartMount.classList.toggle('is-collapsed', !!state.chartHidden);
     }
     if (dom.loadChartBtn) dom.loadChartBtn.textContent = 'Muat Ulang Chart';
   } catch (err) {
@@ -1170,11 +1018,7 @@ function openDetailModal(ticker) {
   state.detailTimeframe = state.timeframe;
   state.detailTab = 'overview';
   destroyDetailChart();
-  state.chartHidden = false;
   if (dom.toggleMaBtn) dom.toggleMaBtn.hidden = true;
-  if (dom.toggleChartVisBtn) dom.toggleChartVisBtn.hidden = true;
-  if (dom.chartRangeBar) dom.chartRangeBar.hidden = true;
-  dom.detailChartMount.classList.remove('is-collapsed');
   if (dom.loadChartBtn) dom.loadChartBtn.textContent = 'Tampilkan Chart';
   dom.detailChartMount.innerHTML = 'Klik <strong>Tampilkan Chart</strong> untuk memuat grafik candlestick interaktif.';
 
@@ -1398,59 +1242,6 @@ function bindEvents() {
   dom.toggleMaBtn?.addEventListener('click', () => {
     state.showMaOverlay = !state.showMaOverlay;
     if (state.activeDetailTicker) renderDetailChart(state.activeDetailTicker);
-  });
-
-  dom.toggleChartVisBtn?.addEventListener('click', () => {
-    state.chartHidden = !state.chartHidden;
-    if (dom.detailChartMount) dom.detailChartMount.classList.toggle('is-collapsed', state.chartHidden);
-    dom.toggleChartVisBtn.dataset.chartHidden = state.chartHidden ? '1' : '0';
-    dom.toggleChartVisBtn.textContent = state.chartHidden ? 'Tampilkan Lagi' : 'Sembunyikan Chart';
-  });
-
-  dom.chartRangeBar?.addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-chart-range]');
-    if (!btn) return;
-    state.chartRange = btn.dataset.chartRange || 'ytd';
-    dom.chartRangeBar.querySelectorAll('[data-chart-range]').forEach((b) => {
-      b.classList.toggle('is-active', b === btn);
-    });
-    const dailyCandles = state.candlesCache.get(state.activeDetailTicker);
-    if (state.chartInstance && dailyCandles && dailyCandles.length) {
-      const candles = state.detailTimeframe === '1w' ? aggregateWeeklyCandles(dailyCandles) : dailyCandles;
-      applyChartTimeRange(state.chartInstance, candles, state.chartRange);
-    }
-  });
-
-  dom.detailShareCardBtn?.addEventListener('click', async () => {
-    const rec = getRecord(state.activeDetailTicker);
-    if (!rec) return;
-    const tf = getTfData(rec, state.detailTimeframe);
-    try {
-      const blob = await generateTechnicalShareCardBlob(rec, tf);
-      if (!blob) throw new Error('Gagal membuat gambar');
-      const fileName = `cek-teknikal-${rec.ticker}-${state.detailTimeframe || '1d'}.png`;
-      const file = new File([blob], fileName, { type: 'image/png' });
-      if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        await navigator.share({
-          title: `Cek Teknikal ${rec.ticker}`,
-          text: buildCopySummary(rec),
-          files: [file]
-        });
-        showToast('Share card berhasil dibagikan.');
-      } else {
-        const a = document.createElement('a');
-        const url = URL.createObjectURL(blob);
-        a.href = url;
-        a.download = fileName;
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(url), 4000);
-        showToast(`Share card diunduh: ${fileName}`);
-      }
-    } catch (err) {
-      if (err?.name !== 'AbortError') {
-        showToast(`Gagal membuat share card: ${err?.message || 'error'}`);
-      }
-    }
   });
 
   dom.detailRefreshBtn?.addEventListener('click', async () => {
