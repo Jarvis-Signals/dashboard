@@ -1,4 +1,4 @@
-import { CONFIG } from './config.js';
+import { CONFIG, resolveAdminLoginEmail } from './config.js';
 
 const DEFAULT_SDK_VERSION = '10.14.1';
 const DEFAULT_COL = 'screener_snapshot';
@@ -85,7 +85,7 @@ export async function initScreenerAuth(onChange) {
 export function formatScreenerAuthError(err, fallback = 'Operasi autentikasi gagal.') {
   const code = String(err?.code || '').trim();
   const map = {
-    'auth/invalid-credential': 'Email atau password salah.',
+    'auth/invalid-credential': 'Email/username atau password salah.',
     'auth/wrong-password': 'Password salah.',
     'auth/user-not-found': 'Akun email Admin tidak ditemukan di Firebase Auth.',
     'auth/invalid-email': 'Format email tidak valid.',
@@ -100,9 +100,15 @@ export function formatScreenerAuthError(err, fallback = 'Operasi autentikasi gag
 }
 
 export async function signInScreenerAdmin(email, password, { remember = true } = {}) {
-  const cleanEmail = String(email || '').trim();
-  if (!cleanEmail || !password) {
-    throw new Error('Email dan password Admin wajib diisi.');
+  const rawIdentifier = String(email || '').trim();
+  if (!rawIdentifier || !password) {
+    throw new Error('Email/username dan password Admin wajib diisi.');
+  }
+  const resolved = resolveAdminLoginEmail(rawIdentifier);
+  if (!resolved.ok) {
+    const err = new Error(resolved.error);
+    err.code = 'auth/unknown-username';
+    throw err;
   }
   const { sdk, auth } = await ensureAuth();
   try {
@@ -113,16 +119,20 @@ export async function signInScreenerAdmin(email, password, { remember = true } =
   } catch {
     // Tetap lanjut jika browser membatasi persistence
   }
-  const cred = await sdk.signInWithEmailAndPassword(auth, cleanEmail, password);
+  const cred = await sdk.signInWithEmailAndPassword(auth, resolved.email, password);
   cachedUser = cred.user;
   return cred.user;
 }
 
 export async function sendScreenerPasswordReset(email) {
-  const cleanEmail = String(email || '').trim();
-  if (!cleanEmail) throw new Error('Masukkan email Admin terlebih dahulu.');
+  const resolved = resolveAdminLoginEmail(email);
+  if (!resolved.ok) {
+    const err = new Error(resolved.error);
+    err.code = 'auth/unknown-username';
+    throw err;
+  }
   const { sdk, auth } = await ensureAuth();
-  await sdk.sendPasswordResetEmail(auth, cleanEmail);
+  await sdk.sendPasswordResetEmail(auth, resolved.email);
 }
 
 export async function signOutScreenerAdmin() {

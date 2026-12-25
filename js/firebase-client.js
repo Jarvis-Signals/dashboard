@@ -1,4 +1,4 @@
-import { CONFIG } from './config.js';
+import { CONFIG, resolveAdminLoginEmail } from './config.js';
 import {
   normalizeSignalStatus,
   parsePrice,
@@ -80,7 +80,7 @@ export function sanitizeFirestoreDocId(rawId) {
 function getFirebaseErrorMessage(err, fallback = 'Operasi Firebase gagal') {
   const code = String(err?.code || '').trim();
   const map = {
-    'auth/invalid-credential': 'Email atau password salah.',
+    'auth/invalid-credential': 'Email/username atau password salah.',
     'auth/wrong-password': 'Password salah.',
     'auth/user-not-found': 'Akun email Admin tidak ditemukan di Firebase Auth.',
     'auth/invalid-email': 'Format email tidak valid.',
@@ -461,9 +461,13 @@ export async function initFirebaseAuthListener(onChange) {
 }
 
 export async function signInFirebaseAdmin(email, password, { remember = true } = {}) {
-  const cleanEmail = String(email || '').trim();
-  if (!cleanEmail || !password) {
-    return { ok: false, error: 'Email dan password wajib diisi.' };
+  const rawIdentifier = String(email || '').trim();
+  if (!rawIdentifier || !password) {
+    return { ok: false, error: 'Email/username dan password wajib diisi.' };
+  }
+  const resolved = resolveAdminLoginEmail(rawIdentifier);
+  if (!resolved.ok) {
+    return { ok: false, code: 'auth/unknown-username', error: resolved.error };
   }
   try {
     const { auth, authMod } = await loadAuthSdk();
@@ -477,7 +481,7 @@ export async function signInFirebaseAdmin(email, password, { remember = true } =
     } catch (persistErr) {
       console.warn('setPersistence gagal, lanjut dengan mode default:', persistErr);
     }
-    const cred = await authMod.signInWithEmailAndPassword(auth, cleanEmail, password);
+    const cred = await authMod.signInWithEmailAndPassword(auth, resolved.email, password);
     cachedAuthUser = cred.user || null;
     return { ok: true, user: cachedAuthUser };
   } catch (err) {
@@ -490,13 +494,13 @@ export async function signInFirebaseAdmin(email, password, { remember = true } =
 }
 
 export async function sendFirebaseAdminPasswordReset(email) {
-  const cleanEmail = String(email || '').trim();
-  if (!cleanEmail) {
-    return { ok: false, error: 'Masukkan email Admin terlebih dahulu.' };
+  const resolved = resolveAdminLoginEmail(email);
+  if (!resolved.ok) {
+    return { ok: false, code: 'auth/unknown-username', error: resolved.error };
   }
   try {
     const { auth, authMod } = await loadAuthSdk();
-    await authMod.sendPasswordResetEmail(auth, cleanEmail);
+    await authMod.sendPasswordResetEmail(auth, resolved.email);
     return { ok: true };
   } catch (err) {
     return {

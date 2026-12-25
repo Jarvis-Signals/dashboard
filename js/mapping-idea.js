@@ -2970,7 +2970,7 @@ function bindEvents() {
     const email = dom.authEmail?.value.trim() || '';
     const password = dom.authPassword?.value || '';
     if (!email || !password) {
-      setAuthAlert(dom.authAlert, 'Email dan password wajib diisi.', 'error');
+      setAuthAlert(dom.authAlert, 'Email/username dan password wajib diisi.', 'error');
       return;
     }
     setAuthAlert(dom.authAlert, '');
@@ -2998,7 +2998,7 @@ function bindEvents() {
     e.preventDefault();
     const email = dom.authResetEmail?.value.trim() || '';
     if (!email) {
-      setAuthAlert(dom.authResetAlert, 'Masukkan email Admin terlebih dahulu.', 'error');
+      setAuthAlert(dom.authResetAlert, 'Masukkan email atau username Admin terlebih dahulu.', 'error');
       return;
     }
     setAuthAlert(dom.authResetAlert, '');

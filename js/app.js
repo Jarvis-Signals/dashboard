@@ -7845,7 +7845,7 @@ function bindEvents() {
       const email = dom.fbEmailInput?.value.trim() || '';
       const password = dom.fbPasswordInput?.value || '';
       if (!email || !password) {
-        setFbAuthAlert(dom.fbAuthAlert, 'Email dan password wajib diisi.', 'err');
+        setFbAuthAlert(dom.fbAuthAlert, 'Email/username dan password wajib diisi.', 'err');
         return;
       }
       setFbAuthAlert(dom.fbAuthAlert, '');
@@ -7873,7 +7873,7 @@ function bindEvents() {
       event.preventDefault();
       const email = dom.fbResetEmailInput?.value.trim() || '';
       if (!email) {
-        setFbAuthAlert(dom.fbResetAlert, 'Masukkan email Admin terlebih dahulu.', 'err');
+        setFbAuthAlert(dom.fbResetAlert, 'Masukkan email atau username Admin terlebih dahulu.', 'err');
         return;
       }
       setFbAuthAlert(dom.fbResetAlert, '');

@@ -423,9 +423,9 @@
             <div id="scAuthAlert" class="tv-auth-alert" role="alert" aria-live="polite" hidden></div>
             <form id="scAuthForm" class="tv-auth-form" autocomplete="on" novalidate>
               <div class="tv-auth-field">
-                <label class="tv-auth-label" for="scAuthEmail">Email Admin</label>
+                <label class="tv-auth-label" for="scAuthEmail">Email / Username Admin</label>
                 <div class="tv-auth-input-wrap">
-                  <input id="scAuthEmail" class="tv-auth-input" type="email" name="email" placeholder="admin@domain.com" required autocomplete="username" />
+                  <input id="scAuthEmail" class="tv-auth-input" type="text" name="username" placeholder="admin atau admin@domain.com" required autocomplete="username" autocapitalize="none" spellcheck="false" />
                 </div>
               </div>
               <div class="tv-auth-field">
@@ -455,14 +455,14 @@
           <div id="scAuthResetView" class="tv-auth-view" hidden>
             <div class="tv-auth-heading">
               <h3 class="tv-auth-title">Reset password</h3>
-              <p class="tv-auth-subtitle">Masukkan email Admin yang terdaftar untuk menerima tautan reset password.</p>
+              <p class="tv-auth-subtitle">Masukkan email atau username Admin yang terdaftar untuk menerima tautan reset password.</p>
             </div>
             <div id="scAuthResetAlert" class="tv-auth-alert" role="alert" aria-live="polite" hidden></div>
             <form id="scAuthResetForm" class="tv-auth-form" autocomplete="on" novalidate>
               <div class="tv-auth-field">
-                <label class="tv-auth-label" for="scAuthResetEmail">Email Admin</label>
+                <label class="tv-auth-label" for="scAuthResetEmail">Email / Username Admin</label>
                 <div class="tv-auth-input-wrap">
-                  <input id="scAuthResetEmail" class="tv-auth-input" type="email" name="email" placeholder="admin@domain.com" required autocomplete="email" />
+                  <input id="scAuthResetEmail" class="tv-auth-input" type="text" name="username" placeholder="admin atau admin@domain.com" required autocomplete="username" autocapitalize="none" spellcheck="false" />
                 </div>
               </div>
               <button id="scAuthResetSubmitBtn" type="submit" class="tv-auth-submit">

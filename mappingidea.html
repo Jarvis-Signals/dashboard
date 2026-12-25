@@ -515,9 +515,9 @@
             <div id="miAuthAlert" class="tv-auth-alert" role="alert" aria-live="polite" hidden></div>
             <form id="miAuthForm" class="tv-auth-form" autocomplete="on" novalidate>
               <div class="tv-auth-field">
-                <label class="tv-auth-label" for="miAuthEmail">Email Admin</label>
+                <label class="tv-auth-label" for="miAuthEmail">Email / Username Admin</label>
                 <div class="tv-auth-input-wrap">
-                  <input id="miAuthEmail" class="tv-auth-input" type="email" name="email" placeholder="admin@domain.com" required autocomplete="username" />
+                  <input id="miAuthEmail" class="tv-auth-input" type="text" name="username" placeholder="admin atau admin@domain.com" required autocomplete="username" autocapitalize="none" spellcheck="false" />
                 </div>
               </div>
               <div class="tv-auth-field">
@@ -548,14 +548,14 @@
           <div id="miAuthResetView" class="tv-auth-view" hidden>
             <div class="tv-auth-heading">
               <h3 class="tv-auth-title">Reset password</h3>
-              <p class="tv-auth-subtitle">Masukkan email Admin yang terdaftar untuk menerima tautan reset password.</p>
+              <p class="tv-auth-subtitle">Masukkan email atau username Admin yang terdaftar untuk menerima tautan reset password.</p>
             </div>
             <div id="miAuthResetAlert" class="tv-auth-alert" role="alert" aria-live="polite" hidden></div>
             <form id="miAuthResetForm" class="tv-auth-form" autocomplete="on" novalidate>
               <div class="tv-auth-field">
-                <label class="tv-auth-label" for="miAuthResetEmail">Email Admin</label>
+                <label class="tv-auth-label" for="miAuthResetEmail">Email / Username Admin</label>
                 <div class="tv-auth-input-wrap">
-                  <input id="miAuthResetEmail" class="tv-auth-input" type="email" name="email" placeholder="admin@domain.com" required autocomplete="email" />
+                  <input id="miAuthResetEmail" class="tv-auth-input" type="text" name="username" placeholder="admin atau admin@domain.com" required autocomplete="username" autocapitalize="none" spellcheck="false" />
                 </div>
               </div>
               <button id="miAuthResetSubmitBtn" type="submit" class="tv-auth-submit">

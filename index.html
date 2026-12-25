@@ -849,9 +849,9 @@
             <div id="fbAuthAlert" class="tv-auth-alert" role="alert" aria-live="polite" hidden></div>
             <form id="fbLoginForm" class="tv-auth-form" autocomplete="on" novalidate>
               <div class="tv-auth-field">
-                <label class="tv-auth-label" for="fbEmailInput">Email Admin</label>
+                <label class="tv-auth-label" for="fbEmailInput">Email / Username Admin</label>
                 <div class="tv-auth-input-wrap">
-                  <input id="fbEmailInput" class="tv-auth-input" type="email" name="email" autocomplete="username" placeholder="admin@domain.com" required />
+                  <input id="fbEmailInput" class="tv-auth-input" type="text" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="admin atau admin@domain.com" required />
                 </div>
               </div>
               <div class="tv-auth-field">
@@ -881,14 +881,14 @@
           <div id="fbAuthResetView" class="tv-auth-view" hidden>
             <div class="tv-auth-heading">
               <h3 class="tv-auth-title">Reset password</h3>
-              <p class="tv-auth-subtitle">Masukkan email Admin yang terdaftar untuk menerima tautan reset password.</p>
+              <p class="tv-auth-subtitle">Masukkan email atau username Admin yang terdaftar untuk menerima tautan reset password.</p>
             </div>
             <div id="fbResetAlert" class="tv-auth-alert" role="alert" aria-live="polite" hidden></div>
             <form id="fbResetForm" class="tv-auth-form" autocomplete="on" novalidate>
               <div class="tv-auth-field">
-                <label class="tv-auth-label" for="fbResetEmailInput">Email Admin</label>
+                <label class="tv-auth-label" for="fbResetEmailInput">Email / Username Admin</label>
                 <div class="tv-auth-input-wrap">
-                  <input id="fbResetEmailInput" class="tv-auth-input" type="email" name="email" autocomplete="email" placeholder="admin@domain.com" required />
+                  <input id="fbResetEmailInput" class="tv-auth-input" type="text" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="admin atau admin@domain.com" required />
                 </div>
               </div>
               <button id="fbResetSubmitBtn" type="submit" class="tv-auth-submit">
