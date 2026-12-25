@@ -1,4 +1,10 @@
-import { CONFIG, resolveAdminLoginEmail } from './config.js';
+import {
+  CONFIG,
+  resolveAdminLoginEmail,
+  ADMIN_UNAUTHORIZED_CODE,
+  isAuthorizedAdminUser,
+  getAdminUnauthorizedMessage
+} from './config.js';
 import {
   normalizeSignalStatus,
   parsePrice,
@@ -89,6 +95,7 @@ function getFirebaseErrorMessage(err, fallback = 'Operasi Firebase gagal') {
     'auth/too-many-requests': 'Terlalu banyak percobaan login. Tunggu sebentar lalu coba lagi.',
     'auth/unauthorized-domain': 'Domain ini belum didaftarkan di Authentication → Settings → Authorized domains.',
     'auth/network-request-failed': 'Koneksi jaringan ke Firebase gagal. Periksa internet Anda.',
+    [ADMIN_UNAUTHORIZED_CODE]: getAdminUnauthorizedMessage(),
     'permission-denied': 'Akses ditolak (permission-denied). Pastikan User UID Admin cocok di firestore.rules dan sudah klik Publish.',
     'unavailable': 'Server Firestore sedang tidak tersedia. Coba beberapa saat lagi.'
   };
@@ -435,7 +442,7 @@ export function unsubscribeFirestoreSignals() {
 }
 
 export function getCurrentFirebaseUser() {
-  return cachedAuthUser;
+  return isAuthorizedAdminUser(cachedAuthUser) ? cachedAuthUser : null;
 }
 
 export async function initFirebaseAuthListener(onChange) {
@@ -447,11 +454,36 @@ export async function initFirebaseAuthListener(onChange) {
       // noop
     }
   }
+  let rejectingUnauthorized = false;
   return new Promise((resolve) => {
     let resolved = false;
-    activeAuthUnsub = authMod.onAuthStateChanged(auth, (user) => {
+    activeAuthUnsub = authMod.onAuthStateChanged(auth, async (user) => {
+      if (user && !isAuthorizedAdminUser(user)) {
+        rejectingUnauthorized = true;
+        cachedAuthUser = null;
+        try {
+          await authMod.signOut(auth);
+        } catch {
+          // Abaikan error signOut paksa
+        } finally {
+          rejectingUnauthorized = false;
+        }
+        if (typeof onChange === 'function') {
+          onChange(null, { unauthorized: true, message: getAdminUnauthorizedMessage() });
+        }
+        if (!resolved) {
+          resolved = true;
+          resolve(null);
+        }
+        return;
+      }
+      if (!user && rejectingUnauthorized) {
+        return;
+      }
       cachedAuthUser = user || null;
-      if (typeof onChange === 'function') onChange(cachedAuthUser);
+      if (typeof onChange === 'function') {
+        onChange(cachedAuthUser, { unauthorized: false });
+      }
       if (!resolved) {
         resolved = true;
         resolve(cachedAuthUser);
@@ -482,7 +514,20 @@ export async function signInFirebaseAdmin(email, password, { remember = true } =
       console.warn('setPersistence gagal, lanjut dengan mode default:', persistErr);
     }
     const cred = await authMod.signInWithEmailAndPassword(auth, resolved.email, password);
-    cachedAuthUser = cred.user || null;
+    if (!isAuthorizedAdminUser(cred.user)) {
+      cachedAuthUser = null;
+      try {
+        await authMod.signOut(auth);
+      } catch {
+        // Abaikan error signOut paksa
+      }
+      return {
+        ok: false,
+        code: ADMIN_UNAUTHORIZED_CODE,
+        error: getAdminUnauthorizedMessage()
+      };
+    }
+    cachedAuthUser = cred.user;
     return { ok: true, user: cachedAuthUser };
   } catch (err) {
     return {

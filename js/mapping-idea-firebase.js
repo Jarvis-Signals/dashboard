@@ -1,4 +1,10 @@
-import { CONFIG, resolveAdminLoginEmail } from './config.js';
+import {
+  CONFIG,
+  resolveAdminLoginEmail,
+  ADMIN_UNAUTHORIZED_CODE,
+  isAuthorizedAdminUser,
+  getAdminUnauthorizedMessage
+} from './config.js';
 
 const DEFAULT_SDK_VERSION = '10.14.1';
 const DEFAULT_COL = 'global_ideas';
@@ -63,22 +69,56 @@ async function ensureAuth() {
 }
 
 export function getGlobalIdeasUser() {
-  return cachedUser;
+  return isAuthorizedAdminUser(cachedUser) ? cachedUser : null;
 }
 
 export async function initGlobalIdeasAuth(onChange) {
   if (!isGlobalFirebaseConfigured()) return null;
   const { sdk, auth } = await ensureAuth();
   if (typeof activeAuthUnsub === 'function') {
-    activeAuthUnsub();
+    try {
+      activeAuthUnsub();
+    } catch {
+      // noop
+    }
     activeAuthUnsub = null;
   }
-  cachedUser = auth.currentUser || null;
-  activeAuthUnsub = sdk.onAuthStateChanged(auth, (user) => {
-    cachedUser = user || null;
-    if (typeof onChange === 'function') onChange(cachedUser);
+  let rejectingUnauthorized = false;
+  return new Promise((resolve) => {
+    let resolved = false;
+    activeAuthUnsub = sdk.onAuthStateChanged(auth, async (user) => {
+      if (user && !isAuthorizedAdminUser(user)) {
+        rejectingUnauthorized = true;
+        cachedUser = null;
+        try {
+          await sdk.signOut(auth);
+        } catch {
+          // Abaikan error signOut paksa
+        } finally {
+          rejectingUnauthorized = false;
+        }
+        if (typeof onChange === 'function') {
+          onChange(null, { unauthorized: true, message: getAdminUnauthorizedMessage() });
+        }
+        if (!resolved) {
+          resolved = true;
+          resolve(null);
+        }
+        return;
+      }
+      if (!user && rejectingUnauthorized) {
+        return;
+      }
+      cachedUser = user || null;
+      if (typeof onChange === 'function') {
+        onChange(cachedUser, { unauthorized: false });
+      }
+      if (!resolved) {
+        resolved = true;
+        resolve(cachedUser);
+      }
+    });
   });
-  return activeAuthUnsub;
 }
 
 export function formatGlobalAuthError(err, fallback = 'Operasi autentikasi gagal.') {
@@ -92,7 +132,8 @@ export function formatGlobalAuthError(err, fallback = 'Operasi autentikasi gagal
     'auth/user-disabled': 'Akun Admin ini telah dinonaktifkan di Firebase Auth.',
     'auth/too-many-requests': 'Terlalu banyak percobaan login. Tunggu sebentar lalu coba lagi.',
     'auth/unauthorized-domain': 'Domain ini belum didaftarkan di Authentication → Settings → Authorized domains.',
-    'auth/network-request-failed': 'Koneksi jaringan ke Firebase gagal. Periksa internet Anda.'
+    'auth/network-request-failed': 'Koneksi jaringan ke Firebase gagal. Periksa internet Anda.',
+    [ADMIN_UNAUTHORIZED_CODE]: getAdminUnauthorizedMessage()
   };
   if (code && map[code]) return map[code];
   return err?.message || fallback;
@@ -121,7 +162,18 @@ export async function signInGlobalIdeasAdmin(email, password, { remember = true 
     console.warn('setPersistence gagal, lanjut dengan mode default:', persistErr);
   }
   const cred = await sdk.signInWithEmailAndPassword(auth, resolved.email, password);
-  cachedUser = cred.user || null;
+  if (!isAuthorizedAdminUser(cred.user)) {
+    cachedUser = null;
+    try {
+      await sdk.signOut(auth);
+    } catch {
+      // Abaikan error signOut paksa
+    }
+    const err = new Error(getAdminUnauthorizedMessage());
+    err.code = ADMIN_UNAUTHORIZED_CODE;
+    throw err;
+  }
+  cachedUser = cred.user;
   return cachedUser;
 }
 

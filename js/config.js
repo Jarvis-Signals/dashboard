@@ -74,11 +74,13 @@ export const CONFIG = {
   // Kontrol akses UI: false = tampilan user (sembunyikan & hapus fitur Buat Target Sinyal)
   // Ubah ke true hanya pada deploy dashboard admin
   ADMIN_MODE: true,
+  // UID Firebase Auth yang diizinkan mengakses panel Admin (selaras dengan firestore.rules)
+  ADMIN_UID: 'Wj8Pqb0qqlZYWPorQAvVzMRg6p02',
   // Alias username -> email Firebase Auth (opsional, untuk login admin tanpa mengetik email penuh).
   // Catatan keamanan: karena aplikasi ini web statis, nilai di sini terlihat di source code klien.
   // Format key: huruf kecil tanpa spasi (case-insensitive saat dicocokkan).
   ADMIN_USERNAME_ALIASES: {
-     'admin': 'jarvisfm.fund.id@gmail.com'
+    // 'admin': 'email-admin-anda@domain.com'
   },
   // Khusus build user (ADMIN_MODE: false): izinkan tambah/edit/hapus sinyal pribadi di localStorage
   ALLOW_USER_LOCAL_CUSTOM_SIGNALS: false
@@ -89,6 +91,18 @@ export const CONFIG = {
  * - Input yang mengandung '@' langsung diperlakukan sebagai email biasa.
  * - Input tanpa '@' dicari pada CONFIG.ADMIN_USERNAME_ALIASES (case-insensitive).
  */
+export const ADMIN_UNAUTHORIZED_CODE = 'auth/unauthorized-admin-uid';
+
+export function isAuthorizedAdminUser(user) {
+  if (!user || !user.uid) return false;
+  const expectedUid = String(CONFIG.ADMIN_UID || '').trim();
+  return Boolean(expectedUid) && String(user.uid).trim() === expectedUid;
+}
+
+export function getAdminUnauthorizedMessage() {
+  return 'Akses ditolak: akun ini tidak terdaftar sebagai Admin (UID tidak sesuai).';
+}
+
 export function resolveAdminLoginEmail(identifier) {
   const raw = String(identifier || '').trim();
   if (!raw) {

@@ -1,4 +1,9 @@
-import { CONFIG } from './config.js';
+import {
+  CONFIG,
+  ADMIN_UNAUTHORIZED_CODE,
+  isAuthorizedAdminUser,
+  getAdminUnauthorizedMessage
+} from './config.js';
 import { isYahooProxyConfigured, fetchYahooChart } from './api.js';
 import { initDisclaimer, isDisclaimerOpen, closeDisclaimerModal } from './disclaimer.js';
 import { initPWA } from './pwa.js';
@@ -18,6 +23,7 @@ import {
   formatGlobalAuthError,
   getGlobalIdeasUser,
   subscribeGlobalIdeas,
+  unsubscribeGlobalIdeas,
   createGlobalIdea,
   updateGlobalIdea,
   updateGlobalIdeaOutcome,
@@ -805,8 +811,101 @@ function getRelatedIdeas(current, limit = 4) {
 // ========================================================
 // Admin Helpers: Auth, Composer, Image Compression & Modals
 // ========================================================
+let miDisclaimerStarted = false;
+let miIdeasSubscribed = false;
+let miLastGateNotice = '';
+
 function isAdminAuthed() {
-  return isAdminMode && Boolean(state.user || getGlobalIdeasUser());
+  return isAdminMode && isAuthorizedAdminUser(state.user || getGlobalIdeasUser());
+}
+
+function isAdminGateEnforced() {
+  return isAdminMode && isGlobalFirebaseConfigured();
+}
+
+function isAdminGateLocked() {
+  return isAdminGateEnforced() && !isAdminAuthed();
+}
+
+function setAdminGateChecking(checking) {
+  document.documentElement.classList.toggle('admin-gate-checking', Boolean(checking));
+  if (checking) {
+    document.querySelector('main.widget')?.setAttribute('inert', '');
+  }
+}
+
+async function startGlobalIdeasSubscription() {
+  if (isAdminGateLocked()) return;
+  try {
+    if (dom.statusText) dom.statusText.textContent = 'Menghubungkan ke Firestore...';
+    await subscribeGlobalIdeas(
+      (rows) => {
+        if (isAdminGateLocked()) return;
+        state.ideas = rows;
+        state.loaded = true;
+        state.loadError = false;
+        dom.statusStrip?.classList.remove('offline', 'demo', 'sheet-warn');
+        if (dom.statusText) dom.statusText.textContent = `Live • ${rows.length} Mapping Idea`;
+        renderAutoPanel();
+        renderView();
+        if (isAdminAuthed()) void runAutoChecks({ force: false });
+      },
+      (err) => {
+        console.warn('Snapshot global_ideas error:', err);
+        state.loadError = true;
+        dom.statusStrip?.classList.add('sheet-warn');
+        if (dom.statusText) dom.statusText.textContent = 'Gagal memuat global_ideas — periksa koneksi atau Firestore Rules';
+        renderView();
+      }
+    );
+  } catch (err) {
+    console.error(err);
+    miIdeasSubscribed = false;
+    state.loadError = true;
+    dom.statusStrip?.classList.add('offline');
+    if (dom.statusText) dom.statusText.textContent = 'Tidak dapat terhubung ke Firestore';
+    renderView();
+  }
+}
+
+function lockAdminGate(initialMsg = '', tone = 'error') {
+  if (!isAdminGateEnforced()) return;
+  document.documentElement.classList.remove('admin-gate-checking');
+  document.documentElement.classList.add('admin-gate-locked');
+  document.querySelector('main.widget')?.setAttribute('inert', '');
+  unsubscribeGlobalIdeas();
+  miIdeasSubscribed = false;
+  state.user = null;
+  state.ideas = [];
+  state.loaded = false;
+  state.loadError = false;
+  state.autoAlerts = {};
+  state.activeIdeaId = '';
+  if (isDisclaimerOpen()) {
+    closeDisclaimerModal({ persistChoice: false, acknowledgeSession: true });
+  }
+  if (dom.lightboxModal?.classList.contains('open')) closeLightbox();
+  if (dom.outcomeModal?.classList.contains('open')) closeOutcomeModal();
+  if (dom.composerModal?.classList.contains('open')) closeComposer();
+  syncAdminUI();
+  renderAutoPanel();
+  renderView();
+  openAuthModal(initialMsg, initialMsg ? (tone || 'error') : 'info');
+}
+
+function unlockAdminGateAndStart() {
+  document.documentElement.classList.remove('admin-gate-checking', 'admin-gate-locked');
+  document.querySelector('main.widget')?.removeAttribute('inert');
+  miLastGateNotice = '';
+  syncAdminUI();
+  if (!miDisclaimerStarted) {
+    miDisclaimerStarted = true;
+    initDisclaimer({ onModalChange: syncModalOpenClass, bindEscape: false });
+  }
+  if (!miIdeasSubscribed) {
+    miIdeasSubscribed = true;
+    void startGlobalIdeasSubscription();
+  }
 }
 
 function syncModalOpenClass() {
@@ -1144,7 +1243,7 @@ function openAuthModal(initialMsg = '', tone = 'info') {
 }
 
 function closeAuthModal() {
-  if (!dom.authModal) return;
+  if (!dom.authModal || isAdminGateLocked()) return;
   setAuthPasswordVisible(false);
   setAuthAlert(dom.authAlert, '');
   setAuthAlert(dom.authResetAlert, '');
@@ -2963,7 +3062,7 @@ function bindEvents() {
     dom.authPassword?.focus();
   });
   dom.authModal?.addEventListener('click', (e) => {
-    if (e.target === dom.authModal) closeAuthModal();
+    if (e.target === dom.authModal && !isAdminGateLocked()) closeAuthModal();
   });
   dom.authForm?.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -2973,6 +3072,7 @@ function bindEvents() {
       setAuthAlert(dom.authAlert, 'Email/username dan password wajib diisi.', 'error');
       return;
     }
+    miLastGateNotice = '';
     setAuthAlert(dom.authAlert, '');
     setAuthSubmitLoading(dom.authSubmitBtn, true, 'Masuk', 'Memproses...');
     try {
@@ -2982,14 +3082,16 @@ function bindEvents() {
       state.user = user;
       if (dom.authPassword) dom.authPassword.value = '';
       setAuthPasswordVisible(false);
-      syncAdminUI();
+      unlockAdminGateAndStart();
       renderAutoPanel();
       renderView();
       closeAuthModal();
       showToast('Login Admin berhasil.');
       if (state.loaded) void runAutoChecks({ force: false });
     } catch (err) {
-      setAuthAlert(dom.authAlert, formatGlobalAuthError(err, 'Gagal login Admin.'), 'error');
+      const msg = formatGlobalAuthError(err, 'Gagal login Admin.');
+      if (err?.code === ADMIN_UNAUTHORIZED_CODE) miLastGateNotice = msg;
+      setAuthAlert(dom.authAlert, msg, 'error');
     } finally {
       setAuthSubmitLoading(dom.authSubmitBtn, false, 'Masuk', 'Memproses...');
     }
@@ -3022,19 +3124,25 @@ function bindEvents() {
     void copyText(uid, 'User UID disalin!');
   });
   dom.authLogoutBtn?.addEventListener('click', async () => {
+    miLastGateNotice = '';
     await signOutGlobalIdeasAdmin();
-    state.user = null;
     if (dom.authResetView) dom.authResetView.hidden = true;
-    state.autoAlerts = {};
-    syncAdminUI();
-    renderAutoPanel();
-    renderView();
+    if (isAdminGateEnforced()) {
+      lockAdminGate('', 'info');
+    } else {
+      state.user = null;
+      state.autoAlerts = {};
+      syncAdminUI();
+      renderAutoPanel();
+      renderView();
+    }
     showToast('Logout Admin berhasil.');
   });
 
   // Keyboard shortcuts
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
+      if (isAdminGateLocked()) return;
       if (isDisclaimerOpen()) {
         closeDisclaimerModal({ persistChoice: false, acknowledgeSession: true });
       } else if (dom.lightboxModal?.classList.contains('open')) {
@@ -3085,7 +3193,6 @@ async function init() {
   applyAppVersion();
   applyAdminMode();
   bindEvents();
-  initDisclaimer({ onModalChange: syncModalOpenClass, bindEscape: false });
   initPWA({
     showToast,
     onModalChange: syncModalOpenClass,
@@ -3093,9 +3200,14 @@ async function init() {
   });
   syncAdminUI();
   syncStickyOffset();
-  renderView();
 
   if (!isGlobalFirebaseConfigured()) {
+    document.documentElement.classList.remove('admin-gate-checking', 'admin-gate-locked');
+    document.querySelector('main.widget')?.removeAttribute('inert');
+    if (!miDisclaimerStarted) {
+      miDisclaimerStarted = true;
+      initDisclaimer({ onModalChange: syncModalOpenClass, bindEscape: false });
+    }
     state.loadError = true;
     dom.statusStrip?.classList.add('demo');
     if (dom.statusText) dom.statusText.textContent = 'Firebase belum dikonfigurasi di js/config.js';
@@ -3103,49 +3215,37 @@ async function init() {
     return;
   }
 
-  if (isAdminMode) {
+  if (isAdminGateEnforced()) {
+    setAdminGateChecking(true);
     try {
-      await initGlobalIdeasAuth((user) => {
-        state.user = user;
-        if (!user) state.autoAlerts = {};
-        syncAdminUI();
-        renderAutoPanel();
-        renderView();
-        if (user && state.loaded) void runAutoChecks({ force: false });
+      await initGlobalIdeasAuth((user, meta = {}) => {
+        if (user && isAuthorizedAdminUser(user)) {
+          state.user = user;
+          unlockAdminGateAndStart();
+          renderAutoPanel();
+          renderView();
+          if (state.loaded) void runAutoChecks({ force: false });
+        } else {
+          state.user = null;
+          if (meta?.unauthorized) {
+            miLastGateNotice = meta.message || getAdminUnauthorizedMessage();
+            lockAdminGate(miLastGateNotice, 'error');
+          } else {
+            lockAdminGate(miLastGateNotice, miLastGateNotice ? 'error' : 'info');
+          }
+        }
       });
     } catch (err) {
       console.warn('Auth init gagal:', err);
+      miLastGateNotice = 'Gagal memverifikasi sesi Admin Firebase. Periksa koneksi internet lalu muat ulang atau masuk kembali.';
+      lockAdminGate(miLastGateNotice, 'error');
     }
+    return;
   }
 
-  try {
-    if (dom.statusText) dom.statusText.textContent = 'Menghubungkan ke Firestore...';
-    await subscribeGlobalIdeas(
-      (rows) => {
-        state.ideas = rows;
-        state.loaded = true;
-        state.loadError = false;
-        dom.statusStrip?.classList.remove('offline', 'demo', 'sheet-warn');
-        if (dom.statusText) dom.statusText.textContent = `Live • ${rows.length} Mapping Idea`;
-        renderAutoPanel();
-        renderView();
-        if (isAdminAuthed()) void runAutoChecks({ force: false });
-      },
-      (err) => {
-        console.warn('Snapshot global_ideas error:', err);
-        state.loadError = true;
-        dom.statusStrip?.classList.add('sheet-warn');
-        if (dom.statusText) dom.statusText.textContent = 'Gagal memuat global_ideas — periksa koneksi atau Firestore Rules';
-        renderView();
-      }
-    );
-  } catch (err) {
-    console.error(err);
-    state.loadError = true;
-    dom.statusStrip?.classList.add('offline');
-    if (dom.statusText) dom.statusText.textContent = 'Tidak dapat terhubung ke Firestore';
-    renderView();
-  }
+  document.documentElement.classList.remove('admin-gate-checking', 'admin-gate-locked');
+  document.querySelector('main.widget')?.removeAttribute('inert');
+  unlockAdminGateAndStart();
 }
 
 init();

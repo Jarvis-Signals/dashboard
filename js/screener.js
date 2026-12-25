@@ -1,4 +1,9 @@
-import { CONFIG } from './config.js';
+import {
+  CONFIG,
+  ADMIN_UNAUTHORIZED_CODE,
+  isAuthorizedAdminUser,
+  getAdminUnauthorizedMessage
+} from './config.js';
 import { isYahooProxyConfigured, fetchYahooChart, ensureLightweightCharts } from './api.js';
 import { initDisclaimer, isDisclaimerOpen, closeDisclaimerModal } from './disclaimer.js';
 import { initPWA } from './pwa.js';
@@ -39,7 +44,9 @@ import {
   sendScreenerPasswordReset,
   signOutScreenerAdmin,
   subscribeScreenerSnapshot,
+  unsubscribeScreenerSnapshot,
   subscribeUniverseConfig,
+  unsubscribeUniverseConfig,
   saveScreenerSnapshot,
   saveUniverseConfig
 } from './screener-firebase.js';
@@ -1042,7 +1049,89 @@ async function renderCandlestickChart(candles, isIntraday) {
   if (dom.ohlcBar) dom.ohlcBar.textContent = formatOhlcText(last, last?.volume);
 }
 
+let scDisclaimerStarted = false;
+let scDataStarted = false;
+let scLastGateNotice = '';
+
+function isScreenerAdminAuthed() {
+  return isAuthorizedAdminUser(state.user || getScreenerUser());
+}
+
+function isAdminGateEnforced() {
+  return Boolean(CONFIG.ADMIN_MODE) && isScreenerFirebaseConfigured();
+}
+
+function isAdminGateLocked() {
+  return isAdminGateEnforced() && !isScreenerAdminAuthed();
+}
+
+function setAdminGateChecking(checking) {
+  document.documentElement.classList.toggle('admin-gate-checking', Boolean(checking));
+  if (checking) {
+    document.querySelector('main.widget')?.setAttribute('inert', '');
+  }
+}
+
+function clearScreenerChartData() {
+  try {
+    candleSeries?.setData([]);
+    volumeSeries?.setData([]);
+  } catch {
+    // Abaikan jika chart belum siap
+  }
+}
+
+function lockAdminGate(initialMsg = '', isSuccess = false) {
+  if (!isAdminGateEnforced()) return;
+  document.documentElement.classList.remove('admin-gate-checking');
+  document.documentElement.classList.add('admin-gate-locked');
+  document.querySelector('main.widget')?.setAttribute('inert', '');
+  unsubscribeScreenerSnapshot();
+  unsubscribeUniverseConfig();
+  scDataStarted = false;
+  state.user = null;
+  state.snapshot = null;
+  state.universeConfig = null;
+  state.selectedTicker = '';
+  state.selectedMeta = null;
+  state.selectedCandles = [];
+  state.selectedQuote = null;
+  state.selectedAnalysis = null;
+  state.chartReqSeq++;
+  state.isScanning = false;
+  state.scanAbort = true;
+  clearScreenerChartData();
+  if (isDisclaimerOpen()) closeDisclaimerModal();
+  if (dom.universeModal?.classList.contains('open')) closeUniverseModal();
+  renderAll();
+  syncAdminAuthUI();
+  openAuthModal(initialMsg, isSuccess);
+}
+
+function unlockAdminGateAndStart() {
+  document.documentElement.classList.remove('admin-gate-checking', 'admin-gate-locked');
+  document.querySelector('main.widget')?.removeAttribute('inert');
+  scLastGateNotice = '';
+  syncAdminAuthUI();
+  if (!scDisclaimerStarted) {
+    scDisclaimerStarted = true;
+    initDisclaimer({ onModalChange: syncModalOpenClass, bindEscape: false });
+  }
+  if (!scDataStarted) {
+    scDataStarted = true;
+    if (isScreenerFirebaseConfigured()) {
+      subscribeUniverseConfig((cfg) => {
+        if (isAdminGateLocked()) return;
+        state.universeConfig = cfg || null;
+        updateHeaderMeta();
+      }).catch((err) => console.warn('subscribeUniverseConfig error:', err));
+    }
+    void subscribeCurrentSnapshot();
+  }
+}
+
 async function loadTickerChart(ticker, { scrollToChart = false } = {}) {
+  if (isAdminGateLocked()) return;
   const code = normalizeTickerCode(ticker);
   if (!code) return;
   const seq = ++state.chartReqSeq;
@@ -1164,6 +1253,7 @@ function exportFilteredCsv() {
 }
 
 async function subscribeCurrentSnapshot() {
+  if (isAdminGateLocked()) return;
   const docId = `${state.universe}_${state.snapTf}`;
   const cached = readSnapCache(docId);
   state.snapshot = cached || null;
@@ -1184,7 +1274,7 @@ async function subscribeCurrentSnapshot() {
     await subscribeScreenerSnapshot(
       docId,
       (data) => {
-        if (docId !== `${state.universe}_${state.snapTf}`) return;
+        if (isAdminGateLocked() || docId !== `${state.universe}_${state.snapTf}`) return;
         state.snapshot = data && Array.isArray(data.items) ? data : null;
         if (state.snapshot) writeSnapCache(docId, state.snapshot);
         renderAll();
@@ -1359,6 +1449,7 @@ function bindEvents() {
 
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
+      if (isAdminGateLocked()) return;
       if (isDisclaimerOpen()) {
         closeDisclaimerModal();
         return;
@@ -1383,7 +1474,7 @@ function applyAdminMode() {
 }
 
 function syncAdminAuthUI() {
-  const authed = Boolean(state.user);
+  const authed = isScreenerAdminAuthed();
   dom.adminAuthBtn?.classList.toggle('is-authed', authed);
   if (dom.adminAuthBtn) {
     dom.adminAuthBtn.title = authed
@@ -1420,29 +1511,30 @@ function showAuthAlert(el, msg, isSuccess = false) {
   if (!msg) {
     el.hidden = true;
     el.textContent = '';
-    el.classList.remove('is-success');
+    el.classList.remove('is-success', 'is-error');
     return;
   }
   el.textContent = msg;
   el.classList.toggle('is-success', Boolean(isSuccess));
+  el.classList.toggle('is-error', !isSuccess);
   el.hidden = false;
 }
 
-function openAuthModal() {
+function openAuthModal(initialMsg = '', isSuccess = false) {
   if (!dom.authModal) return;
-  showAuthAlert(dom.authAlert, '');
+  showAuthAlert(dom.authAlert, initialMsg, isSuccess);
   showAuthAlert(dom.authResetAlert, '');
-  setAuthView(state.user ? 'session' : 'login');
+  setAuthView(isScreenerAdminAuthed() ? 'session' : 'login');
   dom.authModal.hidden = false;
   dom.authModal.classList.add('open');
   syncModalOpenClass();
-  if (!state.user) {
+  if (!isScreenerAdminAuthed()) {
     setTimeout(() => dom.authEmail?.focus(), 60);
   }
 }
 
 function closeAuthModal() {
-  if (!dom.authModal) return;
+  if (!dom.authModal || isAdminGateLocked()) return;
   dom.authModal.classList.remove('open');
   dom.authModal.hidden = true;
   syncModalOpenClass();
@@ -1693,7 +1785,7 @@ function bindAdminEvents() {
   dom.adminAuthBtn?.addEventListener('click', openAuthModal);
   dom.closeAuthBtn?.addEventListener('click', closeAuthModal);
   dom.authModal?.addEventListener('click', (e) => {
-    if (e.target === dom.authModal) closeAuthModal();
+    if (e.target === dom.authModal && !isAdminGateLocked()) closeAuthModal();
   });
 
   dom.authTogglePwdBtn?.addEventListener('click', () => {
@@ -1725,18 +1817,23 @@ function bindAdminEvents() {
       showAuthAlert(dom.authAlert, 'Email/username dan password wajib diisi.');
       return;
     }
+    scLastGateNotice = '';
     showAuthAlert(dom.authAlert, '');
     if (dom.authSubmitBtn) {
       dom.authSubmitBtn.disabled = true;
       dom.authSubmitBtn.classList.add('is-loading');
     }
     try {
-      await signInScreenerAdmin(email, pwd, { remember });
+      const user = await signInScreenerAdmin(email, pwd, { remember });
+      state.user = user;
       if (dom.authPassword) dom.authPassword.value = '';
+      unlockAdminGateAndStart();
       showToast('Login Admin berhasil.');
       closeAuthModal();
     } catch (err) {
-      showAuthAlert(dom.authAlert, formatScreenerAuthError(err, 'Login gagal.'));
+      const msg = formatScreenerAuthError(err, 'Login gagal.');
+      if (err?.code === ADMIN_UNAUTHORIZED_CODE) scLastGateNotice = msg;
+      showAuthAlert(dom.authAlert, msg);
     } finally {
       if (dom.authSubmitBtn) {
         dom.authSubmitBtn.disabled = false;
@@ -1782,10 +1879,15 @@ function bindAdminEvents() {
   });
 
   dom.authLogoutBtn?.addEventListener('click', async () => {
+    scLastGateNotice = '';
     try {
       await signOutScreenerAdmin();
+      if (isAdminGateEnforced()) {
+        lockAdminGate('', false);
+      } else {
+        closeAuthModal();
+      }
       showToast('Logout Admin berhasil.');
-      closeAuthModal();
     } catch (err) {
       showToast(`Gagal logout: ${err?.message || ''}`);
     }
@@ -1832,34 +1934,38 @@ async function init() {
   updateMarketNotice();
   syncSegmentedButtons();
   bindEvents();
-  initDisclaimer({ onModalChange: syncModalOpenClass, bindEscape: false });
   initPWA({ showToast, onModalChange: syncModalOpenClass });
 
-  if (isScreenerFirebaseConfigured()) {
+  if (isAdminGateEnforced()) {
+    setAdminGateChecking(true);
     try {
-      await initScreenerAuth((user) => {
-        state.user = user || null;
+      await initScreenerAuth((user, meta = {}) => {
         state.authReady = true;
-        syncAdminAuthUI();
+        if (user && isAuthorizedAdminUser(user)) {
+          state.user = user;
+          unlockAdminGateAndStart();
+        } else {
+          state.user = null;
+          if (meta?.unauthorized) {
+            scLastGateNotice = meta.message || getAdminUnauthorizedMessage();
+            lockAdminGate(scLastGateNotice, false);
+          } else {
+            lockAdminGate(scLastGateNotice, false);
+          }
+        }
       });
-      state.user = getScreenerUser();
-      state.authReady = true;
-      syncAdminAuthUI();
     } catch (err) {
       console.warn('Screener auth init error:', err);
       state.authReady = true;
-      syncAdminAuthUI();
+      scLastGateNotice = 'Gagal memverifikasi sesi Admin Firebase. Periksa koneksi internet lalu muat ulang atau masuk kembali.';
+      lockAdminGate(scLastGateNotice, false);
     }
+    return;
   }
 
-  if (isScreenerFirebaseConfigured()) {
-    subscribeUniverseConfig((cfg) => {
-      state.universeConfig = cfg || null;
-      updateHeaderMeta();
-    }).catch((err) => console.warn('subscribeUniverseConfig error:', err));
-  }
-
-  await subscribeCurrentSnapshot();
+  document.documentElement.classList.remove('admin-gate-checking', 'admin-gate-locked');
+  document.querySelector('main.widget')?.removeAttribute('inert');
+  unlockAdminGateAndStart();
 }
 
 init();

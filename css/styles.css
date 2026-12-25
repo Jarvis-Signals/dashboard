@@ -8204,6 +8204,75 @@ button.winrate-stat:focus-visible {
   background: rgba(15, 23, 42, 0.5);
 }
 
+/* ========================================================
+   v1.4.0-patch3: Strict Admin UID Auth Gate (Anti-Flicker)
+   ======================================================== */
+html.admin-gate-checking main.widget,
+html.admin-gate-locked main.widget {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+html.admin-gate-checking body,
+html.admin-gate-locked body {
+  overflow: hidden;
+}
+
+html.admin-gate-checking body::before {
+  content: "";
+  position: fixed;
+  top: calc(50% - 24px);
+  left: 50%;
+  width: 28px;
+  height: 28px;
+  margin-left: -14px;
+  border-radius: 50%;
+  border: 2.5px solid rgba(148, 163, 184, 0.28);
+  border-top-color: var(--primary, #3b82f6);
+  animation: adminGateSpin 0.75s linear infinite;
+  z-index: 140;
+  pointer-events: none;
+}
+
+html.admin-gate-checking body::after {
+  content: "Memverifikasi sesi Admin...";
+  position: fixed;
+  top: calc(50% + 16px);
+  left: 50%;
+  transform: translateX(-50%);
+  font-family: "Inter", system-ui, -apple-system, sans-serif;
+  font-size: 0.84rem;
+  font-weight: 500;
+  color: var(--text-muted, #94a3b8);
+  white-space: nowrap;
+  z-index: 140;
+  pointer-events: none;
+}
+
+@keyframes adminGateSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+html.admin-gate-locked .modal-backdrop.tv-auth-backdrop {
+  z-index: 130;
+}
+
+html.admin-gate-locked #closeFirebaseAdminBtn,
+html.admin-gate-locked #fbAuthCloseBtn,
+html.admin-gate-locked #miCloseAuthBtn,
+html.admin-gate-locked #scCloseAuthBtn {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html.admin-gate-checking body::before {
+    animation: none;
+  }
+}
+
+
 .modal.tv-auth-modal,
 .modal.fb-modal.is-auth-view {
   width: 100%;

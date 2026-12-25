@@ -1,4 +1,12 @@
-import { CONFIG, DEFAULT_SIGNALS, DEMO_QUOTES, STORAGE_KEYS } from './config.js';
+import {
+  CONFIG,
+  DEFAULT_SIGNALS,
+  DEMO_QUOTES,
+  STORAGE_KEYS,
+  ADMIN_UNAUTHORIZED_CODE,
+  isAuthorizedAdminUser,
+  getAdminUnauthorizedMessage
+} from './config.js';
 import {
   escapeHtml,
   safeUrl,
@@ -63,6 +71,7 @@ import {
   getRecapCollectionName,
   fetchFirestoreSignals,
   subscribeFirestoreSignals,
+  unsubscribeFirestoreSignals,
   initFirebaseAuthListener,
   getCurrentFirebaseUser,
   signInFirebaseAdmin,
@@ -2894,9 +2903,114 @@ function setFbAdminLog(msg, tone = '') {
   dom.fbAdminLog.classList.toggle('is-err', tone === 'err');
 }
 
+let adminAutoRefreshTimer = null;
+let adminVisibilityBound = false;
+let adminRuntimeStarted = false;
+let adminDataLoadedForSession = false;
+let lastAdminGateNotice = '';
+
+function isAdminGateEnforced() {
+  return isAdminMode && isFirebaseBackendActive();
+}
+
+function getAuthorizedAdminSession() {
+  const user = state.firebaseUser || getCurrentFirebaseUser();
+  return isAuthorizedAdminUser(user) ? user : null;
+}
+
+function isAdminGateLocked() {
+  return isAdminGateEnforced() && !getAuthorizedAdminSession();
+}
+
+function setAdminGateChecking(checking) {
+  document.documentElement.classList.toggle('admin-gate-checking', Boolean(checking));
+  const mainEl = document.querySelector('main.widget');
+  if (checking) {
+    mainEl?.setAttribute('inert', '');
+  }
+}
+
+function stopAdminAutoRefresh() {
+  if (adminAutoRefreshTimer !== null) {
+    clearInterval(adminAutoRefreshTimer);
+    adminAutoRefreshTimer = null;
+  }
+}
+
+function startAdminAutoRefresh() {
+  if (CONFIG.AUTO_REFRESH_SECONDS <= 0) return;
+  const minResumeGapMs = Math.min(15, CONFIG.AUTO_REFRESH_SECONDS) * 1000;
+  if (!adminVisibilityBound) {
+    adminVisibilityBound = true;
+    document.addEventListener('visibilitychange', () => {
+      if (
+        !isAdminGateLocked() &&
+        document.visibilityState === 'visible' &&
+        navigator.onLine &&
+        Date.now() - state.lastRefreshAt >= minResumeGapMs
+      ) {
+        refreshData({ notifyArchived: true });
+      }
+    });
+  }
+  if (adminAutoRefreshTimer === null) {
+    adminAutoRefreshTimer = setInterval(() => {
+      if (!isAdminGateLocked() && navigator.onLine && document.visibilityState === 'visible') {
+        refreshData({ notifyArchived: true });
+      }
+    }, CONFIG.AUTO_REFRESH_SECONDS * 1000);
+  }
+}
+
+function lockAdminGate(initialMsg = '', tone = 'err') {
+  if (!isAdminGateEnforced()) return;
+  document.documentElement.classList.remove('admin-gate-checking');
+  document.documentElement.classList.add('admin-gate-locked');
+  document.querySelector('main.widget')?.setAttribute('inert', '');
+  stopAdminAutoRefresh();
+  unsubscribeFirestoreSignals();
+  state.firebaseUser = null;
+  state.firestoreLiveConnected = false;
+  state.firestoreSnapshotRows = null;
+  state.firestoreSubStarting = null;
+  state.signals = [];
+  adminDataLoadedForSession = false;
+  lastCardsMarkup = '';
+  if (dom.cardsContainer) dom.cardsContainer.innerHTML = '';
+  if (isDisclaimerOpen()) {
+    closeDisclaimerModal({ persistChoice: false, acknowledgeSession: true });
+  }
+  if (dom.shareChartModal?.classList.contains('open')) {
+    closeShareChartModal({ returnFocus: false });
+  }
+  if (dom.chartModal?.classList.contains('open')) closeChartModal();
+  if (dom.addSignalModal?.classList.contains('open')) closeAddSignalModal();
+  if (dom.idxSessionModal?.classList.contains('open')) closeIdxSessionModal({ returnFocus: false });
+  openFirebaseAdminModal(initialMsg, initialMsg ? (tone || 'err') : 'info');
+}
+
+function unlockAdminGateAndStart() {
+  document.documentElement.classList.remove('admin-gate-checking', 'admin-gate-locked');
+  document.querySelector('main.widget')?.removeAttribute('inert');
+  lastAdminGateNotice = '';
+  updateFirebaseAdminUI();
+  if (!adminRuntimeStarted) {
+    adminRuntimeStarted = true;
+    initDisclaimer({
+      onModalChange: syncBodyScrollLock,
+      bindEscape: false
+    });
+  }
+  startAdminAutoRefresh();
+  if (!adminDataLoadedForSession) {
+    adminDataLoadedForSession = true;
+    void refreshData({ notifyArchived: true });
+  }
+}
+
 function updateFirebaseAdminUI() {
   if (!isAdminMode) return;
-  const user = state.firebaseUser || getCurrentFirebaseUser();
+  const user = getAuthorizedAdminSession();
   const fbActive = isFirebaseBackendActive();
   const projectId = CONFIG.FIREBASE_CONFIG?.projectId || '-';
 
@@ -3003,7 +3117,7 @@ function openFirebaseAdminModal(initialMsg = '', tone = '') {
   if (dom.fbAuthLoginView) dom.fbAuthLoginView.hidden = false;
   if (dom.fbAuthBackBtn) dom.fbAuthBackBtn.hidden = true;
   updateFirebaseAdminUI();
-  const isAuthed = Boolean(state.firebaseUser || getCurrentFirebaseUser());
+  const isAuthed = Boolean(getAuthorizedAdminSession());
   if (isAuthed) {
     setFbAdminLog(initialMsg, tone);
     setFbAuthAlert(dom.fbAuthAlert, '');
@@ -3139,7 +3253,7 @@ function formatImportIssuesLog(invalidRows, warnings) {
 }
 
 function closeFirebaseAdminModal() {
-  if (!dom.firebaseAdminModal) return;
+  if (!dom.firebaseAdminModal || isAdminGateLocked()) return;
   setFbPasswordVisible(false);
   setFbAuthAlert(dom.fbAuthAlert, '');
   setFbAuthAlert(dom.fbResetAlert, '');
@@ -7247,7 +7361,7 @@ async function loadSignalList({ forceFetch = false } = {}) {
 }
 
 async function refreshData({ notifyArchived = true, notifySheetError = false, forceFetch = false } = {}) {
-  if (state.loading) return;
+  if (state.loading || isAdminGateLocked()) return;
   state.loading = true;
   state.lastRefreshAt = Date.now();
   dom.refreshBtn.classList.add('spinning');
@@ -7826,7 +7940,7 @@ function bindEvents() {
       dom.fbPasswordInput?.focus();
     });
     dom.firebaseAdminModal.addEventListener('click', (event) => {
-      if (event.target === dom.firebaseAdminModal) closeFirebaseAdminModal();
+      if (event.target === dom.firebaseAdminModal && !isAdminGateLocked()) closeFirebaseAdminModal();
     });
 
     dom.fbCopyUidBtn?.addEventListener('click', async () => {
@@ -7848,6 +7962,7 @@ function bindEvents() {
         setFbAuthAlert(dom.fbAuthAlert, 'Email/username dan password wajib diisi.', 'err');
         return;
       }
+      lastAdminGateNotice = '';
       setFbAuthAlert(dom.fbAuthAlert, '');
       setFbAuthLoading(dom.fbLoginSubmitBtn, true, 'Masuk', 'Memproses...');
       try {
@@ -7858,10 +7973,13 @@ function bindEvents() {
           state.firebaseUser = res.user;
           if (dom.fbPasswordInput) dom.fbPasswordInput.value = '';
           setFbPasswordVisible(false);
-          updateFirebaseAdminUI();
+          unlockAdminGateAndStart();
           setFbAdminLog(`Login berhasil sebagai ${res.user?.email || res.user?.uid}.`, 'ok');
           showToast('Login Admin Firebase berhasil');
         } else {
+          if (res.code === ADMIN_UNAUTHORIZED_CODE) {
+            lastAdminGateNotice = res.error || getAdminUnauthorizedMessage();
+          }
           setFbAuthAlert(dom.fbAuthAlert, res.error || 'Gagal login Admin.', 'err');
         }
       } finally {
@@ -7895,11 +8013,16 @@ function bindEvents() {
     });
 
     dom.fbLogoutBtn?.addEventListener('click', async () => {
+      lastAdminGateNotice = '';
       const res = await signOutFirebaseAdmin();
       if (res.ok) {
-        state.firebaseUser = null;
-        updateFirebaseAdminUI();
-        setFbAdminLog('Berhasil logout dari akun Admin.', '');
+        if (isAdminGateEnforced()) {
+          lockAdminGate('', 'info');
+        } else {
+          state.firebaseUser = null;
+          updateFirebaseAdminUI();
+          setFbAdminLog('Berhasil logout dari akun Admin.', '');
+        }
         showToast('Logout Admin berhasil');
       } else {
         setFbAdminLog(res.error || 'Gagal logout.', 'err');
@@ -8861,6 +8984,7 @@ function bindEvents() {
   // Escape tutup popover / modal
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {
+      if (isAdminGateLocked()) return;
       if (isDisclaimerOpen()) {
         closeDisclaimerModal({ persistChoice: false, acknowledgeSession: true });
         return;
@@ -8890,6 +9014,7 @@ function bindEvents() {
   });
 
   window.addEventListener('online', () => {
+    if (isAdminGateLocked()) return;
     showToast('Koneksi kembali, menyinkronkan harga Yahoo Finance...');
     invalidateIhsgCache();
     refreshData({ notifyArchived: true });
@@ -8911,15 +9036,6 @@ function init() {
   applyAppVersion();
   applyAdminMode();
   bindEvents();
-  if (isAdminMode && isFirebaseBackendActive()) {
-    updateFirebaseAdminUI();
-    void initFirebaseAuthListener((user) => {
-      state.firebaseUser = user || null;
-      updateFirebaseAdminUI();
-    }).catch((err) => {
-      console.warn('Firebase Auth init gagal:', err);
-    });
-  }
   startLiveClock();
   syncMarketSocketDot();
   document.addEventListener('visibilitychange', () => {
@@ -8933,30 +9049,34 @@ function init() {
     showToast,
     onModalChange: syncBodyScrollLock
   });
-  initDisclaimer({
-    onModalChange: syncBodyScrollLock,
-    bindEscape: false
-  });
-  refreshData({ notifyArchived: true });
 
-  if (CONFIG.AUTO_REFRESH_SECONDS > 0) {
-    const minResumeGapMs = Math.min(15, CONFIG.AUTO_REFRESH_SECONDS) * 1000;
-    document.addEventListener('visibilitychange', () => {
-      if (
-        document.visibilityState === 'visible' &&
-        navigator.onLine &&
-        Date.now() - state.lastRefreshAt >= minResumeGapMs
-      ) {
-        refreshData({ notifyArchived: true });
+  if (isAdminGateEnforced()) {
+    setAdminGateChecking(true);
+    updateFirebaseAdminUI();
+    void initFirebaseAuthListener((user, meta = {}) => {
+      if (user && isAuthorizedAdminUser(user)) {
+        state.firebaseUser = user;
+        unlockAdminGateAndStart();
+      } else {
+        state.firebaseUser = null;
+        if (meta?.unauthorized) {
+          lastAdminGateNotice = meta.message || getAdminUnauthorizedMessage();
+          lockAdminGate(lastAdminGateNotice, 'err');
+        } else {
+          lockAdminGate(lastAdminGateNotice, lastAdminGateNotice ? 'err' : 'info');
+        }
       }
+    }).catch((err) => {
+      console.warn('Firebase Auth init gagal:', err);
+      lastAdminGateNotice = 'Gagal memverifikasi sesi Admin Firebase. Periksa koneksi internet lalu muat ulang atau masuk kembali.';
+      lockAdminGate(lastAdminGateNotice, 'err');
     });
-
-    setInterval(() => {
-      if (navigator.onLine && document.visibilityState === 'visible') {
-        refreshData({ notifyArchived: true });
-      }
-    }, CONFIG.AUTO_REFRESH_SECONDS * 1000);
+    return;
   }
+
+  document.documentElement.classList.remove('admin-gate-checking', 'admin-gate-locked');
+  document.querySelector('main.widget')?.removeAttribute('inert');
+  unlockAdminGateAndStart();
 }
 
 init();
