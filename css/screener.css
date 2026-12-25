@@ -1544,3 +1544,109 @@
     grid-column: 1 / -1;
   }
 }
+/* =========================================================
+   REVAMP v4: Chart Spacing + Hide Toggle + Time Range + Share Card
+   ========================================================= */
+
+.sc-chart-card {
+  margin-top: 2px;
+  display: flex;
+  flex-direction: column;
+}
+
+.sc-chart-head {
+  gap: 10px;
+  padding: 12px 14px;
+}
+
+.sc-chart-mount {
+  position: relative;
+  width: 100%;
+  height: 300px;
+  min-height: 260px;
+  padding: 10px 10px 6px 10px;
+  box-sizing: border-box;
+}
+
+.sc-chart-mount.is-collapsed {
+  display: none;
+}
+
+.sc-chart-range-bar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.sc-chart-range-bar::-webkit-scrollbar {
+  display: none;
+}
+.sc-chart-range-bar[hidden] {
+  display: none;
+}
+
+.sc-range-btn {
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-muted);
+  border-radius: 8px;
+  padding: 4px 10px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.sc-range-btn:hover {
+  color: var(--text-main, #f8fafc);
+  border-color: rgba(148, 163, 184, 0.35);
+}
+
+.sc-range-btn.is-active {
+  background: var(--accent, #3b82f6);
+  border-color: var(--accent, #3b82f6);
+  color: #ffffff;
+}
+
+/* Sub-tabs breathing room & sticky separation */
+.sc-tabs {
+  margin-top: 4px;
+  padding: 6px;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.sc-tab-btn {
+  padding: 8px 13px;
+}
+
+#detailTabContent {
+  margin-top: 2px;
+}
+
+/* Detail action bar with 5 buttons (Share Card included) */
+.sc-detail-actions {
+  display: grid;
+  grid-template-columns: 1.35fr 1fr 1fr 1fr 1fr;
+  gap: 8px;
+  margin-top: 4px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+@media (max-width: 720px) {
+  .sc-chart-mount {
+    height: 260px;
+    padding: 8px 6px 4px 6px;
+  }
+  .sc-detail-actions {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .sc-detail-actions .sc-btn--primary {
+    grid-column: 1 / -1;
+  }
+}
