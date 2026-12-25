@@ -1642,7 +1642,7 @@ function renderWinratePanel(evaluatedScope) {
         const months = Array.isArray(stats.monthlyBreakdown) ? stats.monthlyBreakdown : [];
         if (stats.totalClosed === 0 && months.length === 0) return '';
         const visibleMonths = months.slice(-12);
-        const isCompound = mode === 'compound';
+        const isCompound = isCompoundMode;
         const getMonthNet = (m) => (isCompound ? m.netCompoundPct : m.netSumPct);
         const absVals = visibleMonths
           .map((m) => Math.abs(Number(getMonthNet(m))))
@@ -3353,9 +3353,6 @@ async function maybeBootstrapRecapSheet() {
       meta.recapCount = res.data.recapCount ?? meta.recapCount;
       const recapLabel = res.data.recapSheet || CONFIG.RECAP_SHEET_NAME || 'Recap';
       showToast(`Tab ${recapLabel} dibuat otomatis (${res.data.totalClosed || 0} sinyal TP/SL tersinkron)`, 4200);
-      syncStatusBarWithLiveState(
-        state.sheetStatus?.source === 'firebase' ? 'Live • Firestore' : 'Live'
-      );
     } else {
       console.warn('Bootstrap Recap gagal:', res.error);
     }
@@ -3564,9 +3561,6 @@ function evaluateAndPersistAll(notify = true) {
 
   if (pendingRecapSync.length > 0) {
     void syncClosedSignalsToSheet(pendingRecapSync);
-    syncStatusBarWithLiveState(
-      state.sheetStatus?.source === 'firebase' ? 'Live • Firestore' : 'Live'
-    );
   }
 
   let notified = false;
@@ -7016,11 +7010,6 @@ function ensureFirestoreRealtime() {
         finish();
 
         // Real-time push setelah snapshot awal: langsung perbarui UI tanpa refresh manual
-        if (dom.statusText && /mengambil harga|memuat harga/i.test(dom.statusText.textContent || '')) {
-          dom.statusText.textContent = 'Live • Firestore';
-          updateTimestamp();
-          syncMarketSocketDot();
-        }
         if (!isFirst && !state.loading) {
           const missingQuote = state.signals.some((item) => {
             const sym = resolveYahooSymbol(item, CONFIG.DEFAULT_SUFFIX);
@@ -7175,103 +7164,9 @@ async function loadSignalList({ forceFetch = false } = {}) {
   rebuildSignalsFromBase(baseSignals);
 }
 
-function syncStatusBarWithLiveState(preferredText = '') {
-  state.loading = false;
-  dom.refreshBtn?.classList.remove('spinning');
-  if (!dom.statusText) return;
-  const cur = (dom.statusText.textContent || '').trim();
-  const isStuckLoading = !cur || /mengambil harga|memuat harga|menyinkronkan/i.test(cur);
-  if (isStuckLoading) {
-    if (preferredText) {
-      dom.statusText.textContent = preferredText;
-    } else if (state.firestoreLiveConnected) {
-      dom.statusText.textContent = 'Live • Firestore';
-    } else if (state.demoMode || !isYahooProxyConfigured()) {
-      dom.statusText.textContent = 'Mode Demo';
-    } else {
-      dom.statusText.textContent = 'Live';
-    }
-    dom.statusStrip?.classList.remove('demo', 'offline');
-  }
-  updateTimestamp();
-  syncMarketSocketDot();
-}
-
-function resetLoadingStatusBar(fallbackText = '') {
-  state.loading = false;
-  dom.refreshBtn?.classList.remove('spinning');
-  if (!dom.statusText) return;
-  const cur = (dom.statusText.textContent || '').trim();
-  if (!cur || /mengambil harga|memuat harga|sinkron/i.test(cur)) {
-    if (fallbackText) {
-      dom.statusText.textContent = fallbackText;
-    } else if (state.firestoreLiveConnected) {
-      dom.statusText.textContent = 'Live • Firestore';
-    } else if (state.demoMode || !isYahooProxyConfigured()) {
-      dom.statusText.textContent = 'Mode Demo';
-    } else {
-      dom.statusText.textContent = 'Siap';
-    }
-  }
-  updateTimestamp();
-  syncMarketSocketDot();
-}
-
-function applyImmediateClosedSignalState(signalId, fields, extra = {}) {
-  if (!signalId || !fields) return;
-  const status = normalizeSignalStatus(fields.Status);
-  const isClosed = status === 'Target Archived' || status === 'Hit Stoploss';
-  const entryNum = parsePrice(fields.Entry);
-  const tpNum = parsePrice(fields.TP);
-  const slNum = parsePrice(fields.SL);
-
-  if (isClosed) {
-    state.archivedMap[signalId] = {
-      status,
-      tab: status === 'Target Archived' ? 'archived' : 'stoploss',
-      entryLevel: Number.isFinite(entryNum) ? entryNum : null,
-      tpLevel: Number.isFinite(tpNum) ? tpNum : null,
-      slLevel: Number.isFinite(slNum) ? slNum : null,
-      effectiveAvg: Number.isFinite(parsePrice(extra.EffectiveAvg)) ? parsePrice(extra.EffectiveAvg) : (Number.isFinite(entryNum) ? entryNum : null),
-      targetLevel: Number.isFinite(parsePrice(extra.TargetLevel)) ? parsePrice(extra.TargetLevel) : (status === 'Target Archived' ? tpNum : slNum),
-      hitTargetLabel: extra.HitTargetLabel || (status === 'Target Archived' ? 'TP 1' : 'SL'),
-      hitPrice: Number.isFinite(parsePrice(extra.HitPrice)) ? parsePrice(extra.HitPrice) : null,
-      hitReason: extra.HitReason || 'Manual',
-      hitAt: extra.HitAt || Date.now(),
-      source: 'manual'
-    };
-    writeJSON(STORAGE_KEYS.archivedState, state.archivedMap);
-  } else if (state.archivedMap[signalId]) {
-    delete state.archivedMap[signalId];
-    writeJSON(STORAGE_KEYS.archivedState, state.archivedMap);
-  }
-
-  const idx = state.signals.findIndex((s) => s.id === signalId);
-  const nextTab = status === 'Target Archived' ? 'Archived' : status === 'Hit Stoploss' ? 'Stoploss' : 'Active';
-  if (idx >= 0) {
-    state.signals[idx] = {
-      ...state.signals[idx],
-      ...fields,
-      ...extra,
-      Tab: nextTab
-    };
-  }
-  if (dom.statusText && /mengambil harga|memuat harga/i.test(dom.statusText.textContent || '')) {
-    dom.statusText.textContent = state.firestoreLiveConnected
-      ? 'Live • Firestore'
-      : (state.demoMode || !isYahooProxyConfigured() ? 'Mode Demo' : 'Live');
-    updateTimestamp();
-    syncMarketSocketDot();
-  }
-  renderIdeas();
-}
-
 async function refreshData({ notifyArchived = true, notifySheetError = false, forceFetch = false } = {}) {
   if (state.loading) return;
   state.loading = true;
-  if (dom.statusText && /mengambil harga terbaru yahoo finance/i.test(dom.statusText.textContent || '')) {
-    dom.statusText.textContent = state.demoMode ? 'Mode Demo' : 'Menyinkronkan data...';
-  }
   state.lastRefreshAt = Date.now();
   dom.refreshBtn.classList.add('spinning');
 
@@ -8523,7 +8418,6 @@ function bindEvents() {
         persistBuyHitsMap();
         delete state.recapSyncMap[editId];
         persistRecapSyncMap();
-        applyImmediateClosedSignalState(editId, { ...fields, Period: finalPeriod }, recapMetaFields);
         closeAddSignalModal();
 
         if (isAdminMode && (fbActiveEdit || CONFIG.SHEET_WEBAPP_URL)) {
@@ -8576,15 +8470,7 @@ function bindEvents() {
         } else {
           showToast(`Sinyal ${fields.Ticker} diperbarui (${status})`);
         }
-        if (!isAdminMode || !fbActiveEdit || !state.firestoreLiveConnected) {
-          await refreshData({ notifyArchived: false });
-        } else {
-          evaluateAndPersistAll(false);
-          renderIdeas();
-          resetLoadingStatusBar(
-            state.sheetStatus?.source === 'firebase' ? 'Live • Firestore' : 'Live'
-          );
-        }
+        await refreshData({ notifyArchived: false });
         return;
       }
 
@@ -8609,32 +8495,27 @@ function bindEvents() {
         return;
       }
 
-      const isClosedNew = status === 'Target Archived' || status === 'Hit Stoploss';
-      const newTargetInfo = status === 'Target Archived'
-        ? pickManualFinalTarget(fields, isLong)
-        : { label: 'SL', price: sl };
-      const newClosedMeta = isClosedNew
-        ? {
-            EffectiveAvg: String(entry),
-            TargetLevel: Number.isFinite(newTargetInfo.price) ? String(newTargetInfo.price) : '',
-            HitTargetLabel: newTargetInfo.label,
-            HitAt: Date.now(),
-            HitReason: 'Manual'
-          }
-        : {};
-      if (isClosedNew) {
-        state.signals = [newSignal, ...state.signals.filter((s) => s.id !== newSignal.id)];
-        applyImmediateClosedSignalState(newSignal.id, fields, newClosedMeta);
-      }
       closeAddSignalModal();
 
       // Kirim ke Cloud Firestore / Google Sheets (hindari duplikat lokal + remote)
       if (isAdminMode && (fbActiveAdd || CONFIG.SHEET_WEBAPP_URL)) {
+        const isClosedNew = status === 'Target Archived' || status === 'Hit Stoploss';
+        const newTargetInfo = status === 'Target Archived'
+          ? pickManualFinalTarget(fields, isLong)
+          : { label: 'SL', price: sl };
         const res = await sendRemoteAction(
           {
             action: 'add',
             ...newSignal,
-            ...newClosedMeta
+            ...(isClosedNew
+              ? {
+                  EffectiveAvg: String(entry),
+                  TargetLevel: Number.isFinite(newTargetInfo.price) ? String(newTargetInfo.price) : '',
+                  HitTargetLabel: newTargetInfo.label,
+                  HitAt: Date.now(),
+                  HitReason: 'Manual'
+                }
+              : {})
           },
           { timeoutMs: 18000, allowNoCorsFallback: !fbActiveAdd }
         );
@@ -8663,15 +8544,7 @@ function bindEvents() {
         showToast(`Target ${yahooSymbol} disimpan, memeriksa harga...`);
       }
 
-      if (!isAdminMode || !fbActiveAdd || !state.firestoreLiveConnected) {
-        await refreshData({ notifyArchived: true });
-      } else {
-        evaluateAndPersistAll(true);
-        renderIdeas();
-        resetLoadingStatusBar(
-          state.sheetStatus?.source === 'firebase' ? 'Live • Firestore' : 'Live'
-        );
-      }
+      await refreshData({ notifyArchived: true });
     });
   }
 
