@@ -1411,8 +1411,8 @@ function renderDetailView() {
           <hr class="mi-author-divider" />
           <p class="mi-author-bio">Pemetaan struktur harga, zona penting, dan skenario trading harian untuk IDX, Crypto, Forex, serta Komoditas.</p>
           <div class="mi-author-links">
-            <a href="./index.html" class="mi-author-cta">Sinyal Saham</a>
-            <a href="./kalkulator.html" class="mi-author-cta">Kalkulator</a>
+            <a href="./" class="mi-author-cta">Sinyal Saham</a>
+            <a href="./kalkulator" class="mi-author-cta">Kalkulator</a>
           </div>
         </section>
 

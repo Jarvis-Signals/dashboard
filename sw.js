@@ -1,10 +1,9 @@
-const CACHE_NAME = 'dti-shell-v1.1.0';
+const CACHE_NAME = 'dti-shell-v1.2.0';
 
 const CORE_ASSETS = [
   './',
-  './index.html',
-  './kalkulator.html',
-  './mappingidea.html',
+  './kalkulator',
+  './mappingidea',
   './manifest.webmanifest',
   './css/styles.css',
   './css/calculator.css',
@@ -120,7 +119,7 @@ async function networkFirst(request, fallbackKey) {
       // Bersihkan flag redirected sebelum masuk cache agar fallback offline navigasi selalu valid.
       const cleanResponse = await stripRedirect(rawResponse);
       // Cache selalu di bawah URL request asli agar navigasi antar halaman
-      // (index.html vs kalkulator.html / kalkulator) tidak saling menimpa.
+      // (./ vs ./kalkulator vs ./mappingidea) tidak saling menimpa.
       await cache.put(request, cleanResponse.clone());
       return cleanResponse;
     }
@@ -163,9 +162,16 @@ self.addEventListener('fetch', (event) => {
   if (request.mode === 'navigate') {
     const normalizedPath = url.pathname.replace(/\/+$/, '');
     const isCalcPage =
-      normalizedPath.endsWith('/kalkulator.html') ||
-      normalizedPath.endsWith('/kalkulator');
-    const fallback = isCalcPage ? './kalkulator.html' : './index.html';
+      normalizedPath.endsWith('/kalkulator') ||
+      normalizedPath.endsWith('/kalkulator.html');
+    const isMappingPage =
+      normalizedPath.endsWith('/mappingidea') ||
+      normalizedPath.endsWith('/mappingidea.html');
+    const fallback = isCalcPage
+      ? './kalkulator'
+      : isMappingPage
+        ? './mappingidea'
+        : './';
     event.respondWith(networkFirst(request, fallback));
     return;
   }

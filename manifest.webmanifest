@@ -38,7 +38,7 @@
       "name": "Kalkulator Saham",
       "short_name": "Kalkulator",
       "description": "Buka kalkulator P/L, Average Down, MM, TP, R/R, dan Dividen",
-      "url": "./kalkulator.html",
+      "url": "./kalkulator",
       "icons": [
         {
           "src": "./icons/icon-192.png",

@@ -26,8 +26,8 @@ function getDisclaimerVersion() {
 }
 
 function getAppVersionLabel() {
-  const raw = String((CONFIG && CONFIG.APP_VERSION) || '1.1.0').trim().replace(/^v/i, '');
-  return `v${raw || '1.1.0'}`;
+  const raw = String((CONFIG && CONFIG.APP_VERSION) || '1.2.0').trim().replace(/^v/i, '');
+  return `v${raw || '1.2.0'}`;
 }
 
 function safeLocalGet(key) {

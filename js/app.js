@@ -1347,7 +1347,7 @@ function buildCalculatorUrl(item, { targetTab = '', preferAvgForMm = false } = {
   } else if (hasMultiBuy) {
     params.set('tab', 'average-down');
   }
-  return `./kalkulator.html?${params.toString()}`;
+  return `./kalkulator?${params.toString()}`;
 }
 
 function formatHoldingDaysLabel(days) {
@@ -1893,7 +1893,7 @@ function renderWinratePanel(evaluatedScope) {
               </svg>
               <span>Salin</span>
             </button>
-            <a class="portfolio-heat-link" href="./kalkulator.html#money-management" title="Ubah modal &amp; % risiko per trade di Kalkulator Saham">
+            <a class="portfolio-heat-link" href="./kalkulator#money-management" title="Ubah modal &amp; % risiko per trade di Kalkulator Saham">
               <span>${escapeHtml(heatBasisText)} • Atur →</span>
             </a>
           </div>
