@@ -1,4 +1,4 @@
-# Daily Trading Ideas — Folk Trader (v32.5 Firebase Edition — ADMIN)
+# Daily Trading Ideas — Folk Trader v1.1.0 (Firebase Edition — ADMIN)
 
 Konfigurasi **Cloud Firestore + Firebase Auth** sudah terhubung ke project **`dti-folk-trader-72ee9`**.
 
@@ -10,7 +10,8 @@ Konfigurasi **Cloud Firestore + Firebase Auth** sudah terhubung ke project **`dt
 - `ADMIN_MODE`: `true`
 - `SHEET_WEBAPP_URL`: `dipertahankan sementara untuk migrasi`
 - `SHEET_ID`: `dipertahankan sementara untuk migrasi`
-- Service Worker cache: `'dti-shell-v45'` (dengan `'./js/firebase-client.js'` di `CORE_ASSETS`)
+- Versi aplikasi: `CONFIG.APP_VERSION = '1.1.0'`
+- Service Worker cache: `'dti-shell-v1.1.0'` (dengan `'./js/firebase-client.js'` di `CORE_ASSETS`)
 
 ## Checklist Sebelum Deploy
 1. Pastikan **Cloud Firestore** sudah dibuat di lokasi `asia-southeast2` (Jakarta) atau `asia-southeast1` (Singapore).

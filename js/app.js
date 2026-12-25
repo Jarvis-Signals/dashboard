@@ -56,6 +56,7 @@ import {
   ensureLightweightCharts
 } from './api.js';
 import { initPWA } from './pwa.js';
+import { initDisclaimer, isDisclaimerOpen, closeDisclaimerModal } from './disclaimer.js';
 import {
   isFirebaseBackendActive,
   getSignalsCollectionName,
@@ -373,9 +374,6 @@ const dom = {
   resetOverrideBtn: document.getElementById('resetOverrideBtn'),
   starFilterBtn: document.getElementById('starFilterBtn'),
   themeBtn: document.getElementById('themeBtn'),
-  disclaimerBtn: document.getElementById('disclaimerBtn'),
-  disclaimerModal: document.getElementById('disclaimerModal'),
-  closeDisclaimerBtn: document.getElementById('closeDisclaimerBtn'),
   chartModal: document.getElementById('chartModal'),
   chartModalTitle: document.getElementById('chartModalTitle'),
   chartSymbolBadge: document.getElementById('chartSymbolBadge'),
@@ -492,7 +490,7 @@ function exportUserLocalSignalsJson() {
   }
   const payload = {
     app: 'Daily Trading Ideas',
-    version: 'v32.19',
+    version: `v${String(CONFIG.APP_VERSION || '1.0.0').replace(/^v/i, '')}`,
     type: 'user_local_signals_backup',
     exportedAt: new Date().toISOString(),
     count: list.length,
@@ -2404,15 +2402,6 @@ function closeAddSignalModal() {
   syncBodyScrollLock();
 }
 
-function openDisclaimerModal() {
-  dom.disclaimerModal.classList.add('open');
-  syncBodyScrollLock();
-}
-
-function closeDisclaimerModal() {
-  dom.disclaimerModal.classList.remove('open');
-  syncBodyScrollLock();
-}
 
 // ========================================================
 // Chart Modal: Yahoo Finance OHLCV via Lightweight Charts v5
@@ -8829,13 +8818,6 @@ function bindEvents() {
     });
   });
 
-  // Modal Disclaimer
-  dom.disclaimerBtn.addEventListener('click', openDisclaimerModal);
-  dom.closeDisclaimerBtn.addEventListener('click', closeDisclaimerModal);
-  dom.disclaimerModal.addEventListener('click', (event) => {
-    if (event.target === dom.disclaimerModal) closeDisclaimerModal();
-  });
-
   dom.idxMarketBadge?.addEventListener('click', openIdxSessionModal);
   dom.closeIdxSessionBtn?.addEventListener('click', () => closeIdxSessionModal({ returnFocus: true }));
   dom.idxSessionModal?.addEventListener('click', (event) => {
@@ -8879,6 +8861,10 @@ function bindEvents() {
   // Escape tutup popover / modal
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {
+      if (isDisclaimerOpen()) {
+        closeDisclaimerModal({ persistChoice: false, acknowledgeSession: true });
+        return;
+      }
       if (copyPopoverEl && !copyPopoverEl.hidden) {
         closeCopyPopover({ returnFocus: true });
         return;
@@ -8891,7 +8877,6 @@ function bindEvents() {
       if (dom.firebaseAdminModal?.classList.contains('open')) closeFirebaseAdminModal();
       if (dom.addSignalModal?.classList.contains('open')) closeAddSignalModal();
       if (dom.idxSessionModal?.classList.contains('open')) closeIdxSessionModal({ returnFocus: true });
-      if (dom.disclaimerModal.classList.contains('open')) closeDisclaimerModal();
     }
   });
 
@@ -8914,8 +8899,16 @@ function bindEvents() {
 // ========================================================
 // Bootstrap
 // ========================================================
+function applyAppVersion() {
+  const label = `v${String(CONFIG.APP_VERSION || '1.0.0').replace(/^v/i, '')}`;
+  document.querySelectorAll('[data-app-version]').forEach((el) => {
+    el.textContent = label;
+  });
+}
+
 function init() {
   initTheme();
+  applyAppVersion();
   applyAdminMode();
   bindEvents();
   if (isAdminMode && isFirebaseBackendActive()) {
@@ -8939,6 +8932,10 @@ function init() {
   initPWA({
     showToast,
     onModalChange: syncBodyScrollLock
+  });
+  initDisclaimer({
+    onModalChange: syncBodyScrollLock,
+    bindEscape: false
   });
   refreshData({ notifyArchived: true });
 

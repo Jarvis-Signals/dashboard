@@ -10,6 +10,11 @@
  * agar seluruh fitur (auto Target Archived, auto Stoploss Hit, Winrate & chart) langsung bisa dicoba.
  */
 export const CONFIG = {
+  // Versi aplikasi (sumber tunggal untuk UI User & Admin)
+  APP_VERSION: '1.1.0',
+  // Versi teks disclaimer (ubah jika isi disclaimer direvisi agar muncul ulang ke semua pengguna)
+  DISCLAIMER_VERSION: '1.0',
+
   // URL Cloudflare Worker CORS proxy Anda (tanpa garis miring di akhir)
   YAHOO_PROXY_URL: 'https://dti-yahoo-proxy.jarvisfm-fund-id.workers.dev',
 
@@ -83,7 +88,8 @@ export const STORAGE_KEYS = {
   sheetCache: 'dti_sheet_signals_cache',
   recapSyncState: 'dti_recap_sync_state_yf',
   activeSort: 'dti_active_sort_yf',
-  shareChartIndicators: 'dti_share_chart_indicators'
+  shareChartIndicators: 'dti_share_chart_indicators',
+  disclaimerAck: 'dti_disclaimer_ack_version'
 };
 
 // Chart candlestick interaktif open-source (Apache-2.0) untuk merender OHLCV Yahoo Finance

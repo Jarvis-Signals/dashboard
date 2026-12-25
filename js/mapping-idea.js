@@ -1,4 +1,5 @@
 import { CONFIG } from './config.js';
+import { initDisclaimer, isDisclaimerOpen, closeDisclaimerModal } from './disclaimer.js';
 import {
   escapeHtml,
   parsePrice,
@@ -593,7 +594,8 @@ function syncModalOpenClass() {
   const anyOpen = Boolean(
     dom.lightboxModal?.classList.contains('open') ||
     dom.composerModal?.classList.contains('open') ||
-    dom.authModal?.classList.contains('open')
+    dom.authModal?.classList.contains('open') ||
+    isDisclaimerOpen()
   );
   document.body.classList.toggle('modal-open', anyOpen);
 }
@@ -1925,7 +1927,9 @@ function bindEvents() {
   // Keyboard shortcuts
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
-      if (dom.lightboxModal?.classList.contains('open')) {
+      if (isDisclaimerOpen()) {
+        closeDisclaimerModal({ persistChoice: false, acknowledgeSession: true });
+      } else if (dom.lightboxModal?.classList.contains('open')) {
         closeLightbox();
       } else if (dom.composerModal?.classList.contains('open')) {
         closeComposer();
@@ -1959,10 +1963,19 @@ function bindEvents() {
 // ========================================================
 // Bootstrap
 // ========================================================
+function applyAppVersion() {
+  const label = `v${String(CONFIG.APP_VERSION || '1.0.0').replace(/^v/i, '')}`;
+  document.querySelectorAll('[data-app-version]').forEach((el) => {
+    el.textContent = label;
+  });
+}
+
 async function init() {
   initTheme();
+  applyAppVersion();
   applyAdminMode();
   bindEvents();
+  initDisclaimer({ onModalChange: syncModalOpenClass, bindEscape: false });
   syncAdminUI();
   syncStickyOffset();
   renderView();

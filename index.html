@@ -221,6 +221,10 @@
           <img src="./assets/logo.png" alt="" class="brand-logo" width="20" height="20" />
         </span>
         <span class="footer-credit">Powered <strong>Folk Trader</strong> 2026</span>
+        <span class="footer-sep-dot" aria-hidden="true">·</span>
+        <span class="footer-version" data-app-version title="Versi aplikasi">v1.1.0</span>
+        <span class="footer-sep-dot" aria-hidden="true">·</span>
+        <button type="button" class="footer-disclaimer-btn" data-open-disclaimer>Disclaimer</button>
       </div>
     </footer>
   </main>
@@ -476,14 +480,86 @@
     </div>
   </div>
 
-  <!-- Modal Disclaimer -->
-  <div id="disclaimerModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="disclaimerTitle">
-    <div class="modal">
-      <h3 id="disclaimerTitle">Disclaimer</h3>
-      <p>
-        Informasi di widget ini hanya bertujuan untuk referensi dan edukasi, bukan merupakan ajakan atau perintah membeli/menjual efek tertentu. Harga dan grafik Yahoo Finance bersifat indikatif/delayed. Keputusan investasi sepenuhnya menjadi tanggung jawab masing-masing investor.
-      </p>
-      <button id="closeDisclaimerBtn" type="button" class="btn-buy btn-full">Mengerti</button>
+  <!-- Modal Disclaimer (auto-muncul saat buka app/web) -->
+  <div id="disclaimerModal" class="modal-backdrop modal-backdrop--disclaimer" role="dialog" aria-modal="true" aria-labelledby="disclaimerTitle" hidden>
+    <div class="modal disclaimer-modal" tabindex="-1">
+      <div class="disclaimer-accent" aria-hidden="true"></div>
+      <div class="disclaimer-header">
+        <div class="disclaimer-icon-badge" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+            <path d="M12 8v4"></path>
+            <path d="M12 16h.01"></path>
+          </svg>
+        </div>
+        <div class="disclaimer-heading">
+          <span class="disclaimer-eyebrow">Penting · Risiko Investasi</span>
+          <h3 id="disclaimerTitle" class="disclaimer-title">Disclaimer</h3>
+          <p class="disclaimer-subtitle">Daily Trading Ideas — Folk Trader</p>
+        </div>
+        <button id="disclaimerCloseIconBtn" type="button" class="icon-btn disclaimer-close-icon" aria-label="Tutup disclaimer" hidden>
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18 6 6 18M6 6l12 12"></path>
+          </svg>
+        </button>
+      </div>
+
+      <div class="disclaimer-body">
+        <p class="disclaimer-lead">
+          Harap baca dan pahami pernyataan berikut sebelum menggunakan fitur sinyal saham, <em>mapping idea</em>, dan kalkulator trading di aplikasi ini:
+        </p>
+
+        <ul class="disclaimer-list">
+          <li class="disclaimer-item">
+            <span class="disclaimer-item-dot" aria-hidden="true">1</span>
+            <div class="disclaimer-item-content">
+              <strong>Bukan Nasihat Keuangan</strong>
+              <span>Seluruh informasi, sinyal, dan simulasi disajikan semata-mata untuk tujuan edukasi dan referensi pribadi—bukan saran investasi ataupun ajakan membeli/menjual efek tertentu.</span>
+            </div>
+          </li>
+          <li class="disclaimer-item">
+            <span class="disclaimer-item-dot" aria-hidden="true">2</span>
+            <div class="disclaimer-item-content">
+              <strong>Risiko Pasar &amp; Kerugian Modal</strong>
+              <span>Perdagangan saham, kripto, forex, dan komoditas berisiko tinggi, termasuk potensi kehilangan sebagian atau seluruh modal. Kinerja historis dan <em>winrate</em> tidak menjamin hasil masa depan.</span>
+            </div>
+          </li>
+          <li class="disclaimer-item">
+            <span class="disclaimer-item-dot" aria-hidden="true">3</span>
+            <div class="disclaimer-item-content">
+              <strong>Indikasi &amp; Keterlambatan Data</strong>
+              <span>Harga, grafik, dan data dari pihak ketiga (termasuk Yahoo Finance) bersifat indikatif/<em>delayed</em> dan dapat berbeda dari harga aktual di bursa atau broker Anda.</span>
+            </div>
+          </li>
+          <li class="disclaimer-item">
+            <span class="disclaimer-item-dot" aria-hidden="true">4</span>
+            <div class="disclaimer-item-content">
+              <strong>Tanggung Jawab Mandiri (DYOR)</strong>
+              <span>Setiap keputusan transaksi, manajemen risiko, dan ukuran posisi sepenuhnya menjadi tanggung jawab pengguna. Sesuaikan dengan profil risiko Anda atau konsultasikan dengan penasihat berizin.</span>
+            </div>
+          </li>
+        </ul>
+      </div>
+
+      <div class="disclaimer-footer">
+        <label class="disclaimer-check" for="disclaimerDontShowAgain">
+          <input id="disclaimerDontShowAgain" type="checkbox" class="disclaimer-check-input" />
+          <span class="disclaimer-check-box" aria-hidden="true">
+            <svg viewBox="0 0 12 10" width="11" height="9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="1.5 5.2 4.5 8.2 10.5 1.8"></polyline>
+            </svg>
+          </span>
+          <span class="disclaimer-check-label">Jangan tampilkan lagi di perangkat ini</span>
+        </label>
+
+        <button id="closeDisclaimerBtn" type="button" class="disclaimer-ack-btn">
+          Saya Mengerti &amp; Lanjutkan
+        </button>
+
+        <p class="disclaimer-meta-note">
+          Daily Trading Ideas · <span data-app-version>v1.1.0</span> · Dapat dibuka kembali melalui menu Disclaimer
+        </p>
+      </div>
     </div>
   </div>
 
@@ -715,6 +791,10 @@
               <span class="fb-status-label">Backend</span>
               <strong id="fbBackendModeText" class="fb-backend-text">-</strong>
             </div>
+            <div class="fb-status-cell">
+              <span class="fb-status-label">Versi</span>
+              <code id="fbAppVersionText" class="fb-code" data-app-version>v1.1.0</code>
+            </div>
           </div>
           <span id="fbAuthStateBadge" class="fb-badge fb-badge--warn">Belum Login</span>
         </div>
@@ -811,7 +891,7 @@
 
         <div class="tv-auth-footer">
           <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg>
-          <span>Akses khusus Admin Folk Trader · Firebase Auth</span>
+          <span>Akses khusus Admin Folk Trader · Firebase Auth · <span data-app-version>v1.1.0</span></span>
         </div>
       </div>
 

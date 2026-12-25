@@ -1267,8 +1267,37 @@
     }, { once: true });
   }
 
+  function syncAppVersion() {
+    import('./config.js')
+      .then((mod) => {
+        const ver = mod && mod.CONFIG && mod.CONFIG.APP_VERSION;
+        if (!ver) return;
+        const label = `v${String(ver).replace(/^v/i, '')}`;
+        document.querySelectorAll('[data-app-version]').forEach((el) => {
+          el.textContent = label;
+        });
+      })
+      .catch(() => {});
+  }
+
+  function syncDisclaimerBodyLock() {
+    const hasOpenModal = Boolean(document.querySelector('.modal-backdrop.open'));
+    document.body.classList.toggle('modal-open', hasOpenModal);
+  }
+
+  function initDisclaimerPopup() {
+    import('./disclaimer.js')
+      .then((mod) => {
+        if (mod && typeof mod.initDisclaimer === 'function') {
+          mod.initDisclaimer({ onModalChange: syncDisclaimerBodyLock, bindEscape: true });
+        }
+      })
+      .catch(() => {});
+  }
+
   function init() {
     Storage.setTheme(Storage.getTheme());
+    syncAppVersion();
     applySavedPrefs();
     applyQueryPrefill();
     renderAvgRows();
@@ -1282,6 +1311,7 @@
     updateRiskReward();
     updateDividend(false);
 
+    initDisclaimerPopup();
     registerServiceWorker();
   }
 
