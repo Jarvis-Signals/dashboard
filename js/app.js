@@ -65,6 +65,7 @@ import {
   initFirebaseAuthListener,
   getCurrentFirebaseUser,
   signInFirebaseAdmin,
+  sendFirebaseAdminPasswordReset,
   signOutFirebaseAdmin,
   postFirestoreAction,
   migrateRowsToFirestore,
@@ -274,10 +275,24 @@ const dom = {
   fbUserEmailText: document.getElementById('fbUserEmailText'),
   fbUserUidText: document.getElementById('fbUserUidText'),
   fbCopyUidBtn: document.getElementById('fbCopyUidBtn'),
+  fbModalDialog: document.querySelector('#firebaseAdminModal .fb-modal'),
+  fbAuthShell: document.getElementById('fbAuthShell'),
+  fbAuthBackBtn: document.getElementById('fbAuthBackBtn'),
+  fbAuthCloseBtn: document.getElementById('fbAuthCloseBtn'),
+  fbAuthLoginView: document.getElementById('fbAuthLoginView'),
+  fbAuthResetView: document.getElementById('fbAuthResetView'),
+  fbAuthAlert: document.getElementById('fbAuthAlert'),
+  fbResetAlert: document.getElementById('fbResetAlert'),
   fbLoginForm: document.getElementById('fbLoginForm'),
   fbEmailInput: document.getElementById('fbEmailInput'),
   fbPasswordInput: document.getElementById('fbPasswordInput'),
+  fbTogglePwdBtn: document.getElementById('fbTogglePwdBtn'),
+  fbForgotPwdBtn: document.getElementById('fbForgotPwdBtn'),
+  fbRememberCheck: document.getElementById('fbRememberCheck'),
   fbLoginSubmitBtn: document.getElementById('fbLoginSubmitBtn'),
+  fbResetForm: document.getElementById('fbResetForm'),
+  fbResetEmailInput: document.getElementById('fbResetEmailInput'),
+  fbResetSubmitBtn: document.getElementById('fbResetSubmitBtn'),
   fbActionsPanel: document.getElementById('fbActionsPanel'),
   fbMigrateSheetBtn: document.getElementById('fbMigrateSheetBtn'),
   fbSyncRecapBtn: document.getElementById('fbSyncRecapBtn'),
@@ -2916,8 +2931,18 @@ function updateFirebaseAdminUI() {
   if (dom.fbAuthedUserRow) dom.fbAuthedUserRow.hidden = !user;
   if (dom.fbUserEmailText) dom.fbUserEmailText.textContent = user?.email || '-';
   if (dom.fbUserUidText) dom.fbUserUidText.textContent = user?.uid || '-';
-  if (dom.fbLoginForm) dom.fbLoginForm.hidden = Boolean(user);
-  if (dom.fbActionsPanel) dom.fbActionsPanel.hidden = !user;
+  const isAuthed = Boolean(user);
+  if (dom.fbModalDialog) dom.fbModalDialog.classList.toggle('is-auth-view', !isAuthed);
+  if (dom.fbAuthShell) dom.fbAuthShell.hidden = isAuthed;
+  if (dom.fbLoginForm) dom.fbLoginForm.hidden = isAuthed;
+  if (dom.fbActionsPanel) dom.fbActionsPanel.hidden = !isAuthed;
+  if (isAuthed) {
+    if (dom.fbAuthResetView) dom.fbAuthResetView.hidden = true;
+    if (dom.fbAuthLoginView) dom.fbAuthLoginView.hidden = false;
+    if (dom.fbAuthBackBtn) dom.fbAuthBackBtn.hidden = true;
+    setFbAuthAlert(dom.fbAuthAlert, '');
+    setFbAuthAlert(dom.fbResetAlert, '');
+  }
   if (dom.fbMigrateSheetBtn) {
     dom.fbMigrateSheetBtn.disabled = !fbActive || !isSheetConfigured();
     dom.fbMigrateSheetBtn.title = !isSheetConfigured()
@@ -2932,13 +2957,75 @@ function updateFirebaseAdminUI() {
   syncMarketSocketDot();
 }
 
+function setFbAuthAlert(el, msg = '', tone = 'err') {
+  if (!el) return;
+  el.classList.remove('is-error', 'is-success', 'is-info');
+  if (!msg) {
+    el.hidden = true;
+    el.textContent = '';
+    return;
+  }
+  const cls = tone === 'ok' || tone === 'success' ? 'is-success' : tone === 'err' || tone === 'error' ? 'is-error' : 'is-info';
+  el.classList.add(cls);
+  el.textContent = msg;
+  el.hidden = false;
+}
+
+function setFbAuthLoading(btn, loading, idleLabel, busyLabel) {
+  if (!btn) return;
+  btn.disabled = Boolean(loading);
+  btn.classList.toggle('is-loading', Boolean(loading));
+  const label = btn.querySelector('.tv-auth-submit-label');
+  if (label) label.textContent = loading ? busyLabel : idleLabel;
+}
+
+function setFbPasswordVisible(visible) {
+  if (!dom.fbPasswordInput || !dom.fbTogglePwdBtn) return;
+  const show = Boolean(visible);
+  dom.fbPasswordInput.type = show ? 'text' : 'password';
+  dom.fbTogglePwdBtn.classList.toggle('is-visible', show);
+  dom.fbTogglePwdBtn.setAttribute('aria-checked', String(show));
+  const label = show ? 'Sembunyikan password' : 'Tampilkan password';
+  dom.fbTogglePwdBtn.setAttribute('aria-label', label);
+  dom.fbTogglePwdBtn.setAttribute('title', label);
+}
+
+function setFbAuthSubview(view = 'login') {
+  setFbAuthAlert(dom.fbAuthAlert, '');
+  setFbAuthAlert(dom.fbResetAlert, '');
+  const showReset = view === 'reset';
+  if (dom.fbAuthLoginView) dom.fbAuthLoginView.hidden = showReset;
+  if (dom.fbAuthResetView) dom.fbAuthResetView.hidden = !showReset;
+  if (dom.fbAuthBackBtn) dom.fbAuthBackBtn.hidden = !showReset;
+  if (showReset && dom.fbResetEmailInput) {
+    if (!dom.fbResetEmailInput.value.trim() && dom.fbEmailInput?.value.trim()) {
+      dom.fbResetEmailInput.value = dom.fbEmailInput.value.trim();
+    }
+    setTimeout(() => dom.fbResetEmailInput?.focus(), 30);
+  } else if (!showReset && dom.fbEmailInput) {
+    setTimeout(() => dom.fbEmailInput?.focus(), 30);
+  }
+}
+
 function openFirebaseAdminModal(initialMsg = '', tone = '') {
   if (!isAdminMode || !dom.firebaseAdminModal) return;
+  setFbPasswordVisible(false);
+  if (dom.fbAuthResetView) dom.fbAuthResetView.hidden = true;
+  if (dom.fbAuthLoginView) dom.fbAuthLoginView.hidden = false;
+  if (dom.fbAuthBackBtn) dom.fbAuthBackBtn.hidden = true;
   updateFirebaseAdminUI();
-  setFbAdminLog(initialMsg, tone);
+  const isAuthed = Boolean(state.firebaseUser || getCurrentFirebaseUser());
+  if (isAuthed) {
+    setFbAdminLog(initialMsg, tone);
+    setFbAuthAlert(dom.fbAuthAlert, '');
+  } else {
+    setFbAdminLog('', '');
+    setFbAuthAlert(dom.fbAuthAlert, initialMsg, tone || 'info');
+  }
+  setFbAuthAlert(dom.fbResetAlert, '');
   dom.firebaseAdminModal.classList.add('open');
   syncBodyScrollLock();
-  if (!getCurrentFirebaseUser() && dom.fbEmailInput) {
+  if (!isAuthed && dom.fbEmailInput) {
     setTimeout(() => dom.fbEmailInput?.focus(), 40);
   }
 }
@@ -3064,6 +3151,12 @@ function formatImportIssuesLog(invalidRows, warnings) {
 
 function closeFirebaseAdminModal() {
   if (!dom.firebaseAdminModal) return;
+  setFbPasswordVisible(false);
+  setFbAuthAlert(dom.fbAuthAlert, '');
+  setFbAuthAlert(dom.fbResetAlert, '');
+  if (dom.fbAuthResetView) dom.fbAuthResetView.hidden = true;
+  if (dom.fbAuthLoginView) dom.fbAuthLoginView.hidden = false;
+  if (dom.fbAuthBackBtn) dom.fbAuthBackBtn.hidden = true;
   dom.firebaseAdminModal.classList.remove('open');
   syncBodyScrollLock();
 }
@@ -7735,6 +7828,14 @@ function bindEvents() {
   if (isAdminMode && dom.firebaseAdminBtn && dom.firebaseAdminModal) {
     dom.firebaseAdminBtn.addEventListener('click', () => openFirebaseAdminModal());
     dom.closeFirebaseAdminBtn?.addEventListener('click', closeFirebaseAdminModal);
+    dom.fbAuthCloseBtn?.addEventListener('click', closeFirebaseAdminModal);
+    dom.fbAuthBackBtn?.addEventListener('click', () => setFbAuthSubview('login'));
+    dom.fbForgotPwdBtn?.addEventListener('click', () => setFbAuthSubview('reset'));
+    dom.fbTogglePwdBtn?.addEventListener('click', () => {
+      const isText = dom.fbPasswordInput?.type === 'text';
+      setFbPasswordVisible(!isText);
+      dom.fbPasswordInput?.focus();
+    });
     dom.firebaseAdminModal.addEventListener('click', (event) => {
       if (event.target === dom.firebaseAdminModal) closeFirebaseAdminModal();
     });
@@ -7754,27 +7855,53 @@ function bindEvents() {
       event.preventDefault();
       const email = dom.fbEmailInput?.value.trim() || '';
       const password = dom.fbPasswordInput?.value || '';
-      if (dom.fbLoginSubmitBtn) {
-        dom.fbLoginSubmitBtn.disabled = true;
-        dom.fbLoginSubmitBtn.textContent = 'Memproses...';
+      if (!email || !password) {
+        setFbAuthAlert(dom.fbAuthAlert, 'Email dan password wajib diisi.', 'err');
+        return;
       }
-      setFbAdminLog('Menghubungkan ke Firebase Auth...', '');
+      setFbAuthAlert(dom.fbAuthAlert, '');
+      setFbAuthLoading(dom.fbLoginSubmitBtn, true, 'Masuk', 'Memproses...');
       try {
-        const res = await signInFirebaseAdmin(email, password);
+        const res = await signInFirebaseAdmin(email, password, {
+          remember: Boolean(dom.fbRememberCheck?.checked)
+        });
         if (res.ok) {
           state.firebaseUser = res.user;
           if (dom.fbPasswordInput) dom.fbPasswordInput.value = '';
+          setFbPasswordVisible(false);
           updateFirebaseAdminUI();
           setFbAdminLog(`Login berhasil sebagai ${res.user?.email || res.user?.uid}.`, 'ok');
           showToast('Login Admin Firebase berhasil');
         } else {
-          setFbAdminLog(res.error || 'Gagal login Admin.', 'err');
+          setFbAuthAlert(dom.fbAuthAlert, res.error || 'Gagal login Admin.', 'err');
         }
       } finally {
-        if (dom.fbLoginSubmitBtn) {
-          dom.fbLoginSubmitBtn.disabled = false;
-          dom.fbLoginSubmitBtn.textContent = 'Login Admin';
+        setFbAuthLoading(dom.fbLoginSubmitBtn, false, 'Masuk', 'Memproses...');
+      }
+    });
+
+    dom.fbResetForm?.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const email = dom.fbResetEmailInput?.value.trim() || '';
+      if (!email) {
+        setFbAuthAlert(dom.fbResetAlert, 'Masukkan email Admin terlebih dahulu.', 'err');
+        return;
+      }
+      setFbAuthAlert(dom.fbResetAlert, '');
+      setFbAuthLoading(dom.fbResetSubmitBtn, true, 'Kirim Tautan Reset', 'Mengirim...');
+      try {
+        const res = await sendFirebaseAdminPasswordReset(email);
+        if (res.ok) {
+          setFbAuthAlert(
+            dom.fbResetAlert,
+            'Tautan reset password telah dikirim jika email terdaftar di Firebase Auth. Silakan cek inbox atau folder spam.',
+            'ok'
+          );
+        } else {
+          setFbAuthAlert(dom.fbResetAlert, res.error || 'Gagal mengirim tautan reset password.', 'err');
         }
+      } finally {
+        setFbAuthLoading(dom.fbResetSubmitBtn, false, 'Kirim Tautan Reset', 'Mengirim...');
       }
     });
 

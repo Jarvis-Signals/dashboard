@@ -10,7 +10,9 @@ import {
   isGlobalFirebaseConfigured,
   initGlobalIdeasAuth,
   signInGlobalIdeasAdmin,
+  sendGlobalIdeasPasswordReset,
   signOutGlobalIdeasAdmin,
+  formatGlobalAuthError,
   getGlobalIdeasUser,
   subscribeGlobalIdeas,
   createGlobalIdea,
@@ -108,11 +110,29 @@ const dom = {
   publishBtn: document.getElementById('miPublishBtn'),
   // Auth modal
   authModal: document.getElementById('miAuthModal'),
+  authTitle: document.getElementById('miAuthTitle'),
+  authBackBtn: document.getElementById('miAuthBackBtn'),
   closeAuthBtn: document.getElementById('miCloseAuthBtn'),
+  authLoginView: document.getElementById('miAuthLoginView'),
+  authResetView: document.getElementById('miAuthResetView'),
+  authSessionView: document.getElementById('miAuthSessionView'),
+  authAlert: document.getElementById('miAuthAlert'),
+  authResetAlert: document.getElementById('miAuthResetAlert'),
   authForm: document.getElementById('miAuthForm'),
   authEmail: document.getElementById('miAuthEmail'),
   authPassword: document.getElementById('miAuthPassword'),
+  authTogglePwdBtn: document.getElementById('miAuthTogglePwdBtn'),
+  authForgotBtn: document.getElementById('miAuthForgotBtn'),
+  authRemember: document.getElementById('miAuthRemember'),
+  authSubmitBtn: document.getElementById('miAuthSubmitBtn'),
+  authResetForm: document.getElementById('miAuthResetForm'),
+  authResetEmail: document.getElementById('miAuthResetEmail'),
+  authResetSubmitBtn: document.getElementById('miAuthResetSubmitBtn'),
   authStateText: document.getElementById('miAuthStateText'),
+  authAvatar: document.getElementById('miAuthAvatar'),
+  authUserEmail: document.getElementById('miAuthUserEmail'),
+  authUserUid: document.getElementById('miAuthUserUid'),
+  authCopyUidBtn: document.getElementById('miAuthCopyUidBtn'),
   authLogoutBtn: document.getElementById('miAuthLogoutBtn'),
   toast: document.getElementById('toast')
 };
@@ -745,12 +765,79 @@ function syncAdminUI() {
     dom.openComposerBtn.hidden = false;
   }
   if (dom.authStateText) {
-    dom.authStateText.textContent = isAuthed
-      ? `Login sebagai ${activeUser?.email || 'Admin'}`
-      : 'Belum login. Masuk untuk mempublikasikan / mengedit Mapping Idea.';
+    dom.authStateText.textContent = 'Panel Admin • Mapping Idea';
   }
-  if (dom.authForm) dom.authForm.hidden = isAuthed;
-  if (dom.authLogoutBtn) dom.authLogoutBtn.hidden = !isAuthed;
+  if (isAuthed) {
+    if (dom.authBackBtn) dom.authBackBtn.hidden = true;
+    if (dom.authLoginView) dom.authLoginView.hidden = true;
+    if (dom.authResetView) dom.authResetView.hidden = true;
+    if (dom.authSessionView) dom.authSessionView.hidden = false;
+    const email = String(activeUser?.email || 'Admin');
+    if (dom.authUserEmail) dom.authUserEmail.textContent = email;
+    if (dom.authUserUid) dom.authUserUid.textContent = String(activeUser?.uid || '-');
+    if (dom.authAvatar) dom.authAvatar.textContent = email.trim().charAt(0).toUpperCase() || 'A';
+  } else {
+    if (dom.authSessionView) dom.authSessionView.hidden = true;
+    const inReset = Boolean(dom.authResetView && !dom.authResetView.hidden);
+    if (dom.authLoginView) dom.authLoginView.hidden = inReset;
+    if (dom.authBackBtn) dom.authBackBtn.hidden = !inReset;
+  }
+}
+
+function setAuthAlert(el, msg = '', tone = 'error') {
+  if (!el) return;
+  el.classList.remove('is-error', 'is-success', 'is-info');
+  if (!msg) {
+    el.hidden = true;
+    el.textContent = '';
+    return;
+  }
+  const cls = tone === 'success' ? 'is-success' : tone === 'info' ? 'is-info' : 'is-error';
+  el.classList.add(cls);
+  el.textContent = msg;
+  el.hidden = false;
+}
+
+function setAuthSubmitLoading(btn, loading, idleLabel, busyLabel) {
+  if (!btn) return;
+  btn.disabled = Boolean(loading);
+  btn.classList.toggle('is-loading', Boolean(loading));
+  const label = btn.querySelector('.tv-auth-submit-label');
+  if (label) label.textContent = loading ? busyLabel : idleLabel;
+}
+
+function setAuthPasswordVisible(visible) {
+  if (!dom.authPassword || !dom.authTogglePwdBtn) return;
+  const show = Boolean(visible);
+  dom.authPassword.type = show ? 'text' : 'password';
+  dom.authTogglePwdBtn.classList.toggle('is-visible', show);
+  dom.authTogglePwdBtn.setAttribute('aria-checked', String(show));
+  const label = show ? 'Sembunyikan password' : 'Tampilkan password';
+  dom.authTogglePwdBtn.setAttribute('aria-label', label);
+  dom.authTogglePwdBtn.setAttribute('title', label);
+}
+
+function setAuthSubview(view = 'login') {
+  if (!dom.authModal) return;
+  setAuthAlert(dom.authAlert, '');
+  setAuthAlert(dom.authResetAlert, '');
+  if (isAdminAuthed()) {
+    syncAdminUI();
+    return;
+  }
+  const showReset = view === 'reset';
+  if (dom.authLoginView) dom.authLoginView.hidden = showReset;
+  if (dom.authResetView) dom.authResetView.hidden = !showReset;
+  if (dom.authSessionView) dom.authSessionView.hidden = true;
+  if (dom.authBackBtn) dom.authBackBtn.hidden = !showReset;
+  if (showReset && dom.authResetEmail) {
+    if (!dom.authResetEmail.value.trim() && dom.authEmail?.value.trim()) {
+      dom.authResetEmail.value = dom.authEmail.value.trim();
+    }
+    setTimeout(() => dom.authResetEmail?.focus(), 30);
+  } else if (!showReset && dom.authEmail) {
+    setTimeout(() => dom.authEmail?.focus(), 30);
+  }
 }
 
 function openComposer(item = null) {
@@ -798,17 +885,25 @@ function closeComposer() {
   syncModalOpenClass();
 }
 
-function openAuthModal() {
+function openAuthModal(initialMsg = '', tone = 'info') {
   if (!dom.authModal) return;
+  setAuthPasswordVisible(false);
+  if (dom.authResetView) dom.authResetView.hidden = true;
   syncAdminUI();
+  setAuthAlert(dom.authAlert, initialMsg, tone);
+  setAuthAlert(dom.authResetAlert, '');
   dom.authModal.hidden = false;
   dom.authModal.classList.add('open');
   syncModalOpenClass();
-  if (!isAdminAuthed()) dom.authEmail?.focus();
+  if (!isAdminAuthed()) setTimeout(() => dom.authEmail?.focus(), 40);
 }
 
 function closeAuthModal() {
   if (!dom.authModal) return;
+  setAuthPasswordVisible(false);
+  setAuthAlert(dom.authAlert, '');
+  setAuthAlert(dom.authResetAlert, '');
+  if (dom.authResetView) dom.authResetView.hidden = true;
   dom.authModal.classList.remove('open');
   dom.authModal.hidden = true;
   syncModalOpenClass();
@@ -1752,31 +1847,76 @@ function bindEvents() {
   });
 
   // Auth modal
-  dom.adminAuthBtn?.addEventListener('click', openAuthModal);
+  dom.adminAuthBtn?.addEventListener('click', () => openAuthModal());
   dom.closeAuthBtn?.addEventListener('click', closeAuthModal);
+  dom.authBackBtn?.addEventListener('click', () => setAuthSubview('login'));
+  dom.authForgotBtn?.addEventListener('click', () => setAuthSubview('reset'));
+  dom.authTogglePwdBtn?.addEventListener('click', () => {
+    const isText = dom.authPassword?.type === 'text';
+    setAuthPasswordVisible(!isText);
+    dom.authPassword?.focus();
+  });
   dom.authModal?.addEventListener('click', (e) => {
     if (e.target === dom.authModal) closeAuthModal();
   });
   dom.authForm?.addEventListener('submit', async (e) => {
     e.preventDefault();
+    const email = dom.authEmail?.value.trim() || '';
+    const password = dom.authPassword?.value || '';
+    if (!email || !password) {
+      setAuthAlert(dom.authAlert, 'Email dan password wajib diisi.', 'error');
+      return;
+    }
+    setAuthAlert(dom.authAlert, '');
+    setAuthSubmitLoading(dom.authSubmitBtn, true, 'Masuk', 'Memproses...');
     try {
-      const user = await signInGlobalIdeasAdmin(
-        dom.authEmail?.value.trim() || '',
-        dom.authPassword?.value || ''
-      );
+      const user = await signInGlobalIdeasAdmin(email, password, {
+        remember: Boolean(dom.authRemember?.checked)
+      });
       state.user = user;
       if (dom.authPassword) dom.authPassword.value = '';
+      setAuthPasswordVisible(false);
       syncAdminUI();
       renderView();
       closeAuthModal();
       showToast('Login Admin berhasil.');
     } catch (err) {
-      showToast(err.message || 'Login gagal.', 3600);
+      setAuthAlert(dom.authAlert, formatGlobalAuthError(err, 'Gagal login Admin.'), 'error');
+    } finally {
+      setAuthSubmitLoading(dom.authSubmitBtn, false, 'Masuk', 'Memproses...');
     }
+  });
+  dom.authResetForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const email = dom.authResetEmail?.value.trim() || '';
+    if (!email) {
+      setAuthAlert(dom.authResetAlert, 'Masukkan email Admin terlebih dahulu.', 'error');
+      return;
+    }
+    setAuthAlert(dom.authResetAlert, '');
+    setAuthSubmitLoading(dom.authResetSubmitBtn, true, 'Kirim Tautan Reset', 'Mengirim...');
+    try {
+      await sendGlobalIdeasPasswordReset(email);
+      setAuthAlert(
+        dom.authResetAlert,
+        'Tautan reset password telah dikirim jika email terdaftar di Firebase Auth. Silakan cek inbox atau folder spam.',
+        'success'
+      );
+    } catch (err) {
+      setAuthAlert(dom.authResetAlert, formatGlobalAuthError(err, 'Gagal mengirim tautan reset password.'), 'error');
+    } finally {
+      setAuthSubmitLoading(dom.authResetSubmitBtn, false, 'Kirim Tautan Reset', 'Mengirim...');
+    }
+  });
+  dom.authCopyUidBtn?.addEventListener('click', () => {
+    const uid = (state.user || getGlobalIdeasUser())?.uid || '';
+    if (!uid) return;
+    void copyText(uid, 'User UID disalin!');
   });
   dom.authLogoutBtn?.addEventListener('click', async () => {
     await signOutGlobalIdeasAdmin();
     state.user = null;
+    if (dom.authResetView) dom.authResetView.hidden = true;
     syncAdminUI();
     renderView();
     showToast('Logout Admin berhasil.');

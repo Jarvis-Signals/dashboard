@@ -81,11 +81,51 @@ export async function initGlobalIdeasAuth(onChange) {
   return activeAuthUnsub;
 }
 
-export async function signInGlobalIdeasAdmin(email, password) {
+export function formatGlobalAuthError(err, fallback = 'Operasi autentikasi gagal.') {
+  const code = String(err?.code || '').trim();
+  const map = {
+    'auth/invalid-credential': 'Email atau password salah.',
+    'auth/wrong-password': 'Password salah.',
+    'auth/user-not-found': 'Akun email Admin tidak ditemukan di Firebase Auth.',
+    'auth/invalid-email': 'Format email tidak valid.',
+    'auth/missing-email': 'Masukkan email Admin terlebih dahulu.',
+    'auth/user-disabled': 'Akun Admin ini telah dinonaktifkan di Firebase Auth.',
+    'auth/too-many-requests': 'Terlalu banyak percobaan login. Tunggu sebentar lalu coba lagi.',
+    'auth/unauthorized-domain': 'Domain ini belum didaftarkan di Authentication → Settings → Authorized domains.',
+    'auth/network-request-failed': 'Koneksi jaringan ke Firebase gagal. Periksa internet Anda.'
+  };
+  if (code && map[code]) return map[code];
+  return err?.message || fallback;
+}
+
+export async function signInGlobalIdeasAdmin(email, password, { remember = true } = {}) {
+  const cleanEmail = String(email || '').trim();
+  if (!cleanEmail || !password) {
+    throw new Error('Email dan password wajib diisi.');
+  }
   const { sdk, auth } = await ensureAuth();
-  const cred = await sdk.signInWithEmailAndPassword(auth, email, password);
+  try {
+    const persistence = remember
+      ? sdk.browserLocalPersistence
+      : sdk.browserSessionPersistence;
+    if (persistence && typeof sdk.setPersistence === 'function') {
+      await sdk.setPersistence(auth, persistence);
+    }
+  } catch (persistErr) {
+    console.warn('setPersistence gagal, lanjut dengan mode default:', persistErr);
+  }
+  const cred = await sdk.signInWithEmailAndPassword(auth, cleanEmail, password);
   cachedUser = cred.user || null;
   return cachedUser;
+}
+
+export async function sendGlobalIdeasPasswordReset(email) {
+  const cleanEmail = String(email || '').trim();
+  if (!cleanEmail) {
+    throw new Error('Masukkan email Admin terlebih dahulu.');
+  }
+  const { sdk, auth } = await ensureAuth();
+  await sdk.sendPasswordResetEmail(auth, cleanEmail);
 }
 
 export async function signOutGlobalIdeasAdmin() {

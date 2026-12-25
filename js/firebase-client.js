@@ -84,6 +84,8 @@ function getFirebaseErrorMessage(err, fallback = 'Operasi Firebase gagal') {
     'auth/wrong-password': 'Password salah.',
     'auth/user-not-found': 'Akun email Admin tidak ditemukan di Firebase Auth.',
     'auth/invalid-email': 'Format email tidak valid.',
+    'auth/missing-email': 'Masukkan email Admin terlebih dahulu.',
+    'auth/user-disabled': 'Akun Admin ini telah dinonaktifkan di Firebase Auth.',
     'auth/too-many-requests': 'Terlalu banyak percobaan login. Tunggu sebentar lalu coba lagi.',
     'auth/unauthorized-domain': 'Domain ini belum didaftarkan di Authentication → Settings → Authorized domains.',
     'auth/network-request-failed': 'Koneksi jaringan ke Firebase gagal. Periksa internet Anda.',
@@ -458,13 +460,23 @@ export async function initFirebaseAuthListener(onChange) {
   });
 }
 
-export async function signInFirebaseAdmin(email, password) {
+export async function signInFirebaseAdmin(email, password, { remember = true } = {}) {
   const cleanEmail = String(email || '').trim();
   if (!cleanEmail || !password) {
     return { ok: false, error: 'Email dan password wajib diisi.' };
   }
   try {
     const { auth, authMod } = await loadAuthSdk();
+    try {
+      const persistence = remember
+        ? authMod.browserLocalPersistence
+        : authMod.browserSessionPersistence;
+      if (persistence && typeof authMod.setPersistence === 'function') {
+        await authMod.setPersistence(auth, persistence);
+      }
+    } catch (persistErr) {
+      console.warn('setPersistence gagal, lanjut dengan mode default:', persistErr);
+    }
     const cred = await authMod.signInWithEmailAndPassword(auth, cleanEmail, password);
     cachedAuthUser = cred.user || null;
     return { ok: true, user: cachedAuthUser };
@@ -473,6 +485,24 @@ export async function signInFirebaseAdmin(email, password) {
       ok: false,
       code: err?.code || '',
       error: getFirebaseErrorMessage(err, 'Gagal login Admin Firebase')
+    };
+  }
+}
+
+export async function sendFirebaseAdminPasswordReset(email) {
+  const cleanEmail = String(email || '').trim();
+  if (!cleanEmail) {
+    return { ok: false, error: 'Masukkan email Admin terlebih dahulu.' };
+  }
+  try {
+    const { auth, authMod } = await loadAuthSdk();
+    await authMod.sendPasswordResetEmail(auth, cleanEmail);
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      code: err?.code || '',
+      error: getFirebaseErrorMessage(err, 'Gagal mengirim tautan reset password.')
     };
   }
 }

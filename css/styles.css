@@ -8155,3 +8155,748 @@ button.winrate-stat:focus-visible {
     animation: none !important;
   }
 }
+
+
+/* ========================================================
+   v32.31: TradingView-Inspired Admin Login UI (Dark & Light)
+   Shared by admin/index.html & admin/mappingidea.html
+   ======================================================== */
+.modal-backdrop.tv-auth-backdrop {
+  background: rgba(5, 8, 16, 0.76);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+[data-theme="light"] .modal-backdrop.tv-auth-backdrop {
+  background: rgba(15, 23, 42, 0.5);
+}
+
+.modal.tv-auth-modal,
+.modal.fb-modal.is-auth-view {
+  width: 100%;
+  max-width: 420px;
+  padding: 0;
+  gap: 0;
+  border-radius: 20px;
+  border: 1px solid var(--border);
+  background: var(--bg-widget);
+  box-shadow: 0 28px 64px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+  animation: tvAuthPop 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+[data-theme="light"] .modal.tv-auth-modal,
+[data-theme="light"] .modal.fb-modal.is-auth-view {
+  border-color: rgba(15, 23, 42, 0.1);
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.18);
+}
+
+@keyframes tvAuthPop {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* Switch inside admin/index.html fb-modal when logged out */
+.fb-modal.is-auth-view > .fb-modal-head,
+.fb-modal.is-auth-view > #fbStatusBox,
+.fb-modal.is-auth-view > #fbActionsPanel,
+.fb-modal.is-auth-view > #fbAdminLog {
+  display: none;
+}
+
+.tv-auth-shell {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+
+/* 3-column Header (Back | Brand Logo | Close) */
+.tv-auth-head {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 14px 6px;
+}
+
+.tv-auth-head-slot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+}
+
+.tv-auth-nav-btn {
+  appearance: none;
+  width: 40px;
+  height: 40px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease, transform 0.12s ease;
+}
+
+.tv-auth-nav-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-main);
+}
+
+.tv-auth-nav-btn:active {
+  transform: scale(0.94);
+}
+
+.tv-auth-nav-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+.tv-auth-brand {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-width: 0;
+  color: var(--text-main);
+  user-select: none;
+}
+
+.tv-auth-brand-logo {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  object-fit: cover;
+  flex-shrink: 0;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+}
+
+[data-theme="light"] .tv-auth-brand-logo {
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.12);
+}
+
+.tv-auth-brand-name {
+  font-size: 1.05rem;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  line-height: 1;
+  color: var(--text-main);
+  white-space: nowrap;
+}
+
+/* Body Container */
+.tv-auth-body {
+  display: flex;
+  flex-direction: column;
+  padding: 14px 32px 28px;
+}
+
+.tv-auth-view {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.tv-auth-heading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 6px;
+}
+
+.modal .tv-auth-title {
+  margin: 0;
+  font-size: 1.48rem;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1.2;
+  color: var(--text-main);
+}
+
+.modal .tv-auth-subtitle {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.45;
+  color: var(--text-muted);
+  max-width: 310px;
+}
+
+/* Alert Banner */
+.tv-auth-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 0.81rem;
+  line-height: 1.42;
+  border: 1px solid var(--border);
+  background: var(--bg-card-inner);
+  color: var(--text-main);
+}
+
+.tv-auth-alert svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.tv-auth-alert.is-error {
+  border-color: rgba(239, 68, 68, 0.36);
+  background: var(--danger-soft);
+  color: #fca5a5;
+}
+
+[data-theme="light"] .tv-auth-alert.is-error {
+  color: #b91c1c;
+}
+
+.tv-auth-alert.is-success {
+  border-color: rgba(16, 185, 129, 0.36);
+  background: var(--success-soft);
+  color: #6ee7b7;
+}
+
+[data-theme="light"] .tv-auth-alert.is-success {
+  color: #047857;
+}
+
+.tv-auth-alert.is-info {
+  border-color: rgba(59, 130, 246, 0.35);
+  background: var(--primary-soft);
+  color: #93c5fd;
+}
+
+[data-theme="light"] .tv-auth-alert.is-info {
+  color: #1d4ed8;
+}
+
+/* Form Stack */
+.tv-auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.tv-auth-field {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.tv-auth-label {
+  font-size: 0.84rem;
+  font-weight: 500;
+  color: var(--text-muted);
+  line-height: 1.25;
+}
+
+.tv-auth-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 46px;
+  border-radius: 10px;
+  border: 1px solid var(--input-border);
+  background: var(--input-bg);
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease;
+}
+
+[data-theme="light"] .tv-auth-input-wrap {
+  border-color: #cbd5e1;
+  background: #ffffff;
+}
+
+.tv-auth-input-wrap:hover {
+  border-color: var(--text-muted);
+}
+
+.tv-auth-input-wrap:focus-within {
+  border-color: var(--text-main);
+  box-shadow: 0 0 0 3px rgba(148, 163, 184, 0.18);
+}
+
+[data-theme="light"] .tv-auth-input-wrap:focus-within {
+  border-color: #0f172a;
+  box-shadow: 0 0 0 3px rgba(15, 23, 42, 0.08);
+}
+
+.tv-auth-input {
+  width: 100%;
+  height: 100%;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text-main);
+  font-family: inherit;
+  font-size: 0.94rem;
+  line-height: 1.4;
+  padding: 0 14px;
+  border-radius: 10px;
+  color-scheme: dark;
+}
+
+[data-theme="light"] .tv-auth-input {
+  color-scheme: light;
+}
+
+.tv-auth-input::placeholder {
+  color: var(--text-muted);
+  opacity: 0.65;
+}
+
+.tv-auth-input.has-end-slot {
+  padding-right: 46px;
+}
+
+/* Eye toggle slot */
+.tv-auth-eye-btn {
+  appearance: none;
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 38px;
+  height: 38px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+.tv-auth-eye-btn:hover {
+  color: var(--text-main);
+  background: var(--bg-hover);
+}
+
+.tv-auth-eye-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 0;
+}
+
+.tv-auth-eye-btn .eye-off {
+  display: none;
+}
+
+.tv-auth-eye-btn.is-visible .eye-on {
+  display: none;
+}
+
+.tv-auth-eye-btn.is-visible .eye-off {
+  display: block;
+}
+
+/* Forgot password link */
+.tv-auth-helper-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  margin-top: -1px;
+}
+
+.tv-auth-link-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  padding: 2px 0;
+  font-family: inherit;
+  font-size: 0.82rem;
+  font-weight: 500;
+  color: var(--primary);
+  cursor: pointer;
+  text-align: left;
+  transition: opacity 0.15s ease, text-decoration-color 0.15s ease;
+}
+
+.tv-auth-link-btn:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.tv-auth-link-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* Custom TradingView-style Checkbox */
+.tv-auth-checkbox {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  width: fit-content;
+  cursor: pointer;
+  user-select: none;
+  padding: 2px 0;
+}
+
+.tv-auth-checkbox-input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  pointer-events: none;
+}
+
+.tv-auth-checkbox-box {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  border: 1.5px solid var(--input-border);
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: transparent;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.tv-auth-checkbox-box svg {
+  width: 11px;
+  height: 9px;
+  transform: scale(0.7);
+  transition: transform 0.14s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.tv-auth-checkbox:hover .tv-auth-checkbox-box {
+  border-color: var(--text-main);
+}
+
+.tv-auth-checkbox-input:checked + .tv-auth-checkbox-box {
+  background: #f1f5f9;
+  border-color: #f1f5f9;
+  color: #0f172a;
+}
+
+[data-theme="light"] .tv-auth-checkbox-input:checked + .tv-auth-checkbox-box {
+  background: #0f172a;
+  border-color: #0f172a;
+  color: #ffffff;
+}
+
+.tv-auth-checkbox-input:checked + .tv-auth-checkbox-box svg {
+  transform: scale(1);
+}
+
+.tv-auth-checkbox-input:focus-visible + .tv-auth-checkbox-box {
+  box-shadow: 0 0 0 3px var(--primary-soft);
+}
+
+.tv-auth-checkbox-label {
+  font-size: 0.87rem;
+  font-weight: 500;
+  color: var(--text-main);
+  line-height: 1.3;
+}
+
+/* High-Contrast Submit Button (TradingView black/white CTA) */
+.tv-auth-submit {
+  appearance: none;
+  width: 100%;
+  height: 46px;
+  margin-top: 4px;
+  border: none;
+  border-radius: 10px;
+  background: #f1f5f9;
+  color: #0f172a;
+  font-family: inherit;
+  font-size: 0.95rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  transition: background-color 0.16s ease, transform 0.12s ease, opacity 0.16s ease, box-shadow 0.16s ease;
+}
+
+.tv-auth-submit:hover:not(:disabled) {
+  background: #ffffff;
+  box-shadow: 0 6px 20px rgba(241, 245, 249, 0.14);
+}
+
+[data-theme="light"] .tv-auth-submit {
+  background: #0f172a;
+  color: #ffffff;
+}
+
+[data-theme="light"] .tv-auth-submit:hover:not(:disabled) {
+  background: #1e293b;
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.22);
+}
+
+.tv-auth-submit:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.tv-auth-submit:disabled {
+  opacity: 0.62;
+  cursor: not-allowed;
+}
+
+.tv-auth-submit:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.tv-auth-spinner {
+  width: 15px;
+  height: 15px;
+  border-radius: 999px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  animation: tvAuthSpin 0.65s linear infinite;
+  display: none;
+  flex-shrink: 0;
+}
+
+.tv-auth-submit.is-loading .tv-auth-spinner {
+  display: inline-block;
+}
+
+@keyframes tvAuthSpin {
+  to { transform: rotate(360deg); }
+}
+
+/* Signed-In Session Card (Mapping Idea modal) */
+.tv-auth-session {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 14px;
+}
+
+.tv-auth-avatar-wrap {
+  position: relative;
+  width: 58px;
+  height: 58px;
+}
+
+.tv-auth-avatar {
+  width: 58px;
+  height: 58px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, var(--primary-soft), rgba(16, 185, 129, 0.16));
+  border: 1.5px solid rgba(16, 185, 129, 0.4);
+  color: var(--text-main);
+  font-size: 1.3rem;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  letter-spacing: -0.02em;
+}
+
+.tv-auth-avatar-dot {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  width: 13px;
+  height: 13px;
+  border-radius: 999px;
+  background: var(--success);
+  border: 2.5px solid var(--bg-widget);
+}
+
+.tv-auth-session-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--success);
+  background: var(--success-soft);
+  border: 1px solid rgba(16, 185, 129, 0.34);
+}
+
+.tv-auth-session-pill::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: currentColor;
+}
+
+.tv-auth-session-card {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--bg-card-inner);
+  text-align: left;
+}
+
+.tv-auth-session-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.tv-auth-session-label {
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+}
+
+.tv-auth-session-email {
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--text-main);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tv-auth-uid-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.tv-auth-uid-code {
+  flex: 1;
+  min-width: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  background: var(--bg-widget);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 4px 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tv-auth-copy-btn {
+  appearance: none;
+  border: 1px solid var(--border);
+  background: var(--bg-widget);
+  color: var(--text-main);
+  font-family: inherit;
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 5px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.tv-auth-copy-btn:hover {
+  background: var(--bg-hover);
+}
+
+.modal .tv-auth-session-note {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.tv-auth-logout-btn {
+  appearance: none;
+  width: 100%;
+  height: 44px;
+  margin-top: 2px;
+  border: 1px solid rgba(239, 68, 68, 0.34);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--danger);
+  font-family: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease, transform 0.12s ease;
+}
+
+.tv-auth-logout-btn:hover {
+  background: var(--danger-soft);
+  border-color: rgba(239, 68, 68, 0.55);
+}
+
+.tv-auth-logout-btn:active {
+  transform: scale(0.985);
+}
+
+/* Footer Strip */
+.tv-auth-footer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 15px 24px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-card-inner);
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.tv-auth-footer svg {
+  flex-shrink: 0;
+  opacity: 0.75;
+}
+
+@media (max-width: 440px) {
+  .modal.tv-auth-modal,
+  .modal.fb-modal.is-auth-view {
+    border-radius: 16px;
+  }
+
+  .tv-auth-body {
+    padding: 12px 22px 24px;
+  }
+
+  .modal .tv-auth-title {
+    font-size: 1.32rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .modal.tv-auth-modal,
+  .modal.fb-modal.is-auth-view,
+  .tv-auth-spinner {
+    animation: none !important;
+  }
+  .tv-auth-nav-btn,
+  .tv-auth-submit,
+  .tv-auth-checkbox-box,
+  .tv-auth-checkbox-box svg,
+  .tv-auth-input-wrap {
+    transition: none;
+  }
+}

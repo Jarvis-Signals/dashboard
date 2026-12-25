@@ -680,7 +680,7 @@
     </div>
   </div>
 
-  <div id="firebaseAdminModal" class="modal-backdrop admin-only" role="dialog" aria-modal="true" aria-labelledby="firebaseAdminTitle" hidden>
+  <div id="firebaseAdminModal" class="modal-backdrop tv-auth-backdrop admin-only" role="dialog" aria-modal="true" aria-labelledby="firebaseAdminTitle" hidden>
     <div class="modal modal--wide fb-modal">
       <div class="fb-modal-head">
         <div class="fb-modal-title-wrap">
@@ -731,23 +731,89 @@
         </div>
       </div>
 
-      <form id="fbLoginForm" class="signal-form fb-login-card" autocomplete="on">
-        <div class="fb-section-head">
-          <span class="fb-section-title">Autentikasi Admin</span>
-          <span class="fb-section-hint">Masuk untuk membuka kontrol migrasi &amp; backup</span>
+      <!-- TradingView-inspired Admin Login Shell (tampil saat belum login, v32.31) -->
+      <div id="fbAuthShell" class="tv-auth-shell">
+        <div class="tv-auth-head">
+          <div class="tv-auth-head-slot">
+            <button id="fbAuthBackBtn" type="button" class="tv-auth-nav-btn" aria-label="Kembali ke login" title="Kembali" hidden>
+              <svg viewBox="0 0 18 18" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M12.92 1.92 5.85 9l7.07 7.08-.84.84-7.5-7.5L4.15 9l.43-.42 7.5-7.5z"></path></svg>
+            </button>
+          </div>
+          <div class="tv-auth-brand">
+            <img src="./assets/logo.png" alt="Logo Folk Trader" class="tv-auth-brand-logo" width="28" height="28" />
+            <span class="tv-auth-brand-name">Folk Trader</span>
+          </div>
+          <div class="tv-auth-head-slot">
+            <button id="fbAuthCloseBtn" type="button" class="tv-auth-nav-btn" aria-label="Tutup Panel Admin" title="Tutup">
+              <svg viewBox="0 0 14 14" width="15" height="15" aria-hidden="true"><path stroke="currentColor" stroke-width="1.4" stroke-linecap="round" d="m1.5 1.5 11 11m0-11-11 11"></path></svg>
+            </button>
+          </div>
         </div>
-        <label class="form-field">
-          <span>Email Admin</span>
-          <input id="fbEmailInput" type="email" name="email" autocomplete="username" placeholder="admin@domain.com" required />
-        </label>
-        <label class="form-field">
-          <span>Password</span>
-          <input id="fbPasswordInput" type="password" name="password" autocomplete="current-password" placeholder="Masukkan password Admin" required />
-        </label>
-        <div class="form-actions">
-          <button id="fbLoginSubmitBtn" type="submit" class="fb-btn fb-btn--primary">Login Admin</button>
+
+        <div class="tv-auth-body">
+          <div id="fbAuthLoginView" class="tv-auth-view">
+            <div class="tv-auth-heading">
+              <h3 class="tv-auth-title">Masuk sebagai Admin</h3>
+              <p class="tv-auth-subtitle">Panel Admin • Daily Trading Ideas</p>
+            </div>
+            <div id="fbAuthAlert" class="tv-auth-alert" role="alert" aria-live="polite" hidden></div>
+            <form id="fbLoginForm" class="tv-auth-form" autocomplete="on" novalidate>
+              <div class="tv-auth-field">
+                <label class="tv-auth-label" for="fbEmailInput">Email Admin</label>
+                <div class="tv-auth-input-wrap">
+                  <input id="fbEmailInput" class="tv-auth-input" type="email" name="email" autocomplete="username" placeholder="admin@domain.com" required />
+                </div>
+              </div>
+              <div class="tv-auth-field">
+                <label class="tv-auth-label" for="fbPasswordInput">Password</label>
+                <div class="tv-auth-input-wrap">
+                  <input id="fbPasswordInput" class="tv-auth-input has-end-slot" type="password" name="password" autocomplete="current-password" placeholder="Masukkan password" required />
+                  <button id="fbTogglePwdBtn" type="button" class="tv-auth-eye-btn" role="switch" aria-checked="false" aria-label="Tampilkan password" title="Tampilkan password">
+                    <svg class="eye-on" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.8-6.5 10-6.5S22 12 22 12s-3.8 6.5-10 6.5S2 12 2 12Z"></path><circle cx="12" cy="12" r="3"></circle></svg><svg class="eye-off" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"></path><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c6.2 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"></path><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3.8 7 10 7a9.74 9.74 0 0 0 5.39-1.61"></path><line x1="2" y1="2" x2="22" y2="22"></line></svg>
+                  </button>
+                </div>
+                <div class="tv-auth-helper-row">
+                  <button id="fbForgotPwdBtn" type="button" class="tv-auth-link-btn">Lupa password atau tidak bisa masuk?</button>
+                </div>
+              </div>
+              <label class="tv-auth-checkbox">
+                <input id="fbRememberCheck" class="tv-auth-checkbox-input" type="checkbox" checked />
+                <span class="tv-auth-checkbox-box" aria-hidden="true"><svg viewBox="0 0 11 9" width="11" height="9" fill="none" aria-hidden="true"><path stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M1 4.2 4 7.2 10 1"></path></svg></span>
+                <span class="tv-auth-checkbox-label">Ingat saya</span>
+              </label>
+              <button id="fbLoginSubmitBtn" type="submit" class="tv-auth-submit">
+                <span class="tv-auth-spinner" aria-hidden="true"></span>
+                <span class="tv-auth-submit-label">Masuk</span>
+              </button>
+            </form>
+          </div>
+
+          <div id="fbAuthResetView" class="tv-auth-view" hidden>
+            <div class="tv-auth-heading">
+              <h3 class="tv-auth-title">Reset password</h3>
+              <p class="tv-auth-subtitle">Masukkan email Admin yang terdaftar untuk menerima tautan reset password.</p>
+            </div>
+            <div id="fbResetAlert" class="tv-auth-alert" role="alert" aria-live="polite" hidden></div>
+            <form id="fbResetForm" class="tv-auth-form" autocomplete="on" novalidate>
+              <div class="tv-auth-field">
+                <label class="tv-auth-label" for="fbResetEmailInput">Email Admin</label>
+                <div class="tv-auth-input-wrap">
+                  <input id="fbResetEmailInput" class="tv-auth-input" type="email" name="email" autocomplete="email" placeholder="admin@domain.com" required />
+                </div>
+              </div>
+              <button id="fbResetSubmitBtn" type="submit" class="tv-auth-submit">
+                <span class="tv-auth-spinner" aria-hidden="true"></span>
+                <span class="tv-auth-submit-label">Kirim Tautan Reset</span>
+              </button>
+            </form>
+          </div>
         </div>
-      </form>
+
+        <div class="tv-auth-footer">
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg>
+          <span>Akses khusus Admin Folk Trader · Firebase Auth</span>
+        </div>
+      </div>
 
       <div id="fbActionsPanel" class="fb-actions-panel" hidden>
         <div class="fb-action-group">
