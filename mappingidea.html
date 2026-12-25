@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="description" content="Mapping Idea oleh Folk Trader — analisa & pemetaan chart IDX, Crypto, Forex, dan Komoditas." />
+  <meta name="description" content="Mapping Idea oleh Folk Trader — analisa teknikal &amp; pemetaan chart IDX, Crypto, Forex, dan Komoditas." />
   <meta name="theme-color" content="#111827" id="themeColorMeta" />
   <meta name="color-scheme" content="dark light" />
   <link rel="manifest" href="./manifest.webmanifest" />
@@ -12,14 +12,14 @@
   <title>Mapping Idea — Folk Trader</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="./css/styles.css" />
   <link rel="stylesheet" href="./css/mapping-idea.css" />
   <script type="module" src="./js/mapping-idea.js"></script>
 </head>
 <body>
   <main class="widget" aria-label="Mapping Idea Widget">
-    <div class="widget-top">
+    <div id="miWidgetTop" class="widget-top">
       <header class="widget-header">
         <div class="header-logo-wrap">
           <img src="./assets/logo.png" alt="Logo Folk Trader" class="brand-logo" width="30" height="30" />
@@ -66,44 +66,103 @@
       <div id="statusStrip" class="status-strip">
         <span class="status-message"><span class="dot"></span><span id="statusText">Memuat Mapping Idea...</span></span>
       </div>
+    </div>
 
+    <!-- Feed View: Grid Kartu ala TradingView -->
+    <div id="miFeedView" class="mi-feed-view">
       <div class="mi-hero">
         <div class="mi-hero-text">
           <h2 class="mi-hero-title">Mapping Idea</h2>
-          <p class="mi-hero-sub">Pemetaan chart IDX, Crypto, Forex &amp; Komoditas</p>
+          <p class="mi-hero-sub">Analisa teknikal &amp; pemetaan chart IDX, Crypto, Forex &amp; Komoditas</p>
         </div>
-        <span class="mi-hero-count"><span class="mi-hero-count-dot" aria-hidden="true"></span><span id="miCountText">0 Ide</span></span>
+        <div class="mi-hero-stats">
+          <div id="miBiasStats" class="mi-bias-stats" aria-label="Ringkasan bias pasar"></div>
+          <span class="mi-hero-count">
+            <span class="mi-hero-count-dot" aria-hidden="true"></span>
+            <span id="miCountText">0 Ide</span>
+          </span>
+        </div>
       </div>
 
       <section class="mi-toolbar" aria-label="Filter Mapping Idea">
         <div class="mi-filter-row">
-          <div class="mi-chips" role="tablist" aria-label="Kategori Pasar Global">
-            <button type="button" class="mi-chip is-active" data-cat="All">Semua</button>
-            <button type="button" class="mi-chip" data-cat="IDX">IDX</button>
-            <button type="button" class="mi-chip" data-cat="Crypto">Crypto</button>
-            <button type="button" class="mi-chip" data-cat="Forex">Forex</button>
-            <button type="button" class="mi-chip" data-cat="Komoditas">Komoditas</button>
+          <div class="mi-chips" role="tablist" aria-label="Kategori Pasar">
+            <button type="button" class="mi-chip is-active" data-cat="All" role="tab" aria-selected="true">Semua</button>
+            <button type="button" class="mi-chip" data-cat="IDX" role="tab" aria-selected="false">IDX</button>
+            <button type="button" class="mi-chip" data-cat="Crypto" role="tab" aria-selected="false">Crypto</button>
+            <button type="button" class="mi-chip" data-cat="Forex" role="tab" aria-selected="false">Forex</button>
+            <button type="button" class="mi-chip" data-cat="Komoditas" role="tab" aria-selected="false">Komoditas</button>
+            <button type="button" class="mi-chip mi-chip--saved" data-cat="Saved" role="tab" aria-selected="false">
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path>
+              </svg>
+              <span>Tersimpan</span>
+              <span id="miSavedCount" class="mi-chip-badge" hidden>0</span>
+            </button>
           </div>
           <div class="mi-controls-right">
             <div class="mi-search-wrap">
-              <input id="miSearchInput" type="search" class="mi-search-input" placeholder="Cari pair / judul..." aria-label="Cari Mapping Idea" />
+              <svg class="mi-search-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="8"></circle>
+                <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+              </svg>
+              <input id="miSearchInput" type="search" class="mi-search-input" placeholder="Cari ticker / judul..." aria-label="Cari Mapping Idea" />
+              <button id="miSearchClearBtn" type="button" class="mi-search-clear" aria-label="Hapus pencarian" hidden>
+                <svg viewBox="0 0 14 14" width="11" height="11" aria-hidden="true">
+                  <path stroke="currentColor" stroke-width="1.8" d="m2 2 10 10m0-10L2 12" stroke-linecap="round"></path>
+                </svg>
+              </button>
             </div>
-            <select id="miBiasSelect" class="mi-bias-select" aria-label="Filter bias">
+            <select id="miBiasSelect" class="mi-select" aria-label="Filter bias">
               <option value="All">Semua Bias</option>
               <option value="Bullish">Bullish</option>
               <option value="Bearish">Bearish</option>
               <option value="Neutral">Neutral</option>
             </select>
+            <select id="miSortSelect" class="mi-select" aria-label="Urutkan ide">
+              <option value="newest">Terbaru</option>
+              <option value="updated">Baru Diperbarui</option>
+            </select>
           </div>
         </div>
       </section>
+
+      <section id="miFeed" class="mi-feed" aria-live="polite" aria-label="Daftar Mapping Idea"></section>
     </div>
 
-    <section id="miFeed" class="mi-feed" aria-live="polite"></section>
+    <!-- Publication Detail View: Layout ala TradingView -->
+    <section id="miDetailView" class="mi-detail-view" aria-label="Detail Publikasi Mapping Idea" hidden>
+      <div class="mi-detail-topbar">
+        <button id="miBackToFeedBtn" type="button" class="mi-back-btn">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M19 12H5M12 19l-7-7 7-7"></path>
+          </svg>
+          <span>Kembali ke Mapping Idea</span>
+        </button>
+        <div class="mi-detail-topbar-actions">
+          <button id="miDetailTopBookmarkBtn" type="button" class="mi-top-icon-btn" title="Simpan ide" aria-label="Simpan ide" aria-pressed="false">
+            <svg class="mi-bm-hollow" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path>
+            </svg>
+            <svg class="mi-bm-filled" viewBox="0 0 24 24" width="16" height="16" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path>
+            </svg>
+          </button>
+          <button id="miDetailTopCopyBtn" type="button" class="mi-top-icon-btn" title="Salin tautan publikasi" aria-label="Salin tautan publikasi">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
+              <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <article id="miDetailContent" class="mi-detail-layout"></article>
+    </section>
   </main>
 
-  <!-- Modal Composer: Publikasikan Ide (inspirasi TradingView) -->
-  <div id="miComposerModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="miComposerTitle" hidden>
+  <!-- Modal Composer: Publikasikan / Edit Ide (khusus build admin) -->
+  <div id="miComposerModal" class="modal-backdrop admin-only" role="dialog" aria-modal="true" aria-labelledby="miComposerTitle" hidden>
     <div class="modal mi-composer-modal">
       <div class="mi-composer-head">
         <h3 id="miComposerTitle" class="mi-composer-title">Publikasikan Ide</h3>
@@ -232,11 +291,31 @@
     </div>
   </div>
 
-  <!-- Lightbox Zoom Foto -->
-  <div id="miLightboxModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Zoom Foto Chart" hidden>
-    <div class="modal mi-lightbox-modal">
-      <img id="miLightboxImg" alt="Chart Zoom" />
-      <div id="miLightboxCap" class="mi-lightbox-cap"></div>
+  <!-- Lightbox Fullscreen Zoom Chart -->
+  <div id="miLightboxModal" class="modal-backdrop mi-lightbox-backdrop" role="dialog" aria-modal="true" aria-labelledby="miLightboxCap" hidden>
+    <div class="mi-lightbox-shell">
+      <div class="mi-lightbox-bar">
+        <div id="miLightboxCap" class="mi-lightbox-cap">Chart</div>
+        <div class="mi-lightbox-controls">
+          <button id="miLightboxZoomBtn" type="button" class="mi-lb-btn" aria-pressed="false" title="Toggle Zoom 2x">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="8"></circle>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+              <line x1="11" y1="8" x2="11" y2="14"></line>
+              <line x1="8" y1="11" x2="14" y2="11"></line>
+            </svg>
+            <span id="miLightboxZoomLabel">Zoom 2×</span>
+          </button>
+          <button id="miLightboxCloseBtn" type="button" class="mi-lb-btn mi-lb-btn--close" aria-label="Tutup viewer chart">
+            <svg viewBox="0 0 14 14" width="14" height="14" aria-hidden="true">
+              <path stroke="currentColor" stroke-width="1.8" d="m1.5 1.5 11 11m0-11-11 11" stroke-linecap="round"></path>
+            </svg>
+          </button>
+        </div>
+      </div>
+      <div id="miLightboxStage" class="mi-lightbox-stage">
+        <img id="miLightboxImg" alt="Chart Zoom" />
+      </div>
     </div>
   </div>
 

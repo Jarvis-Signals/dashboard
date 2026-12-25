@@ -1,5 +1,11 @@
 import { CONFIG } from './config.js';
-import { escapeHtml } from './utils.js';
+import {
+  escapeHtml,
+  parsePrice,
+  calcPct,
+  calcRR,
+  buildStockbitLogoUrl
+} from './utils.js';
 import {
   isGlobalFirebaseConfigured,
   initGlobalIdeasAuth,
@@ -13,34 +19,71 @@ import {
 } from './mapping-idea-firebase.js';
 
 const THEME_KEY = 'dti_theme';
+const BOOKMARKS_KEY = 'dti_mi_bookmarks';
+const VALID_CATEGORIES = new Set(['All', 'IDX', 'Crypto', 'Forex', 'Komoditas', 'Saved']);
+const VALID_BIASES = new Set(['All', 'Bullish', 'Bearish', 'Neutral']);
 const isAdminMode = Boolean(CONFIG.ADMIN_MODE);
 const MAX_WIDTH = 1200;
 const MAX_BASE64_BYTES = 720 * 1024; // Aman di bawah batas 1 MiB dokumen Firestore
 
+const initialParams = new URLSearchParams(window.location.search);
+const initialCatRaw = initialParams.get('cat') || 'All';
+
 const state = {
   ideas: [],
-  category: new URLSearchParams(window.location.search).get('cat') || 'All',
+  loaded: false,
+  loadError: false,
+  category: VALID_CATEGORIES.has(initialCatRaw) ? initialCatRaw : 'All',
   bias: 'All',
+  sort: 'newest',
   search: '',
+  activeIdeaId: initialParams.get('idea') || '',
+  highlightId: '',
+  savedScrollY: 0,
+  bookmarks: loadBookmarks(),
+  lightboxZoomed: false,
+  lastTriggerEl: null,
+  // Admin state
   editingId: null,
   imageDataUrl: '',
   imageMeta: null,
-  user: null,
-  highlightId: new URLSearchParams(window.location.search).get('idea') || ''
+  user: null
 };
 
 const dom = {
+  widgetTop: document.getElementById('miWidgetTop'),
   themeBtn: document.getElementById('themeBtn'),
   themeColorMeta: document.getElementById('themeColorMeta'),
   statusStrip: document.getElementById('statusStrip'),
   statusText: document.getElementById('statusText'),
+  // Feed
+  feedView: document.getElementById('miFeedView'),
+  biasStats: document.getElementById('miBiasStats'),
+  countText: document.getElementById('miCountText'),
+  chips: Array.from(document.querySelectorAll('.mi-chip[data-cat]')),
+  savedCount: document.getElementById('miSavedCount'),
+  searchInput: document.getElementById('miSearchInput'),
+  searchClearBtn: document.getElementById('miSearchClearBtn'),
+  biasSelect: document.getElementById('miBiasSelect'),
+  sortSelect: document.getElementById('miSortSelect'),
+  feed: document.getElementById('miFeed'),
+  // Detail
+  detailView: document.getElementById('miDetailView'),
+  detailContent: document.getElementById('miDetailContent'),
+  backToFeedBtn: document.getElementById('miBackToFeedBtn'),
+  detailTopBookmarkBtn: document.getElementById('miDetailTopBookmarkBtn'),
+  detailTopCopyBtn: document.getElementById('miDetailTopCopyBtn'),
+  // Lightbox
+  lightboxModal: document.getElementById('miLightboxModal'),
+  lightboxStage: document.getElementById('miLightboxStage'),
+  lightboxImg: document.getElementById('miLightboxImg'),
+  lightboxCap: document.getElementById('miLightboxCap'),
+  lightboxZoomBtn: document.getElementById('miLightboxZoomBtn'),
+  lightboxZoomLabel: document.getElementById('miLightboxZoomLabel'),
+  lightboxCloseBtn: document.getElementById('miLightboxCloseBtn'),
+  // Admin header buttons
   adminAuthBtn: document.getElementById('miAdminAuthBtn'),
   openComposerBtn: document.getElementById('miOpenComposerBtn'),
-  chips: Array.from(document.querySelectorAll('.mi-chip[data-cat]')),
-  biasSelect: document.getElementById('miBiasSelect'),
-  searchInput: document.getElementById('miSearchInput'),
-  feed: document.getElementById('miFeed'),
-  toast: document.getElementById('toast'),
   // Composer
   composerModal: document.getElementById('miComposerModal'),
   composerTitle: document.getElementById('miComposerTitle'),
@@ -63,10 +106,6 @@ const dom = {
   previewMeta: document.getElementById('miPreviewMeta'),
   removeImgBtn: document.getElementById('miRemoveImgBtn'),
   publishBtn: document.getElementById('miPublishBtn'),
-  // Lightbox
-  lightboxModal: document.getElementById('miLightboxModal'),
-  lightboxImg: document.getElementById('miLightboxImg'),
-  lightboxCap: document.getElementById('miLightboxCap'),
   // Auth modal
   authModal: document.getElementById('miAuthModal'),
   closeAuthBtn: document.getElementById('miCloseAuthBtn'),
@@ -74,11 +113,41 @@ const dom = {
   authEmail: document.getElementById('miAuthEmail'),
   authPassword: document.getElementById('miAuthPassword'),
   authStateText: document.getElementById('miAuthStateText'),
-  authLogoutBtn: document.getElementById('miAuthLogoutBtn')
+  authLogoutBtn: document.getElementById('miAuthLogoutBtn'),
+  toast: document.getElementById('toast')
 };
 
+// ========================================================
+// Utilities: Storage, Theme, Toast, Dates & Bias Meta
+// ========================================================
+function loadBookmarks() {
+  try {
+    const raw = localStorage.getItem(BOOKMARKS_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? new Set(parsed.map((id) => String(id))) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+function saveBookmarks() {
+  try {
+    localStorage.setItem(BOOKMARKS_KEY, JSON.stringify(Array.from(state.bookmarks)));
+  } catch {
+    // Abaikan jika penyimpanan browser diblokir (mode privat)
+  }
+}
+
+function syncSavedCountBadge() {
+  if (!dom.savedCount) return;
+  const count = state.bookmarks.size;
+  dom.savedCount.textContent = String(count);
+  dom.savedCount.hidden = count === 0;
+}
+
 let toastTimer = null;
-function showToast(msg, duration = 2600) {
+function showToast(msg, duration = 2500) {
   if (!dom.toast) return;
   dom.toast.textContent = msg;
   dom.toast.classList.add('show');
@@ -87,7 +156,12 @@ function showToast(msg, duration = 2600) {
 }
 
 function initTheme() {
-  const saved = localStorage.getItem(THEME_KEY) || 'dark';
+  let saved = 'dark';
+  try {
+    saved = localStorage.getItem(THEME_KEY) || 'dark';
+  } catch {
+    saved = 'dark';
+  }
   applyTheme(saved);
   dom.themeBtn?.addEventListener('click', () => {
     const cur = document.documentElement.getAttribute('data-theme') || 'dark';
@@ -98,28 +172,79 @@ function initTheme() {
 function applyTheme(theme) {
   const t = theme === 'light' ? 'light' : 'dark';
   document.documentElement.setAttribute('data-theme', t);
-  localStorage.setItem(THEME_KEY, t);
+  try {
+    localStorage.setItem(THEME_KEY, t);
+  } catch {
+    // Abaikan
+  }
   if (dom.themeColorMeta) {
     dom.themeColorMeta.setAttribute('content', t === 'light' ? '#ffffff' : '#111827');
   }
 }
 
-function formatBytes(bytes) {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+function syncStickyOffset() {
+  if (!dom.widgetTop) return;
+  const h = Math.round(dom.widgetTop.getBoundingClientRect().height);
+  if (h > 0) {
+    document.documentElement.style.setProperty('--mi-sticky-top', `${h + 14}px`);
+  }
 }
 
+const MONTH_SHORT_ID = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+
 function formatWibDateTime(ms) {
-  if (!Number.isFinite(Number(ms))) return '-';
-  const d = new Date(Number(ms) + 7 * 3600 * 1000);
+  const n = Number(ms);
+  if (!Number.isFinite(n) || n <= 0) return '-';
+  const d = new Date(n + 7 * 3600 * 1000);
   const dd = String(d.getUTCDate()).padStart(2, '0');
-  const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const mon = MONTH_SHORT_ID[d.getUTCMonth()] || '';
   const yyyy = d.getUTCFullYear();
   const hh = String(d.getUTCHours()).padStart(2, '0');
   const min = String(d.getUTCMinutes()).padStart(2, '0');
-  return `${dd}/${mm}/${yyyy} ${hh}:${min} WIB`;
+  return `${dd} ${mon} ${yyyy}, ${hh}:${min} WIB`;
+}
+
+function formatShortWibDate(ms) {
+  const n = Number(ms);
+  if (!Number.isFinite(n) || n <= 0) return '-';
+  const nowWib = new Date(Date.now() + 7 * 3600 * 1000);
+  const d = new Date(n + 7 * 3600 * 1000);
+  const base = `${d.getUTCDate()} ${MONTH_SHORT_ID[d.getUTCMonth()] || ''}`;
+  return d.getUTCFullYear() === nowWib.getUTCFullYear() ? base : `${base} ${d.getUTCFullYear()}`;
+}
+
+function formatRelativeTimeId(ms) {
+  const n = Number(ms);
+  if (!Number.isFinite(n) || n <= 0) return '-';
+  const diffSec = Math.floor((Date.now() - n) / 1000);
+  if (diffSec < 45) return 'Baru saja';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin} mnt lalu`;
+  const diffHour = Math.floor(diffMin / 60);
+  if (diffHour < 24) return `${diffHour} jam lalu`;
+  const diffDay = Math.floor(diffHour / 24);
+  if (diffDay < 14) return `${diffDay} hari lalu`;
+  return formatShortWibDate(n);
+}
+
+function isIdeaUpdated(item) {
+  return Number.isFinite(Number(item?.updatedAtMs)) &&
+    Number.isFinite(Number(item?.createdAtMs)) &&
+    Number(item.updatedAtMs) > Number(item.createdAtMs) + 60000;
+}
+
+function getEffectiveTimeMeta(item) {
+  const updated = isIdeaUpdated(item);
+  const ts = updated ? Number(item.updatedAtMs) : Number(item.createdAtMs);
+  const verb = updated ? 'Diperbarui' : 'Dipublikasikan';
+  return {
+    ts,
+    updated,
+    verb,
+    relative: `${verb} ${formatRelativeTimeId(ts)}`,
+    shortRelative: formatRelativeTimeId(ts),
+    exactWib: formatWibDateTime(ts)
+  };
 }
 
 function safeHref(url) {
@@ -128,19 +253,173 @@ function safeHref(url) {
   return '';
 }
 
-function renderSimpleMarkdown(raw) {
+function getBiasMeta(bias) {
+  if (bias === 'Bullish') {
+    return {
+      key: 'bull',
+      label: 'Bullish',
+      shortLabel: 'Long / Bullish',
+      iconSvg: '<svg viewBox="0 0 18 18" width="14" height="14" fill="none" aria-hidden="true"><path fill="currentColor" d="M12 7.414V12h2V4H6v2h4.586L3.293 13.293l1.414 1.414z"></path></svg>'
+    };
+  }
+  if (bias === 'Bearish') {
+    return {
+      key: 'bear',
+      label: 'Bearish',
+      shortLabel: 'Short / Bearish',
+      iconSvg: '<svg viewBox="0 0 18 18" width="14" height="14" fill="none" aria-hidden="true"><path fill="currentColor" d="M12 10.586V6h2v8H6v-2h4.586L3.293 4.707l1.414-1.414z"></path></svg>'
+    };
+  }
+  return {
+    key: 'neut',
+    label: 'Neutral',
+    shortLabel: 'Neutral / Sideways',
+    iconSvg: '<svg viewBox="0 0 18 18" width="14" height="14" fill="none" aria-hidden="true"><path fill="currentColor" d="M11.586 8H3v2h8.586l-3.293 3.293 1.414 1.414L15.414 9 9.707 3.293 8.293 4.707z"></path></svg>'
+  };
+}
+
+// ========================================================
+// Instrument Logo Badges & Stylized Chart Placeholder
+// ========================================================
+function getTickerBadgeSpec(item) {
+  const ticker = String(item?.ticker || '').trim().toUpperCase();
+  const cat = String(item?.category || '').trim();
+  const cleanAlpha = ticker.replace(/[^A-Z0-9]/g, '');
+
+  if (cat === 'IDX' && ticker) {
+    const stockbitUrl = buildStockbitLogoUrl({ Ticker: ticker, Market: 'IDX' });
+    return {
+      cls: 'is-idx',
+      text: cleanAlpha.slice(0, 2) || 'IX',
+      imgSrc: stockbitUrl
+    };
+  }
+  if (/^(XAU|GOLD|EMAS)/.test(cleanAlpha)) {
+    return { cls: 'is-gold', text: 'Au', imgSrc: '' };
+  }
+  if (/^(XAG|SILVER|PERAK)/.test(cleanAlpha)) {
+    return { cls: 'is-silver', text: 'Ag', imgSrc: '' };
+  }
+  if (/^(CL|WTI|BRENT|OIL|UKOIL|USOIL)/.test(cleanAlpha)) {
+    return { cls: 'is-oil', text: 'OIL', imgSrc: '' };
+  }
+  if (cleanAlpha.startsWith('BTC')) {
+    return { cls: 'is-btc', text: '₿', imgSrc: '' };
+  }
+  if (cleanAlpha.startsWith('ETH')) {
+    return { cls: 'is-eth', text: 'Ξ', imgSrc: '' };
+  }
+  if (cleanAlpha.startsWith('SOL')) {
+    return { cls: 'is-sol', text: 'S', imgSrc: '' };
+  }
+  if (cat === 'Forex') {
+    return { cls: 'is-fx', text: cleanAlpha.slice(0, 2) || 'FX', imgSrc: '' };
+  }
+  if (cat === 'IDX') {
+    return { cls: 'is-idx', text: 'IX', imgSrc: '' };
+  }
+  const fallback = cleanAlpha.slice(0, 2) || cat.slice(0, 2).toUpperCase() || 'MI';
+  return { cls: '', text: fallback, imgSrc: '' };
+}
+
+function renderSymbolBadgeHtml(item, sizeClass = '') {
+  const spec = getTickerBadgeSpec(item);
+  const cls = ['mi-symbol-badge', spec.cls, sizeClass].filter(Boolean).join(' ');
+  const label = escapeHtml(item?.ticker || item?.category || 'MI');
+  if (spec.imgSrc) {
+    return `<span class="${cls}" title="${label}"><img src="${escapeHtml(spec.imgSrc)}" alt="" loading="lazy" data-fallback-text="${escapeHtml(spec.text)}" /></span>`;
+  }
+  return `<span class="${cls}" title="${label}" aria-hidden="true">${escapeHtml(spec.text)}</span>`;
+}
+
+function renderChartPlaceholderHtml(item, extraClass = '') {
+  const bm = getBiasMeta(item?.bias);
+  const stroke = bm.key === 'bull' ? '#10b981' : bm.key === 'bear' ? '#ef4444' : '#f59e0b';
+  const fillId = `miGrad_${bm.key}`;
+  const pathD = bm.key === 'bull'
+    ? 'M0,155 L42,140 L84,148 L130,118 L178,124 L228,90 L276,98 L330,62 L380,48 L400,40'
+    : bm.key === 'bear'
+      ? 'M0,50 L44,64 L88,54 L138,88 L184,78 L236,114 L286,108 L340,142 L400,158'
+      : 'M0,108 L46,94 L94,118 L146,98 L198,112 L252,92 L306,114 L354,96 L400,106';
+  const areaD = `${pathD} L400,180 L0,180 Z`;
+  const titleText = escapeHtml(item?.ticker || item?.category || 'CHART');
+  const subText = escapeHtml(`${item?.category || 'Mapping'} • Analisa Teks`);
+
+  return `
+    <div class="mi-tv-placeholder ${extraClass}" aria-hidden="true">
+      <svg class="mi-tv-placeholder-svg" viewBox="0 0 400 180" preserveAspectRatio="none">
+        <defs>
+          <linearGradient id="${fillId}" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="${stroke}" stop-opacity="0.28"></stop>
+            <stop offset="100%" stop-color="${stroke}" stop-opacity="0.0"></stop>
+          </linearGradient>
+        </defs>
+        <path d="${areaD}" fill="url(#${fillId})"></path>
+        <path d="${pathD}" fill="none" stroke="${stroke}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"></path>
+      </svg>
+      <span class="mi-tv-placeholder-label">${titleText}</span>
+      <span class="mi-tv-placeholder-sub">${subText}</span>
+    </div>
+  `;
+}
+
+// ========================================================
+// Markdown Excerpt & Rich Article Renderer (Anti-XSS)
+// ========================================================
+function toPlainExcerpt(raw) {
+  let s = String(raw || '');
+  // Hapus tautan markdown, sisakan label
+  s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '$1');
+  // Hapus sintaks markdown umum
+  s = s.replace(/\*\*([^*]+)\*\*/g, '$1');
+  s = s.replace(/~~([^~]+)~~/g, '$1');
+  s = s.replace(/`([^`]+)`/g, '$1');
+  s = s.replace(/(^|[^*])\*([^*]+)\*(?!\*)/g, '$1$2');
+  s = s.replace(/^\s*>\s*/gm, '');
+  s = s.replace(/^\s*[-*]\s+/gm, '• ');
+  // Rapikan baris kosong berlebih
+  s = s.replace(/\r?\n[ \t]*\r?\n+/g, '\n').trim();
+  return s;
+}
+
+function renderRichMarkdown(raw) {
   const escaped = escapeHtml(String(raw || ''));
+
   const formatInline = (line) => {
+    const tokens = [];
+    const stash = (html) => {
+      const idx = tokens.push(html) - 1;
+      return `\u0000T${idx}\u0000`;
+    };
+
     let out = line;
+
+    // Amankan markdown link lebih dulu agar tidak terbentur auto-link URL
     out = out.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_m, text, url) => {
       const safe = safeHref(url);
-      return safe ? `<a href="${safe}" target="_blank" rel="noopener noreferrer">${text}</a>` : text;
+      return safe
+        ? stash(`<a href="${safe}" target="_blank" rel="noopener noreferrer">${text}</a>`)
+        : text;
     });
-    out = out.replace(/`([^`]+)`/g, '<code>$1</code>');
+
+    // Amankan inline code
+    out = out.replace(/`([^`]+)`/g, (_m, code) => stash(`<code>${code}</code>`));
+
+    // Auto-link URL polos (hanya http/https)
+    out = out.replace(/https?:\/\/[^\s<)]+/g, (url) => {
+      const safe = safeHref(url);
+      if (!safe) return url;
+      const cleanLabel = url.length > 48 ? `${url.slice(0, 45)}…` : url;
+      return stash(`<a href="${safe}" target="_blank" rel="noopener noreferrer">${cleanLabel}</a>`);
+    });
+
     out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
     out = out.replace(/~~([^~]+)~~/g, '<del>$1</del>');
     out = out.replace(/(^|[^*])\*([^*]+)\*(?!\*)/g, '$1<em>$2</em>');
-    return out;
+    // Cashtag highlight ($XAUUSD, $BBCA)
+    out = out.replace(/(^|[\s(])\$([A-Z]{2,10}(?:\/[A-Z]{2,5})?)\b/g, '$1<span class="mi-cashtag">$$$2</span>');
+
+    return out.replace(/\u0000T(\d+)\u0000/g, (_m, idx) => tokens[Number(idx)] || '');
   };
 
   const lines = escaped.split(/\r?\n/);
@@ -179,11 +458,131 @@ function renderSimpleMarkdown(raw) {
       html += `<li>${formatInline(trimmed.replace(/^\d+\.\s+/, ''))}</li>`;
     } else {
       closeList();
-      html += `<p>${formatInline(trimmed)}</p>`;
+      if (/^(?:TP\s*\d*|Take\s*Profit(?:\s*\d+)?)\s*[:\-]\s*/i.test(trimmed)) {
+        html += `<p class="mi-desc-level-line is-tp">${formatInline(trimmed)}</p>`;
+      } else if (/^(?:SL|Stop\s*Loss)\s*[:\-]\s*/i.test(trimmed)) {
+        html += `<p class="mi-desc-level-line is-sl">${formatInline(trimmed)}</p>`;
+      } else if (/^(?:Entry|Area\s*Entry|Buy\s*\d*|Sell\s*\d*)\s*[:\-]\s*/i.test(trimmed)) {
+        html += `<p class="mi-desc-level-line">${formatInline(trimmed)}</p>`;
+      } else {
+        html += `<p>${formatInline(trimmed)}</p>`;
+      }
     }
   }
   closeList();
   return html;
+}
+
+// ========================================================
+// Level & Risk/Reward Helpers
+// ========================================================
+function computeLevelMetrics(item) {
+  const entryNum = parsePrice(item?.entry);
+  const tpNum = parsePrice(item?.tp);
+  const slNum = parsePrice(item?.sl);
+  const tpPct = Number.isFinite(entryNum) && Number.isFinite(tpNum) ? calcPct(entryNum, tpNum) : '';
+  const slPct = Number.isFinite(entryNum) && Number.isFinite(slNum) ? calcPct(entryNum, slNum) : '';
+  const rr = calcRR(entryNum, tpNum, slNum);
+  return { tpPct, slPct, rr };
+}
+
+function buildIdeaShareUrl(ideaId) {
+  const url = new URL(window.location.href);
+  url.search = '';
+  url.searchParams.set('idea', ideaId);
+  return url.toString();
+}
+
+function buildIdeaSummaryText(item) {
+  const lines = [];
+  const head = [item.category, item.ticker, item.bias].filter(Boolean).join(' • ');
+  lines.push(`📊 ${item.title}`);
+  if (head) lines.push(head);
+  if (item.entry || item.tp || item.sl) {
+    const lvls = [];
+    if (item.entry) lvls.push(`Entry: ${item.entry}`);
+    if (item.tp) lvls.push(`TP: ${item.tp}`);
+    if (item.sl) lvls.push(`SL: ${item.sl}`);
+    const { rr } = computeLevelMetrics(item);
+    if (rr) lvls.push(rr);
+    lines.push(lvls.join(' | '));
+  }
+  const excerpt = toPlainExcerpt(item.description);
+  if (excerpt) {
+    lines.push('');
+    lines.push(excerpt.length > 320 ? `${excerpt.slice(0, 317)}…` : excerpt);
+  }
+  lines.push('');
+  lines.push(buildIdeaShareUrl(item.id));
+  return lines.join('\n');
+}
+
+// ========================================================
+// Filtering, Sorting & Related Publications
+// ========================================================
+function getCategoryScopedIdeas() {
+  return state.ideas.filter((item) => {
+    if (state.category === 'Saved') return state.bookmarks.has(item.id);
+    if (state.category !== 'All' && item.category !== state.category) return false;
+    return true;
+  });
+}
+
+function getFilteredIdeas() {
+  const q = state.search.trim().toLowerCase();
+  const base = getCategoryScopedIdeas().filter((item) => {
+    if (state.bias !== 'All' && item.bias !== state.bias) return false;
+    if (q) {
+      const hay = `${item.title} ${item.ticker} ${item.category} ${item.bias} ${item.description}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  base.sort((a, b) => {
+    if (state.sort === 'updated') {
+      return Number(b.updatedAtMs || b.createdAtMs || 0) - Number(a.updatedAtMs || a.createdAtMs || 0);
+    }
+    return Number(b.createdAtMs || 0) - Number(a.createdAtMs || 0);
+  });
+  return base;
+}
+
+function getRelatedIdeas(current, limit = 4) {
+  const curTicker = String(current.ticker || '').toUpperCase();
+  const others = state.ideas.filter((x) => x.id !== current.id);
+  const scored = others.map((x) => {
+    let score = 0;
+    if (curTicker && String(x.ticker || '').toUpperCase() === curTicker) score += 10;
+    if (x.category === current.category) score += 4;
+    if (x.bias === current.bias) score += 1;
+    return { item: x, score, ts: Number(x.updatedAtMs || x.createdAtMs || 0) };
+  });
+  scored.sort((a, b) => b.score - a.score || b.ts - a.ts);
+  return scored.slice(0, limit).map((x) => x.item);
+}
+
+// ========================================================
+// Admin Helpers: Auth, Composer, Image Compression & Modals
+// ========================================================
+function isAdminAuthed() {
+  return isAdminMode && Boolean(state.user || getGlobalIdeasUser());
+}
+
+function syncModalOpenClass() {
+  const anyOpen = Boolean(
+    dom.lightboxModal?.classList.contains('open') ||
+    dom.composerModal?.classList.contains('open') ||
+    dom.authModal?.classList.contains('open')
+  );
+  document.body.classList.toggle('modal-open', anyOpen);
+}
+
+function formatBytes(bytes) {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
 async function compressImageToDataUrl(file) {
@@ -250,6 +649,7 @@ async function compressImageToDataUrl(file) {
 function setComposerImage(dataUrl, meta = null) {
   state.imageDataUrl = dataUrl || '';
   state.imageMeta = meta;
+  if (!dom.previewImg || !dom.previewWrap || !dom.dropzone || !dom.previewMeta) return;
   if (state.imageDataUrl) {
     dom.previewImg.src = state.imageDataUrl;
     dom.previewWrap.hidden = false;
@@ -267,7 +667,7 @@ function setComposerImage(dataUrl, meta = null) {
 
 async function handleImageFile(file) {
   try {
-    dom.publishBtn.disabled = true;
+    if (dom.publishBtn) dom.publishBtn.disabled = true;
     showToast('Mengompres gambar...');
     const result = await compressImageToDataUrl(file);
     setComposerImage(result.dataUrl, result.meta);
@@ -275,7 +675,7 @@ async function handleImageFile(file) {
   } catch (err) {
     showToast(err.message || 'Gagal memproses gambar', 3400);
   } finally {
-    dom.publishBtn.disabled = false;
+    if (dom.publishBtn) dom.publishBtn.disabled = false;
   }
 }
 
@@ -290,6 +690,7 @@ function insertToolbarSyntax(action) {
   const end = ta.selectionEnd ?? ta.value.length;
   const sel = ta.value.slice(start, end);
 
+  const tickerFallback = dom.tickerInput?.value.trim().toUpperCase() || 'BTCUSD';
   const map = {
     bold: [`**${sel || 'teks tebal'}**`, 2, (sel || 'teks tebal').length + 2],
     italic: [`*${sel || 'teks miring'}*`, 1, (sel || 'teks miring').length + 1],
@@ -299,7 +700,7 @@ function insertToolbarSyntax(action) {
     ul: [`\n- ${sel || 'poin'}`, 3, (sel || 'poin').length + 3],
     quote: [`\n> ${sel || 'catatan penting'}`, 3, (sel || 'catatan penting').length + 3],
     link: [`[${sel || 'judul'}](https://)`, 1, (sel || 'judul').length + 1],
-    symbol: [`$${sel || (dom.tickerInput?.value.trim().toUpperCase() || 'BTCUSD')}`, 1, (sel || dom.tickerInput?.value.trim().toUpperCase() || 'BTCUSD').length + 1]
+    symbol: [`$${sel || tickerFallback}`, 1, (sel || tickerFallback).length + 1]
   };
   const entry = map[action];
   if (!entry) return;
@@ -320,6 +721,7 @@ function applyAdminMode() {
   document.body.classList.remove('role-admin');
   document.querySelectorAll('.admin-only').forEach((el) => el.remove());
   dom.composerModal?.remove();
+  dom.authModal?.remove();
   dom.adminAuthBtn = null;
   dom.openComposerBtn = null;
   dom.composerModal = null;
@@ -328,13 +730,14 @@ function applyAdminMode() {
 
 function syncAdminUI() {
   if (!isAdminMode) return;
-  const isAuthed = Boolean(state.user || getGlobalIdeasUser());
+  const isAuthed = isAdminAuthed();
+  const activeUser = state.user || getGlobalIdeasUser();
   if (dom.adminAuthBtn) {
     dom.adminAuthBtn.removeAttribute('hidden');
     dom.adminAuthBtn.hidden = false;
     dom.adminAuthBtn.classList.toggle('is-authed', isAuthed);
     dom.adminAuthBtn.title = isAuthed
-      ? `Admin Login: ${state.user?.email || ''}`
+      ? `Admin Login: ${activeUser?.email || ''}`
       : 'Login Admin Firebase';
   }
   if (dom.openComposerBtn) {
@@ -343,7 +746,7 @@ function syncAdminUI() {
   }
   if (dom.authStateText) {
     dom.authStateText.textContent = isAuthed
-      ? `Login sebagai ${state.user?.email || 'Admin'}`
+      ? `Login sebagai ${activeUser?.email || 'Admin'}`
       : 'Belum login. Masuk untuk mempublikasikan / mengedit Mapping Idea.';
   }
   if (dom.authForm) dom.authForm.hidden = isAuthed;
@@ -351,23 +754,31 @@ function syncAdminUI() {
 }
 
 function openComposer(item = null) {
-  if (!isAdminMode) return;
-  if (!state.user && !getGlobalIdeasUser()) {
+  if (!isAdminMode || !dom.composerModal) return;
+  if (!isAdminAuthed()) {
     openAuthModal();
     showToast('Silakan login Admin terlebih dahulu.');
     return;
   }
   state.editingId = item?.id || null;
-  dom.composerTitle.textContent = item ? 'Edit Ide' : 'Publikasikan Ide';
-  dom.publishBtn.textContent = item ? 'Simpan Perubahan' : 'Publikasikan';
-  dom.titleInput.value = item?.title || '';
-  dom.categoryInput.value = item?.category || 'Crypto';
-  dom.tickerInput.value = item?.ticker || '';
-  dom.biasInput.value = item?.bias || 'Bullish';
-  dom.entryInput.value = item?.entry || '';
-  dom.tpInput.value = item?.tp || '';
-  dom.slInput.value = item?.sl || '';
-  dom.descInput.value = item?.description || '';
+  if (dom.composerTitle) dom.composerTitle.textContent = item ? 'Edit Ide' : 'Publikasikan Ide';
+  if (dom.publishBtn) {
+    dom.publishBtn.textContent = item ? 'Simpan Perubahan' : 'Publikasikan';
+    dom.publishBtn.disabled = false;
+  }
+  if (dom.titleInput) dom.titleInput.value = item?.title || '';
+  if (dom.categoryInput) {
+    const validFormCats = new Set(['IDX', 'Crypto', 'Forex', 'Komoditas']);
+    dom.categoryInput.value = item?.category && validFormCats.has(item.category)
+      ? item.category
+      : (validFormCats.has(state.category) ? state.category : 'Crypto');
+  }
+  if (dom.tickerInput) dom.tickerInput.value = item?.ticker || '';
+  if (dom.biasInput) dom.biasInput.value = item?.bias || 'Bullish';
+  if (dom.entryInput) dom.entryInput.value = item?.entry || '';
+  if (dom.tpInput) dom.tpInput.value = item?.tp || '';
+  if (dom.slInput) dom.slInput.value = item?.sl || '';
+  if (dom.descInput) dom.descInput.value = item?.description || '';
   const levelsDetails = dom.composerModal.querySelector('.mi-levels-details');
   if (levelsDetails) {
     levelsDetails.open = Boolean(item?.entry || item?.tp || item?.sl);
@@ -375,33 +786,16 @@ function openComposer(item = null) {
   setComposerImage(item?.imageDataUrl || '', item?.imageMeta || null);
   dom.composerModal.hidden = false;
   dom.composerModal.classList.add('open');
-  document.body.classList.add('modal-open');
-  dom.titleInput.focus();
+  syncModalOpenClass();
+  dom.titleInput?.focus();
 }
 
 function closeComposer() {
+  if (!dom.composerModal) return;
+  state.editingId = null;
   dom.composerModal.classList.remove('open');
   dom.composerModal.hidden = true;
-  if (!dom.lightboxModal.classList.contains('open') && !dom.authModal?.classList.contains('open')) {
-    document.body.classList.remove('modal-open');
-  }
-}
-
-function openLightbox(src, caption = '') {
-  dom.lightboxImg.src = src;
-  dom.lightboxCap.textContent = caption;
-  dom.lightboxModal.hidden = false;
-  dom.lightboxModal.classList.add('open');
-  document.body.classList.add('modal-open');
-}
-
-function closeLightbox() {
-  dom.lightboxModal.classList.remove('open');
-  dom.lightboxModal.hidden = true;
-  dom.lightboxImg.removeAttribute('src');
-  if (!dom.composerModal.classList.contains('open') && !dom.authModal?.classList.contains('open')) {
-    document.body.classList.remove('modal-open');
-  }
+  syncModalOpenClass();
 }
 
 function openAuthModal() {
@@ -409,85 +803,273 @@ function openAuthModal() {
   syncAdminUI();
   dom.authModal.hidden = false;
   dom.authModal.classList.add('open');
-  document.body.classList.add('modal-open');
+  syncModalOpenClass();
+  if (!isAdminAuthed()) dom.authEmail?.focus();
 }
 
 function closeAuthModal() {
   if (!dom.authModal) return;
   dom.authModal.classList.remove('open');
   dom.authModal.hidden = true;
-  if (!dom.composerModal.classList.contains('open') && !dom.lightboxModal.classList.contains('open')) {
-    document.body.classList.remove('modal-open');
+  syncModalOpenClass();
+}
+
+async function handleDeleteIdea(item, { closeDetail = false } = {}) {
+  if (!item || !isAdminAuthed()) return;
+  if (!window.confirm(`Hapus ide "${item.title}"?`)) return;
+  try {
+    await deleteGlobalIdea(item.id);
+    showToast('Ide dihapus.');
+    if (closeDetail && state.activeIdeaId === item.id) {
+      closeIdeaDetail({ pushHistory: true });
+    }
+  } catch (err) {
+    showToast(err.message || 'Gagal menghapus ide.', 3600);
   }
 }
 
-function getFilteredIdeas() {
-  const q = state.search.trim().toLowerCase();
-  return state.ideas.filter((item) => {
-    if (state.category !== 'All' && item.category !== state.category) return false;
-    if (state.bias !== 'All' && item.bias !== state.bias) return false;
-    if (q) {
-      const hay = `${item.title} ${item.ticker} ${item.category} ${item.description}`.toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
-    return true;
-  });
+// ========================================================
+// URL Routing (Feed <-> Publication Detail View)
+// ========================================================
+function syncUrl({ ideaId = '', category = state.category, replace = false } = {}) {
+  const url = new URL(window.location.href);
+  url.search = '';
+  if (ideaId) {
+    url.searchParams.set('idea', ideaId);
+  } else if (category && category !== 'All' && category !== 'Saved') {
+    url.searchParams.set('cat', category);
+  }
+  const method = replace ? 'replaceState' : 'pushState';
+  window.history[method]({ ideaId, category }, '', url.toString());
 }
 
-function renderIdeas() {
+function openIdeaDetail(ideaId, { pushHistory = true } = {}) {
+  if (!ideaId) return;
+  if (!state.activeIdeaId) {
+    state.savedScrollY = window.scrollY;
+  }
+  state.activeIdeaId = ideaId;
+  state.highlightId = ideaId;
+  if (pushHistory) {
+    syncUrl({ ideaId, replace: false });
+  }
+  renderView();
+  window.scrollTo({ top: 0, behavior: 'auto' });
+}
+
+function closeIdeaDetail({ pushHistory = true } = {}) {
+  state.activeIdeaId = '';
+  if (pushHistory) {
+    syncUrl({ ideaId: '', category: state.category, replace: false });
+  }
+  renderView();
+  window.scrollTo({ top: state.savedScrollY || 0, behavior: 'auto' });
+}
+
+function syncFilterControlsUI() {
+  dom.chips.forEach((btn) => {
+    const active = (btn.dataset.cat || 'All') === state.category;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-selected', active ? 'true' : 'false');
+  });
+  if (dom.biasSelect) dom.biasSelect.value = state.bias;
+  if (dom.sortSelect) dom.sortSelect.value = state.sort;
+  if (dom.searchInput && dom.searchInput.value !== state.search) {
+    dom.searchInput.value = state.search;
+  }
+  if (dom.searchClearBtn) dom.searchClearBtn.hidden = !state.search;
+  syncSavedCountBadge();
+}
+
+// ========================================================
+// Renderers: Skeleton, Bias Summary, Feed & Detail View
+// ========================================================
+function renderSkeletonCards(count = 6) {
+  return Array.from({ length: count }, () => `
+    <div class="mi-skeleton-card" aria-hidden="true">
+      <div class="mi-skel mi-skel--title"></div>
+      <div class="mi-skel mi-skel--line"></div>
+      <div class="mi-skel mi-skel--line short"></div>
+      <div class="mi-skel mi-skel--media"></div>
+      <div class="mi-skel mi-skel--foot"></div>
+    </div>
+  `).join('');
+}
+
+function renderBiasStats() {
+  if (!dom.biasStats) return;
+  const scoped = getCategoryScopedIdeas();
+  if (!state.loaded || scoped.length === 0) {
+    dom.biasStats.innerHTML = '';
+    return;
+  }
+  let bull = 0;
+  let bear = 0;
+  let neut = 0;
+  for (const it of scoped) {
+    if (it.bias === 'Bullish') bull++;
+    else if (it.bias === 'Bearish') bear++;
+    else neut++;
+  }
+  const pills = [
+    { key: 'Bullish', cls: 'is-bull', label: 'Bullish', count: bull },
+    { key: 'Bearish', cls: 'is-bear', label: 'Bearish', count: bear },
+    { key: 'Neutral', cls: 'is-neut', label: 'Neutral', count: neut }
+  ].filter((p) => p.count > 0);
+
+  dom.biasStats.innerHTML = pills.map((p) => {
+    const active = state.bias === p.key ? ' is-active' : '';
+    return `<button type="button" class="mi-stat-pill ${p.cls}${active}" data-bias-pill="${p.key}" title="Filter ${p.label}">${p.label} ${p.count}</button>`;
+  }).join('');
+}
+
+function renderFeed() {
   if (!dom.feed) return;
+  syncFilterControlsUI();
+  renderBiasStats();
+
+  if (!state.loaded && !state.loadError && isGlobalFirebaseConfigured()) {
+    if (dom.countText) dom.countText.textContent = 'Memuat...';
+    dom.feed.innerHTML = renderSkeletonCards(6);
+    return;
+  }
+
   const rows = getFilteredIdeas();
-  const countEl = document.getElementById('miCountText');
-  if (countEl) countEl.textContent = `${rows.length} Ide`;
-  const canEdit = isAdminMode && Boolean(state.user || getGlobalIdeasUser());
+  const canEdit = isAdminAuthed();
+  if (dom.countText) dom.countText.textContent = `${rows.length} Ide`;
 
   if (rows.length === 0) {
-    dom.feed.innerHTML = `<div class="mi-empty">
-      <strong>Belum ada ide ${state.category === 'All' ? 'Mapping' : escapeHtml(state.category)}</strong>
-      ${isAdminMode ? 'Klik tombol <b>+</b> di header untuk mempublikasikan ide pertama Anda.' : 'Pantau kembali nanti untuk update analisa IDX, Crypto, Forex, dan Komoditas.'}
-    </div>`;
+    const hasFilter = state.category !== 'All' || state.bias !== 'All' || state.search.trim() !== '';
+    const emptyTitle = state.category === 'Saved'
+      ? 'Belum ada ide tersimpan'
+      : hasFilter
+        ? 'Tidak ada ide yang cocok'
+        : 'Belum ada Mapping Idea';
+    const emptyMsg = state.category === 'Saved'
+      ? 'Klik ikon bookmark pada kartu ide untuk menyimpannya di perangkat ini.'
+      : hasFilter
+        ? 'Coba ubah kata kunci pencarian, kategori, atau filter bias.'
+        : isAdminMode
+          ? 'Klik tombol + di header untuk mempublikasikan ide pertama Anda.'
+          : 'Pantau kembali nanti untuk update analisa IDX, Crypto, Forex, dan Komoditas.';
+    dom.feed.innerHTML = `
+      <div class="mi-empty">
+        <div class="mi-empty-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 3v18h18"></path>
+            <path d="m19 9-5 5-4-4-3 3"></path>
+          </svg>
+        </div>
+        <strong>${escapeHtml(emptyTitle)}</strong>
+        <span>${escapeHtml(emptyMsg)}</span>
+        ${hasFilter ? '<button type="button" class="mi-reset-btn" data-reset-filters>Reset Semua Filter</button>' : ''}
+      </div>
+    `;
     return;
   }
 
   dom.feed.innerHTML = rows.map((item) => {
-    const biasClass = item.bias === 'Bullish'
-      ? 'mi-badge--bullish'
-      : item.bias === 'Bearish'
-        ? 'mi-badge--bearish'
-        : 'mi-badge--neutral';
+    const bm = getBiasMeta(item.bias);
+    const timeMeta = getEffectiveTimeMeta(item);
+    const excerpt = toPlainExcerpt(item.description);
+    const isBookmarked = state.bookmarks.has(item.id);
+    const detailHref = `?idea=${encodeURIComponent(item.id)}`;
+    const hlClass = state.highlightId === item.id ? ' is-highlighted' : '';
     const hasLevels = Boolean(item.entry || item.tp || item.sl);
+    const { rr } = hasLevels ? computeLevelMetrics(item) : { rr: '' };
+
     const levelsHtml = hasLevels ? `
-      <div class="mi-levels">
-        ${item.entry ? `<div class="mi-level"><span class="mi-level-label">Entry</span><span class="mi-level-val">${escapeHtml(item.entry)}</span></div>` : ''}
-        ${item.tp ? `<div class="mi-level mi-level--tp"><span class="mi-level-label">TP</span><span class="mi-level-val">${escapeHtml(item.tp)}</span></div>` : ''}
-        ${item.sl ? `<div class="mi-level mi-level--sl"><span class="mi-level-label">SL</span><span class="mi-level-val">${escapeHtml(item.sl)}</span></div>` : ''}
-      </div>` : '';
-    const mediaHtml = item.imageDataUrl ? `
-      <div class="mi-card-media" data-zoom-id="${escapeHtml(item.id)}">
-        <img src="${escapeHtml(item.imageDataUrl)}" alt="${escapeHtml(item.title)}" loading="lazy" />
-        <span class="mi-card-zoom-hint">Zoom</span>
-      </div>` : '';
-    const hlClass = state.highlightId && state.highlightId === item.id ? ' is-highlighted' : '';
+      <div class="mi-tv-levels">
+        <div class="mi-tv-level-items">
+          ${item.entry ? `<span class="mi-tv-lvl"><small>Entry</small>${escapeHtml(item.entry)}</span>` : ''}
+          ${item.tp ? `<span class="mi-tv-lvl is-tp"><small>TP</small>${escapeHtml(item.tp)}</span>` : ''}
+          ${item.sl ? `<span class="mi-tv-lvl is-sl"><small>SL</small>${escapeHtml(item.sl)}</span>` : ''}
+        </div>
+        ${rr ? `<span class="mi-tv-rr">${escapeHtml(rr)}</span>` : ''}
+      </div>
+    ` : '';
+
+    const mediaInner = item.imageDataUrl
+      ? `<img class="mi-tv-preview-img" src="${escapeHtml(item.imageDataUrl)}" alt="${escapeHtml(item.title)}" loading="lazy" /><span class="mi-tv-preview-scrim" aria-hidden="true"></span>`
+      : renderChartPlaceholderHtml(item);
+
+    const zoomBtnHtml = item.imageDataUrl ? `
+      <button type="button" class="mi-preview-zoom-btn" data-zoom-id="${escapeHtml(item.id)}" title="Perbesar chart" aria-label="Perbesar chart ${escapeHtml(item.title)}">
+        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="15 3 21 3 21 9"></polyline>
+          <polyline points="9 21 3 21 3 15"></polyline>
+          <line x1="21" y1="3" x2="14" y2="10"></line>
+          <line x1="3" y1="21" x2="10" y2="14"></line>
+        </svg>
+      </button>
+    ` : '';
 
     return `
-      <article class="mi-card${hlClass}" data-idea-id="${escapeHtml(item.id)}">
-        ${mediaHtml}
-        <div class="mi-card-body">
-          <div class="mi-card-badges">
-            <span class="mi-badge ${item.category === 'IDX' ? 'mi-badge--idx' : 'mi-badge--cat'}">${escapeHtml(item.category)}</span>
-            ${item.ticker ? `<span class="mi-badge mi-badge--ticker">${escapeHtml(item.ticker)}</span>` : ''}
-            <span class="mi-badge ${biasClass}">${escapeHtml(item.bias)}</span>
+      <article class="mi-tv-card${hlClass}" data-idea-id="${escapeHtml(item.id)}">
+        <div class="mi-tv-text">
+          <a href="${detailHref}" class="mi-tv-title-link" data-open-id="${escapeHtml(item.id)}">
+            <h3 class="mi-tv-title">${escapeHtml(item.title)}</h3>
+          </a>
+          <a href="${detailHref}" class="mi-tv-excerpt-link" data-open-id="${escapeHtml(item.id)}" tabindex="-1">
+            ${escapeHtml(excerpt)}
+          </a>
+        </div>
+
+        <div class="mi-tv-media-group">
+          <div class="mi-tv-preview">
+            <a href="${detailHref}" class="mi-tv-preview-link" data-open-id="${escapeHtml(item.id)}" aria-label="Buka analisa ${escapeHtml(item.title)}">
+              ${mediaInner}
+            </a>
+            <div class="mi-tv-corner-tr">
+              ${zoomBtnHtml}
+              <span class="mi-preview-cat-pill${item.category === 'IDX' ? ' is-idx' : ''}">${escapeHtml(item.category)}</span>
+            </div>
+            <div class="mi-tv-corner-bl">
+              ${renderSymbolBadgeHtml(item)}
+              <span class="mi-strategy-pill is-${bm.key}" title="${escapeHtml(bm.shortLabel)}" aria-label="${escapeHtml(bm.shortLabel)}">${bm.iconSvg}</span>
+              ${item.ticker ? `<span class="mi-preview-ticker-pill">${escapeHtml(item.ticker)}</span>` : ''}
+            </div>
           </div>
-          <h2 class="mi-card-title">${escapeHtml(item.title)}</h2>
-          <div class="mi-card-desc">${renderSimpleMarkdown(item.description)}</div>
+
           ${levelsHtml}
-          <div class="mi-card-foot">
-            <span>${formatWibDateTime(item.createdAtMs)}</span>
-            <span class="mi-card-actions">
-              <button type="button" class="mi-action-btn" data-copy-id="${escapeHtml(item.id)}">Salin</button>
-              ${canEdit ? `<button type="button" class="mi-action-btn" data-edit-id="${escapeHtml(item.id)}">Edit</button>` : ''}
-              ${canEdit ? `<button type="button" class="mi-action-btn mi-action-btn--danger" data-del-id="${escapeHtml(item.id)}">Hapus</button>` : ''}
-            </span>
+
+          <div class="mi-tv-foot">
+            <div class="mi-tv-author-wrap">
+              <span class="mi-tv-author">oleh Folk Trader</span>
+              <time class="mi-tv-time" datetime="${new Date(timeMeta.ts).toISOString()}" title="${escapeHtml(timeMeta.exactWib)}">${escapeHtml(timeMeta.relative)}</time>
+            </div>
+            <div class="mi-tv-card-btns">
+              <button type="button" class="mi-icon-action${isBookmarked ? ' is-bookmarked' : ''}" data-bookmark-id="${escapeHtml(item.id)}" title="${isBookmarked ? 'Hapus dari Tersimpan' : 'Simpan ide'}" aria-label="${isBookmarked ? 'Hapus dari Tersimpan' : 'Simpan ide'}" aria-pressed="${isBookmarked ? 'true' : 'false'}">
+                <svg class="mi-bm-hollow" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path>
+                </svg>
+                <svg class="mi-bm-filled" viewBox="0 0 24 24" width="17" height="17" fill="currentColor" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path>
+                </svg>
+              </button>
+              <button type="button" class="mi-icon-action" data-copy-id="${escapeHtml(item.id)}" title="Salin tautan ide" aria-label="Salin tautan ide">
+                <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
+                  <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+                </svg>
+              </button>
+              ${canEdit ? `
+                <button type="button" class="mi-icon-action" data-edit-id="${escapeHtml(item.id)}" title="Edit ide" aria-label="Edit ide ${escapeHtml(item.title)}">
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 20h9"></path>
+                    <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"></path>
+                  </svg>
+                </button>
+                <button type="button" class="mi-icon-action mi-icon-action--danger" data-del-id="${escapeHtml(item.id)}" title="Hapus ide" aria-label="Hapus ide ${escapeHtml(item.title)}">
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="3 6 5 6 21 6"></polyline>
+                    <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+                    <path d="M10 11v6M14 11v6"></path>
+                    <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>
+                  </svg>
+                </button>
+              ` : ''}
+            </div>
           </div>
         </div>
       </article>
@@ -495,25 +1077,582 @@ function renderIdeas() {
   }).join('');
 }
 
+function renderDetailView() {
+  if (!dom.detailContent) return;
+  const item = state.ideas.find((x) => x.id === state.activeIdeaId);
+
+  if (!state.loaded && !state.loadError && isGlobalFirebaseConfigured()) {
+    dom.detailContent.innerHTML = `
+      <div class="mi-skel mi-skel--title" style="max-width:60%;height:28px;"></div>
+      <div class="mi-skel mi-skel--media" style="max-height:420px;"></div>
+      <div class="mi-skel mi-skel--line"></div>
+      <div class="mi-skel mi-skel--line short"></div>
+    `;
+    return;
+  }
+
+  if (!item) {
+    dom.detailContent.innerHTML = `
+      <div class="mi-detail-empty">
+        <strong>Publikasi tidak ditemukan</strong>
+        <span>Ide ini mungkin telah dihapus atau tautan tidak lagi valid.</span>
+        <button type="button" class="mi-reset-btn" data-back-feed>Lihat Semua Mapping Idea</button>
+      </div>
+    `;
+    if (dom.detailTopBookmarkBtn) dom.detailTopBookmarkBtn.hidden = true;
+    if (dom.detailTopCopyBtn) dom.detailTopCopyBtn.hidden = true;
+    return;
+  }
+
+  const isBookmarked = state.bookmarks.has(item.id);
+  if (dom.detailTopBookmarkBtn) {
+    dom.detailTopBookmarkBtn.hidden = false;
+    dom.detailTopBookmarkBtn.classList.toggle('is-bookmarked', isBookmarked);
+    dom.detailTopBookmarkBtn.setAttribute('aria-pressed', isBookmarked ? 'true' : 'false');
+    dom.detailTopBookmarkBtn.title = isBookmarked ? 'Hapus dari Tersimpan' : 'Simpan ide';
+  }
+  if (dom.detailTopCopyBtn) dom.detailTopCopyBtn.hidden = false;
+
+  const bm = getBiasMeta(item.bias);
+  const timeMeta = getEffectiveTimeMeta(item);
+  const updated = isIdeaUpdated(item);
+  const hasLevels = Boolean(item.entry || item.tp || item.sl);
+  const { tpPct, slPct, rr } = hasLevels ? computeLevelMetrics(item) : { tpPct: '', slPct: '', rr: '' };
+  const related = getRelatedIdeas(item, 4);
+
+  const planHtml = hasLevels ? `
+    <div class="mi-plan-card" aria-label="Level Trading">
+      ${item.entry ? `<div class="mi-plan-item is-entry"><span class="mi-plan-lbl">Entry</span><span class="mi-plan-val">${escapeHtml(item.entry)}</span><span class="mi-plan-sub">Area masuk</span></div>` : ''}
+      ${item.tp ? `<div class="mi-plan-item is-tp"><span class="mi-plan-lbl">Take Profit</span><span class="mi-plan-val">${escapeHtml(item.tp)}</span>${tpPct ? `<span class="mi-plan-sub">${escapeHtml(tpPct)} dari Entry</span>` : ''}</div>` : ''}
+      ${item.sl ? `<div class="mi-plan-item is-sl"><span class="mi-plan-lbl">Stop Loss</span><span class="mi-plan-val">${escapeHtml(item.sl)}</span>${slPct ? `<span class="mi-plan-sub">${escapeHtml(slPct)} dari Entry</span>` : ''}</div>` : ''}
+      ${rr ? `<div class="mi-plan-item is-rr"><span class="mi-plan-lbl">Risk : Reward</span><span class="mi-plan-val">${escapeHtml(rr.replace(/^R:R\s*/i, ''))}</span><span class="mi-plan-sub">Rasio estimasi</span></div>` : ''}
+    </div>
+  ` : '';
+
+  const mediaStageHtml = item.imageDataUrl
+    ? `<div class="mi-detail-chart-stage" data-detail-zoom title="Klik untuk memperbesar chart">
+         <img src="${escapeHtml(item.imageDataUrl)}" alt="${escapeHtml(item.title)}" />
+       </div>`
+    : `<div class="mi-detail-chart-stage mi-detail-noimg">
+         ${renderChartPlaceholderHtml(item)}
+       </div>`;
+
+  const updateNodeHtml = updated ? `
+    <div class="mi-tl-item">
+      <div class="mi-tl-rail"><span class="mi-tl-dot is-update" aria-hidden="true"></span></div>
+      <div class="mi-tl-body">
+        <div class="mi-tl-head">
+          <span class="mi-tl-label is-update">Diperbarui</span>
+          <time class="mi-tl-time" datetime="${new Date(Number(item.updatedAtMs)).toISOString()}" title="${escapeHtml(formatWibDateTime(item.updatedAtMs))}">
+            ${escapeHtml(formatRelativeTimeId(item.updatedAtMs))} · ${escapeHtml(formatWibDateTime(item.updatedAtMs))}
+          </time>
+        </div>
+        <div class="mi-tl-update-note">Publikasi dan chart di atas terakhir diperbarui oleh Folk Trader pada ${escapeHtml(formatWibDateTime(item.updatedAtMs))}.</div>
+      </div>
+    </div>
+  ` : '';
+
+  const tags = [
+    { label: item.category, filterType: 'cat', filterVal: item.category },
+    { label: bm.label, filterType: 'bias', filterVal: item.bias }
+  ];
+  if (item.ticker) tags.push({ label: `$${item.ticker}`, filterType: 'search', filterVal: item.ticker });
+  if (hasLevels) tags.push({ label: 'Rencana Entry / TP / SL', filterType: 'none', filterVal: '' });
+
+  const relatedHtml = related.length > 0 ? `
+    <section class="mi-side-card" aria-label="Publikasi terkait">
+      <h2 class="mi-side-heading">Publikasi terkait</h2>
+      <div class="mi-related-list">
+        ${related.map((r) => {
+          const rbm = getBiasMeta(r.bias);
+          const rTime = getEffectiveTimeMeta(r);
+          return `
+            <button type="button" class="mi-related-item" data-open-related="${escapeHtml(r.id)}">
+              <span class="mi-related-title">${escapeHtml(r.title)}</span>
+              <span class="mi-related-meta">
+                <span class="mi-related-bias-dot is-${rbm.key}" aria-hidden="true"></span>
+                <span>${escapeHtml(r.ticker || r.category)}</span>
+                <span>·</span>
+                <span>${escapeHtml(rTime.shortRelative)}</span>
+              </span>
+            </button>
+          `;
+        }).join('')}
+      </div>
+    </section>
+  ` : '';
+
+  const canShare = typeof navigator.share === 'function';
+  const canEdit = isAdminAuthed();
+
+  dom.detailContent.innerHTML = `
+    <header class="mi-detail-header">
+      <div class="mi-detail-meta">
+        <span class="mi-detail-instrument">
+          ${renderSymbolBadgeHtml(item, 'mi-symbol-badge--md')}
+          <span>${escapeHtml(item.ticker || item.category)}</span>
+        </span>
+        <span class="mi-detail-cat-label${item.category === 'IDX' ? ' is-idx' : ''}">${escapeHtml(item.category)}</span>
+        <span class="mi-bias-badge is-${bm.key}">${bm.iconSvg}<span>${escapeHtml(bm.shortLabel)}</span></span>
+        <time class="mi-detail-time" datetime="${new Date(timeMeta.ts).toISOString()}" title="${escapeHtml(timeMeta.exactWib)}">${escapeHtml(timeMeta.relative)}</time>
+      </div>
+      <h1 class="mi-detail-title">${escapeHtml(item.title)}</h1>
+    </header>
+
+    <div class="mi-detail-media">
+      <div class="mi-detail-chart-bar">
+        <div class="mi-detail-chart-legend">
+          ${renderSymbolBadgeHtml(item, 'mi-symbol-badge--sm')}
+          <span>${escapeHtml(item.ticker || item.category)}</span>
+          <span class="muted">• ${escapeHtml(item.category)} • ${escapeHtml(bm.label)}</span>
+        </div>
+        ${item.imageDataUrl ? `
+          <button type="button" class="mi-detail-chart-zoom-btn" data-detail-zoom>
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="15 3 21 3 21 9"></polyline>
+              <polyline points="9 21 3 21 3 15"></polyline>
+              <line x1="21" y1="3" x2="14" y2="10"></line>
+              <line x1="3" y1="21" x2="10" y2="14"></line>
+            </svg>
+            <span>Perbesar Chart</span>
+          </button>
+        ` : ''}
+      </div>
+      ${mediaStageHtml}
+    </div>
+
+    <div class="mi-detail-actions">
+      <button type="button" class="mi-detail-action-btn${isBookmarked ? ' is-bookmarked' : ''}" data-detail-bookmark aria-pressed="${isBookmarked ? 'true' : 'false'}">
+        <svg class="mi-bm-hollow" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path>
+        </svg>
+        <svg class="mi-bm-filled" viewBox="0 0 24 24" width="15" height="15" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path>
+        </svg>
+        <span>${isBookmarked ? 'Tersimpan' : 'Simpan'}</span>
+      </button>
+      <button type="button" class="mi-detail-action-btn" data-detail-copy-link>
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
+          <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+        </svg>
+        <span>Salin Tautan</span>
+      </button>
+      <button type="button" class="mi-detail-action-btn" data-detail-copy-summary>
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect width="14" height="14" x="8" y="8" rx="2" ry="2"></rect>
+          <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path>
+        </svg>
+        <span>Salin Ringkasan</span>
+      </button>
+      ${canShare ? `
+        <button type="button" class="mi-detail-action-btn" data-detail-share>
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="18" cy="5" r="3"></circle>
+            <circle cx="6" cy="12" r="3"></circle>
+            <circle cx="18" cy="19" r="3"></circle>
+            <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line>
+            <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line>
+          </svg>
+          <span>Bagikan</span>
+        </button>
+      ` : ''}
+      ${canEdit ? `
+        <button type="button" class="mi-detail-action-btn" data-detail-edit>
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 20h9"></path>
+            <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"></path>
+          </svg>
+          <span>Edit</span>
+        </button>
+        <button type="button" class="mi-detail-action-btn mi-detail-action-btn--danger" data-detail-delete>
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="3 6 5 6 21 6"></polyline>
+            <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+            <path d="M10 11v6M14 11v6"></path>
+            <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>
+          </svg>
+          <span>Hapus</span>
+        </button>
+      ` : ''}
+    </div>
+
+    <div class="mi-detail-grid">
+      <div class="mi-detail-main">
+        ${planHtml}
+        <div class="mi-timeline" aria-label="Riwayat analisa">
+          <div class="mi-tl-item">
+            <div class="mi-tl-rail"><span class="mi-tl-dot" aria-hidden="true"></span></div>
+            <div class="mi-tl-body">
+              <div class="mi-tl-head">
+                <span class="mi-tl-label">Analisa Utama</span>
+                <time class="mi-tl-time" datetime="${new Date(Number(item.createdAtMs)).toISOString()}" title="${escapeHtml(formatWibDateTime(item.createdAtMs))}">
+                  ${escapeHtml(formatWibDateTime(item.createdAtMs))}
+                </time>
+              </div>
+              <div class="mi-article-body">${renderRichMarkdown(item.description)}</div>
+            </div>
+          </div>
+          ${updateNodeHtml}
+        </div>
+      </div>
+
+      <aside class="mi-detail-sidebar" aria-label="Informasi publikasi">
+        <section class="mi-side-card">
+          <div class="mi-author-row">
+            <img src="./assets/logo.png" alt="Folk Trader" class="mi-author-avatar" width="40" height="40" />
+            <div class="mi-author-info">
+              <span class="mi-author-name">
+                Folk Trader
+                <svg class="mi-verified-icon" viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-label="Resmi">
+                  <path d="M12 2l2.39 1.69 2.91-.3 1.04 2.74 2.66 1.24-.42 2.9 1.38 2.59-1.89 2.24-.22 2.92-2.85.69-1.69 2.39-2.91-.78-2.91.78-1.69-2.39-2.85-.69-.22-2.92-1.89-2.24 1.38-2.59-.42-2.9 2.66-1.24 1.04-2.74 2.91.3L12 2zm-1.15 13.78l5.55-5.56-1.41-1.41-4.14 4.14-2.12-2.12-1.41 1.41 3.53 3.54z"></path>
+                </svg>
+              </span>
+              <span class="mi-author-role">Publikasi Mapping Idea Resmi</span>
+            </div>
+          </div>
+          <hr class="mi-author-divider" />
+          <p class="mi-author-bio">Pemetaan struktur harga, zona penting, dan skenario trading harian untuk IDX, Crypto, Forex, serta Komoditas.</p>
+          <div class="mi-author-links">
+            <a href="./index.html" class="mi-author-cta">Sinyal Saham</a>
+            <a href="./kalkulator.html" class="mi-author-cta">Kalkulator</a>
+          </div>
+        </section>
+
+        <section class="mi-side-card" aria-label="Tag publikasi">
+          <h2 class="mi-side-heading">Tag</h2>
+          <div class="mi-tags-wrap">
+            ${tags.map((t) => t.filterType === 'none'
+              ? `<span class="mi-tag-btn" style="cursor:default;">${escapeHtml(t.label)}</span>`
+              : `<button type="button" class="mi-tag-btn" data-tag-type="${t.filterType}" data-tag-val="${escapeHtml(t.filterVal)}">${escapeHtml(t.label)}</button>`
+            ).join('')}
+          </div>
+        </section>
+
+        ${relatedHtml}
+
+        <div class="mi-disclaimer-card">
+          <h3>Disclaimer</h3>
+          <p>Informasi dan publikasi di halaman ini disusun untuk tujuan edukasi serta pemetaan teknikal, bukan saran atau rekomendasi investasi. Selalu sesuaikan risiko dan lakukan analisa mandiri sebelum mengambil keputusan transaksi.</p>
+        </div>
+      </aside>
+    </div>
+  `;
+}
+
+function renderView() {
+  const isDetail = Boolean(state.activeIdeaId);
+  if (dom.feedView) dom.feedView.hidden = isDetail;
+  if (dom.detailView) dom.detailView.hidden = !isDetail;
+  if (isDetail) {
+    renderDetailView();
+    const cur = state.ideas.find((x) => x.id === state.activeIdeaId);
+    document.title = cur ? `${cur.title} — Mapping Idea Folk Trader` : 'Mapping Idea — Folk Trader';
+  } else {
+    document.title = 'Mapping Idea — Folk Trader';
+    renderFeed();
+  }
+  syncStickyOffset();
+}
+
+// ========================================================
+// Lightbox Interactive Zoom Viewer
+// ========================================================
+function setLightboxZoom(zoomed) {
+  state.lightboxZoomed = Boolean(zoomed);
+  dom.lightboxStage?.classList.toggle('is-zoomed', state.lightboxZoomed);
+  if (dom.lightboxZoomBtn) {
+    dom.lightboxZoomBtn.setAttribute('aria-pressed', state.lightboxZoomed ? 'true' : 'false');
+  }
+  if (dom.lightboxZoomLabel) {
+    dom.lightboxZoomLabel.textContent = state.lightboxZoomed ? 'Perkecil' : 'Zoom 2×';
+  }
+}
+
+function openLightbox(src, caption = '', triggerEl = null) {
+  if (!dom.lightboxModal || !dom.lightboxImg) return;
+  state.lastTriggerEl = triggerEl || document.activeElement;
+  dom.lightboxImg.src = src;
+  if (dom.lightboxCap) dom.lightboxCap.textContent = caption || 'Chart';
+  setLightboxZoom(false);
+  dom.lightboxModal.hidden = false;
+  dom.lightboxModal.classList.add('open');
+  syncModalOpenClass();
+  dom.lightboxCloseBtn?.focus();
+}
+
+function closeLightbox() {
+  if (!dom.lightboxModal) return;
+  dom.lightboxModal.classList.remove('open');
+  dom.lightboxModal.hidden = true;
+  dom.lightboxImg?.removeAttribute('src');
+  setLightboxZoom(false);
+  syncModalOpenClass();
+  if (state.lastTriggerEl && typeof state.lastTriggerEl.focus === 'function') {
+    state.lastTriggerEl.focus();
+  }
+  state.lastTriggerEl = null;
+}
+
+// ========================================================
+// Actions: Bookmark, Copy, Share
+// ========================================================
+function toggleBookmark(ideaId) {
+  if (!ideaId) return;
+  if (state.bookmarks.has(ideaId)) {
+    state.bookmarks.delete(ideaId);
+    showToast('Dihapus dari Tersimpan');
+  } else {
+    state.bookmarks.add(ideaId);
+    showToast('Disimpan ke Tersimpan');
+  }
+  saveBookmarks();
+  syncSavedCountBadge();
+  renderView();
+}
+
+async function copyText(text, successMsg) {
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast(successMsg);
+  } catch {
+    showToast(text, 3400);
+  }
+}
+
+async function shareIdea(item) {
+  const url = buildIdeaShareUrl(item.id);
+  if (typeof navigator.share === 'function') {
+    try {
+      await navigator.share({
+        title: item.title,
+        text: `${item.category}${item.ticker ? ` • ${item.ticker}` : ''} (${item.bias}) — ${item.title}`,
+        url
+      });
+      return;
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;
+    }
+  }
+  await copyText(url, 'Tautan publikasi disalin!');
+}
+
+// ========================================================
+// Event Bindings
+// ========================================================
 function bindEvents() {
+  // Fallback logo emiten jika CDN Stockbit gagal dimuat (tanpa inline onerror)
+  document.addEventListener('error', (e) => {
+    const img = e.target;
+    if (!(img instanceof HTMLImageElement)) return;
+    const fallback = img.dataset.fallbackText;
+    if (!fallback) return;
+    const parent = img.parentElement;
+    if (parent) {
+      parent.textContent = fallback;
+    }
+  }, true);
+
+  // Filter chips
   dom.chips.forEach((btn) => {
     btn.addEventListener('click', () => {
       state.category = btn.dataset.cat || 'All';
-      dom.chips.forEach((c) => c.classList.toggle('is-active', c === btn));
-      renderIdeas();
+      syncUrl({ ideaId: '', category: state.category, replace: true });
+      renderFeed();
     });
   });
 
+  // Bias summary pills di hero
+  dom.biasStats?.addEventListener('click', (e) => {
+    const pill = e.target.closest('button[data-bias-pill]');
+    if (!pill) return;
+    const clicked = pill.dataset.biasPill || 'All';
+    state.bias = state.bias === clicked ? 'All' : clicked;
+    renderFeed();
+  });
+
   dom.biasSelect?.addEventListener('change', () => {
-    state.bias = dom.biasSelect.value;
-    renderIdeas();
+    state.bias = VALID_BIASES.has(dom.biasSelect.value) ? dom.biasSelect.value : 'All';
+    renderFeed();
+  });
+
+  dom.sortSelect?.addEventListener('change', () => {
+    state.sort = dom.sortSelect.value === 'updated' ? 'updated' : 'newest';
+    renderFeed();
   });
 
   dom.searchInput?.addEventListener('input', () => {
     state.search = dom.searchInput.value;
-    renderIdeas();
+    if (dom.searchClearBtn) dom.searchClearBtn.hidden = !state.search;
+    renderFeed();
   });
 
+  dom.searchClearBtn?.addEventListener('click', () => {
+    state.search = '';
+    if (dom.searchInput) {
+      dom.searchInput.value = '';
+      dom.searchInput.focus();
+    }
+    dom.searchClearBtn.hidden = true;
+    renderFeed();
+  });
+
+  // Feed delegation
+  dom.feed?.addEventListener('click', (e) => {
+    const resetBtn = e.target.closest('[data-reset-filters]');
+    if (resetBtn) {
+      state.category = 'All';
+      state.bias = 'All';
+      state.search = '';
+      state.sort = 'newest';
+      syncUrl({ ideaId: '', category: 'All', replace: true });
+      renderFeed();
+      return;
+    }
+
+    const zoomBtn = e.target.closest('[data-zoom-id]');
+    if (zoomBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      const item = state.ideas.find((x) => x.id === zoomBtn.dataset.zoomId);
+      if (item?.imageDataUrl) openLightbox(item.imageDataUrl, item.title, zoomBtn);
+      return;
+    }
+
+    const bmBtn = e.target.closest('[data-bookmark-id]');
+    if (bmBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      toggleBookmark(bmBtn.dataset.bookmarkId);
+      return;
+    }
+
+    const copyBtn = e.target.closest('[data-copy-id]');
+    if (copyBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      void copyText(buildIdeaShareUrl(copyBtn.dataset.copyId), 'Tautan ide disalin!');
+      return;
+    }
+
+    const editBtn = e.target.closest('[data-edit-id]');
+    if (editBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      const item = state.ideas.find((x) => x.id === editBtn.dataset.editId);
+      if (item) openComposer(item);
+      return;
+    }
+
+    const delBtn = e.target.closest('[data-del-id]');
+    if (delBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      const item = state.ideas.find((x) => x.id === delBtn.dataset.delId);
+      if (item) void handleDeleteIdea(item);
+      return;
+    }
+
+    const openLink = e.target.closest('[data-open-id]');
+    if (openLink) {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+      e.preventDefault();
+      openIdeaDetail(openLink.dataset.openId, { pushHistory: true });
+    }
+  });
+
+  // Detail top bar
+  dom.backToFeedBtn?.addEventListener('click', () => closeIdeaDetail({ pushHistory: true }));
+  dom.detailTopBookmarkBtn?.addEventListener('click', () => {
+    if (state.activeIdeaId) toggleBookmark(state.activeIdeaId);
+  });
+  dom.detailTopCopyBtn?.addEventListener('click', () => {
+    if (state.activeIdeaId) void copyText(buildIdeaShareUrl(state.activeIdeaId), 'Tautan publikasi disalin!');
+  });
+
+  // Detail delegation
+  dom.detailContent?.addEventListener('click', (e) => {
+    const backBtn = e.target.closest('[data-back-feed]');
+    if (backBtn) {
+      closeIdeaDetail({ pushHistory: true });
+      return;
+    }
+
+    const item = state.ideas.find((x) => x.id === state.activeIdeaId);
+    if (!item) return;
+
+    const zoomEl = e.target.closest('[data-detail-zoom]');
+    if (zoomEl && item.imageDataUrl) {
+      openLightbox(item.imageDataUrl, item.title, zoomEl);
+      return;
+    }
+
+    if (e.target.closest('[data-detail-bookmark]')) {
+      toggleBookmark(item.id);
+      return;
+    }
+    if (e.target.closest('[data-detail-copy-link]')) {
+      void copyText(buildIdeaShareUrl(item.id), 'Tautan publikasi disalin!');
+      return;
+    }
+    if (e.target.closest('[data-detail-copy-summary]')) {
+      void copyText(buildIdeaSummaryText(item), 'Ringkasan analisa disalin!');
+      return;
+    }
+    if (e.target.closest('[data-detail-share]')) {
+      void shareIdea(item);
+      return;
+    }
+    if (e.target.closest('[data-detail-edit]')) {
+      openComposer(item);
+      return;
+    }
+    if (e.target.closest('[data-detail-delete]')) {
+      void handleDeleteIdea(item, { closeDetail: true });
+      return;
+    }
+
+    const relBtn = e.target.closest('[data-open-related]');
+    if (relBtn) {
+      openIdeaDetail(relBtn.dataset.openRelated, { pushHistory: true });
+      return;
+    }
+
+    const tagBtn = e.target.closest('button[data-tag-type]');
+    if (tagBtn) {
+      const tType = tagBtn.dataset.tagType;
+      const tVal = tagBtn.dataset.tagVal || '';
+      if (tType === 'cat' && VALID_CATEGORIES.has(tVal)) {
+        state.category = tVal;
+        state.bias = 'All';
+        state.search = '';
+      } else if (tType === 'bias' && VALID_BIASES.has(tVal)) {
+        state.category = 'All';
+        state.bias = tVal;
+        state.search = '';
+      } else if (tType === 'search') {
+        state.category = 'All';
+        state.bias = 'All';
+        state.search = tVal;
+      }
+      state.savedScrollY = 0;
+      closeIdeaDetail({ pushHistory: true });
+    }
+  });
+
+  // Lightbox controls
+  dom.lightboxCloseBtn?.addEventListener('click', closeLightbox);
+  dom.lightboxZoomBtn?.addEventListener('click', () => setLightboxZoom(!state.lightboxZoomed));
+  dom.lightboxStage?.addEventListener('click', (e) => {
+    if (e.target === dom.lightboxImg) {
+      setLightboxZoom(!state.lightboxZoomed);
+    }
+  });
+  dom.lightboxModal?.addEventListener('click', (e) => {
+    if (e.target === dom.lightboxModal) closeLightbox();
+  });
+
+  // Admin Composer & Auth modal controls
   dom.openComposerBtn?.addEventListener('click', () => openComposer(null));
   dom.closeComposerBtn?.addEventListener('click', closeComposer);
   dom.cancelComposerBtn?.addEventListener('click', closeComposer);
@@ -571,8 +1710,13 @@ function bindEvents() {
   // Submit composer
   dom.composerForm?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const title = dom.titleInput.value.trim();
-    const description = dom.descInput.value.trim();
+    if (!isAdminAuthed()) {
+      openAuthModal();
+      showToast('Silakan login Admin terlebih dahulu.');
+      return;
+    }
+    const title = dom.titleInput?.value.trim() || '';
+    const description = dom.descInput?.value.trim() || '';
     if (!title || !description) {
       showToast('Judul dan deskripsi wajib diisi.');
       return;
@@ -580,16 +1724,16 @@ function bindEvents() {
     const payload = {
       title,
       description,
-      category: dom.categoryInput.value,
-      ticker: dom.tickerInput.value.trim().toUpperCase(),
-      bias: dom.biasInput.value,
-      entry: dom.entryInput.value.trim(),
-      tp: dom.tpInput.value.trim(),
-      sl: dom.slInput.value.trim(),
+      category: dom.categoryInput?.value || 'Crypto',
+      ticker: dom.tickerInput?.value.trim().toUpperCase() || '',
+      bias: dom.biasInput?.value || 'Bullish',
+      entry: dom.entryInput?.value.trim() || '',
+      tp: dom.tpInput?.value.trim() || '',
+      sl: dom.slInput?.value.trim() || '',
       imageDataUrl: state.imageDataUrl,
       imageMeta: state.imageMeta
     };
-    dom.publishBtn.disabled = true;
+    if (dom.publishBtn) dom.publishBtn.disabled = true;
     try {
       if (state.editingId) {
         await updateGlobalIdea(state.editingId, payload);
@@ -603,52 +1747,8 @@ function bindEvents() {
       console.error(err);
       showToast(err.message || 'Gagal menyimpan ke Firestore. Pastikan Rules global_ideas sudah di-publish.', 4200);
     } finally {
-      dom.publishBtn.disabled = false;
+      if (dom.publishBtn) dom.publishBtn.disabled = false;
     }
-  });
-
-  // Feed delegation (zoom, copy, edit, delete)
-  dom.feed?.addEventListener('click', async (e) => {
-    const zoom = e.target.closest('[data-zoom-id]');
-    if (zoom) {
-      const item = state.ideas.find((x) => x.id === zoom.dataset.zoomId);
-      if (item?.imageDataUrl) openLightbox(item.imageDataUrl, item.title);
-      return;
-    }
-    const copyBtn = e.target.closest('[data-copy-id]');
-    if (copyBtn) {
-      const url = `${window.location.origin}${window.location.pathname}?idea=${encodeURIComponent(copyBtn.dataset.copyId)}`;
-      try {
-        await navigator.clipboard.writeText(url);
-        showToast('Tautan ide disalin!');
-      } catch {
-        showToast(url, 3200);
-      }
-      return;
-    }
-    const editBtn = e.target.closest('[data-edit-id]');
-    if (editBtn) {
-      const item = state.ideas.find((x) => x.id === editBtn.dataset.editId);
-      if (item) openComposer(item);
-      return;
-    }
-    const delBtn = e.target.closest('[data-del-id]');
-    if (delBtn) {
-      const item = state.ideas.find((x) => x.id === delBtn.dataset.delId);
-      if (!item) return;
-      if (!window.confirm(`Hapus ide "${item.title}"?`)) return;
-      try {
-        await deleteGlobalIdea(item.id);
-        showToast('Ide dihapus.');
-      } catch (err) {
-        showToast(err.message || 'Gagal menghapus ide.', 3600);
-      }
-    }
-  });
-
-  // Lightbox close
-  dom.lightboxModal?.addEventListener('click', (e) => {
-    if (e.target === dom.lightboxModal) closeLightbox();
   });
 
   // Auth modal
@@ -660,11 +1760,14 @@ function bindEvents() {
   dom.authForm?.addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
-      const user = await signInGlobalIdeasAdmin(dom.authEmail.value.trim(), dom.authPassword.value);
+      const user = await signInGlobalIdeasAdmin(
+        dom.authEmail?.value.trim() || '',
+        dom.authPassword?.value || ''
+      );
       state.user = user;
-      dom.authPassword.value = '';
+      if (dom.authPassword) dom.authPassword.value = '';
       syncAdminUI();
-      renderIdeas();
+      renderView();
       closeAuthModal();
       showToast('Login Admin berhasil.');
     } catch (err) {
@@ -675,32 +1778,60 @@ function bindEvents() {
     await signOutGlobalIdeasAdmin();
     state.user = null;
     syncAdminUI();
-    renderIdeas();
+    renderView();
     showToast('Logout Admin berhasil.');
   });
 
+  // Keyboard shortcuts
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
-      if (dom.lightboxModal?.classList.contains('open')) closeLightbox();
-      else if (dom.composerModal?.classList.contains('open')) closeComposer();
-      else if (dom.authModal?.classList.contains('open')) closeAuthModal();
+      if (dom.lightboxModal?.classList.contains('open')) {
+        closeLightbox();
+      } else if (dom.composerModal?.classList.contains('open')) {
+        closeComposer();
+      } else if (dom.authModal?.classList.contains('open')) {
+        closeAuthModal();
+      } else if (state.activeIdeaId) {
+        closeIdeaDetail({ pushHistory: true });
+      }
     }
   });
+
+  // Browser back/forward navigation
+  window.addEventListener('popstate', () => {
+    const params = new URLSearchParams(window.location.search);
+    const ideaParam = params.get('idea') || '';
+    const catParam = params.get('cat') || 'All';
+    state.activeIdeaId = ideaParam;
+    if (!ideaParam && VALID_CATEGORIES.has(catParam)) {
+      state.category = catParam;
+    }
+    renderView();
+  });
+
+  window.addEventListener('resize', syncStickyOffset, { passive: true });
+  if (typeof ResizeObserver === 'function' && dom.widgetTop) {
+    const ro = new ResizeObserver(syncStickyOffset);
+    ro.observe(dom.widgetTop);
+  }
 }
 
+// ========================================================
+// Bootstrap
+// ========================================================
 async function init() {
   initTheme();
   applyAdminMode();
   bindEvents();
-  if (state.category && state.category !== 'All') {
-    dom.chips.forEach((c) => c.classList.toggle('is-active', c.dataset.cat === state.category));
-  }
   syncAdminUI();
-  renderIdeas();
+  syncStickyOffset();
+  renderView();
 
   if (!isGlobalFirebaseConfigured()) {
-    dom.statusStrip.classList.add('demo');
-    dom.statusText.textContent = 'Firebase belum dikonfigurasi di js/config.js';
+    state.loadError = true;
+    dom.statusStrip?.classList.add('demo');
+    if (dom.statusText) dom.statusText.textContent = 'Firebase belum dikonfigurasi di js/config.js';
+    renderView();
     return;
   }
 
@@ -709,7 +1840,7 @@ async function init() {
       await initGlobalIdeasAuth((user) => {
         state.user = user;
         syncAdminUI();
-        renderIdeas();
+        renderView();
       });
     } catch (err) {
       console.warn('Auth init gagal:', err);
@@ -717,24 +1848,30 @@ async function init() {
   }
 
   try {
-    dom.statusText.textContent = 'Menghubungkan ke Firestore...';
+    if (dom.statusText) dom.statusText.textContent = 'Menghubungkan ke Firestore...';
     await subscribeGlobalIdeas(
       (rows) => {
         state.ideas = rows;
-        dom.statusStrip.classList.remove('offline', 'demo', 'sheet-warn');
-        dom.statusText.textContent = `Live • ${rows.length} Mapping Idea`;
-        renderIdeas();
+        state.loaded = true;
+        state.loadError = false;
+        dom.statusStrip?.classList.remove('offline', 'demo', 'sheet-warn');
+        if (dom.statusText) dom.statusText.textContent = `Live • ${rows.length} Mapping Idea`;
+        renderView();
       },
       (err) => {
         console.warn('Snapshot global_ideas error:', err);
-        dom.statusStrip.classList.add('sheet-warn');
-        dom.statusText.textContent = 'Gagal memuat global_ideas — periksa Firestore Rules';
+        state.loadError = true;
+        dom.statusStrip?.classList.add('sheet-warn');
+        if (dom.statusText) dom.statusText.textContent = 'Gagal memuat global_ideas — periksa koneksi atau Firestore Rules';
+        renderView();
       }
     );
   } catch (err) {
     console.error(err);
-    dom.statusStrip.classList.add('offline');
-    dom.statusText.textContent = 'Tidak dapat terhubung ke Firestore';
+    state.loadError = true;
+    dom.statusStrip?.classList.add('offline');
+    if (dom.statusText) dom.statusText.textContent = 'Tidak dapat terhubung ke Firestore';
+    renderView();
   }
 }
 
