@@ -10,7 +10,8 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-  <meta name="apple-mobile-web-app-title" content="Kalkulator Saham" />
+  <meta name="apple-mobile-web-app-title" content="Dashboard FTA" />
+  <meta name="application-name" content="Dashboard FTA" />
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" type="image/png" href="./assets/logo.png" />
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
@@ -43,6 +44,13 @@
         </div>
         <span class="header-title">Daily Trading Ideas</span>
         <div class="header-actions">
+          <a id="screenerLinkBtn" href="./screener" class="icon-btn icon-btn--calc" title="Screener Teknikal IDX" aria-label="Buka Screener IDX">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 3v18h18" />
+              <path d="m7 14 4-4 4 4 5-6" />
+            </svg>
+            <span class="calc-link-label">Screener</span>
+          </a>
           <button id="disclaimerBtn" type="button" class="icon-btn warning" title="Disclaimer" aria-label="Disclaimer">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
               <path d="M13 14h-2V9h2m0 9h-2v-2h2M1 21h22L12 2z" />
@@ -56,6 +64,14 @@
           </button>
         </div>
       </header>
+
+      <div id="updateBanner" class="update-banner" role="status" aria-live="polite" hidden>
+        <span id="updateBannerText">Versi baru aplikasi tersedia.</span>
+        <div class="update-banner-actions">
+          <button id="reloadAppBtn" type="button" class="update-btn">Muat Ulang</button>
+          <button id="dismissUpdateBtn" type="button" class="update-dismiss" aria-label="Tutup pemberitahuan">✕</button>
+        </div>
+      </div>
     </div>
 
     <main class="calc-main" aria-label="Kalkulator Saham">
@@ -628,9 +644,11 @@
         </span>
         <span class="footer-credit">Powered <strong>Folk Trader</strong> 2026</span>
         <span class="footer-sep-dot" aria-hidden="true">·</span>
-        <span class="footer-version" data-app-version title="Versi aplikasi">v1.3.0</span>
+        <span class="footer-version" data-app-version title="Versi aplikasi">v1.4.0</span>
         <span class="footer-sep-dot" aria-hidden="true">·</span>
         <button type="button" class="footer-disclaimer-btn" data-open-disclaimer>Disclaimer</button>
+        <span class="footer-sep-dot" aria-hidden="true">·</span>
+        <button type="button" class="footer-disclaimer-btn footer-update-btn" data-check-update hidden>Cek Update</button>
       </div>
     </footer>
   </div>

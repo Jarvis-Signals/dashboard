@@ -10,7 +10,8 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-  <meta name="apple-mobile-web-app-title" content="Trading Ideas" />
+  <meta name="apple-mobile-web-app-title" content="Dashboard FTA" />
+  <meta name="application-name" content="Dashboard FTA" />
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" type="image/png" href="./assets/logo.png" />
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
@@ -49,6 +50,13 @@
               <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
             </svg>
           </button>
+          <a id="screenerLinkBtn" href="./screener" class="icon-btn icon-btn--calc" title="Screener Teknikal IDX" aria-label="Buka Screener IDX">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 3v18h18" />
+              <path d="m7 14 4-4 4 4 5-6" />
+            </svg>
+            <span class="calc-link-label">Screener</span>
+          </a>
           <a id="mappingIdeaLinkBtn" href="./mappingidea" class="icon-btn icon-btn--calc" title="Mapping Idea (IDX, Crypto, Forex, Komoditas)" aria-label="Buka Mapping Idea">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <circle cx="12" cy="12" r="10" />
@@ -122,7 +130,7 @@
       </div>
 
       <div id="updateBanner" class="update-banner" role="status" aria-live="polite" hidden>
-        <span>Versi baru aplikasi tersedia.</span>
+        <span id="updateBannerText">Versi baru aplikasi tersedia.</span>
         <div class="update-banner-actions">
           <button id="reloadAppBtn" type="button" class="update-btn">Muat Ulang</button>
           <button id="dismissUpdateBtn" type="button" class="update-dismiss" aria-label="Tutup pemberitahuan">✕</button>
@@ -222,9 +230,11 @@
         </span>
         <span class="footer-credit">Powered <strong>Folk Trader</strong> 2026</span>
         <span class="footer-sep-dot" aria-hidden="true">·</span>
-        <span class="footer-version" data-app-version title="Versi aplikasi">v1.3.0</span>
+        <span class="footer-version" data-app-version title="Versi aplikasi">v1.4.0</span>
         <span class="footer-sep-dot" aria-hidden="true">·</span>
         <button type="button" class="footer-disclaimer-btn" data-open-disclaimer>Disclaimer</button>
+        <span class="footer-sep-dot" aria-hidden="true">·</span>
+        <button type="button" class="footer-disclaimer-btn footer-update-btn" data-check-update hidden>Cek Update</button>
       </div>
     </footer>
   </main>
@@ -557,7 +567,7 @@
         </button>
 
         <p class="disclaimer-meta-note">
-          Daily Trading Ideas · <span data-app-version>v1.3.0</span> · Dapat dibuka kembali melalui menu Disclaimer
+          Daily Trading Ideas · <span data-app-version>v1.4.0</span> · Dapat dibuka kembali melalui menu Disclaimer
         </p>
       </div>
     </div>
@@ -793,7 +803,7 @@
             </div>
             <div class="fb-status-cell">
               <span class="fb-status-label">Versi</span>
-              <code id="fbAppVersionText" class="fb-code" data-app-version>v1.3.0</code>
+              <code id="fbAppVersionText" class="fb-code" data-app-version>v1.4.0</code>
             </div>
           </div>
           <span id="fbAuthStateBadge" class="fb-badge fb-badge--warn">Belum Login</span>
@@ -891,7 +901,7 @@
 
         <div class="tv-auth-footer">
           <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg>
-          <span>Akses khusus Admin Folk Trader · Firebase Auth · <span data-app-version>v1.3.0</span></span>
+          <span>Akses khusus Admin Folk Trader · Firebase Auth · <span data-app-version>v1.4.0</span></span>
         </div>
       </div>
 

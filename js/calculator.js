@@ -1258,13 +1258,16 @@
   }
 
   function registerServiceWorker() {
-    if (!('serviceWorker' in navigator)) return;
-    const host = global.location.hostname;
-    const allowed = global.isSecureContext || host === 'localhost' || host === '127.0.0.1';
-    if (!allowed) return;
-    global.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {});
-    }, { once: true });
+    import('./pwa.js')
+      .then((mod) => {
+        if (mod && typeof mod.initPWA === 'function') {
+          mod.initPWA({
+            showToast,
+            onModalChange: syncDisclaimerBodyLock
+          });
+        }
+      })
+      .catch(() => {});
   }
 
   function syncAppVersion() {

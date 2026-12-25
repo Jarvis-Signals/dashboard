@@ -11,7 +11,7 @@
  */
 export const CONFIG = {
   // Versi aplikasi (sumber tunggal untuk UI User & Admin)
-  APP_VERSION: '1.3.0',
+  APP_VERSION: '1.4.0',
   // Versi teks disclaimer (ubah jika isi disclaimer direvisi agar muncul ulang ke semua pengguna)
   DISCLAIMER_VERSION: '1.0',
 
@@ -89,7 +89,9 @@ export const STORAGE_KEYS = {
   recapSyncState: 'dti_recap_sync_state_yf',
   activeSort: 'dti_active_sort_yf',
   shareChartIndicators: 'dti_share_chart_indicators',
-  disclaimerAck: 'dti_disclaimer_ack_version'
+  disclaimerAck: 'dti_disclaimer_ack_version',
+  screenerCache: 'dti_screener_cache_v1',
+  screenerBookmarks: 'dti_screener_bookmarks_v1'
 };
 
 // Chart candlestick interaktif open-source (Apache-2.0) untuk merender OHLCV Yahoo Finance

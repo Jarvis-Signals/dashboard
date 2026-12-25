@@ -1,0 +1,12 @@
+{
+  "schemaVersion": "1.0",
+  "source": "yahoo-finance-eod",
+  "status": "pending",
+  "generatedAt": null,
+  "marketDate": null,
+  "timeframe": "1d",
+  "totalUniverse": 80,
+  "processedCount": 0,
+  "failedTickers": [],
+  "items": []
+}

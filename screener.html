@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="description" content="Screener Teknikal Saham IDX — ringkasan Moving Averages, Oscillators, RSI, MACD, ADX, Pivot Points, dan Cek Ticker Bebas oleh Folk Trader." />
+  <meta name="theme-color" content="#111827" id="themeColorMeta" />
+  <meta name="color-scheme" content="dark light" />
+  <meta name="format-detection" content="telephone=no" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Dashboard FTA" />
+  <meta name="application-name" content="Dashboard FTA" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/png" href="./assets/logo.png" />
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+  <title>Screener Teknikal IDX — Folk Trader</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <script>
+    try {
+      if (localStorage.getItem('dti_theme') === 'light') {
+        document.documentElement.setAttribute('data-theme', 'light');
+      }
+    } catch {}
+  </script>
+  <link rel="stylesheet" href="./css/styles.css" />
+  <link rel="stylesheet" href="./css/screener.css" />
+  <script type="module" src="./js/screener.js"></script>
+</head>
+<body class="role-admin">
+  <main class="widget" aria-label="Stock Screener Teknikal IDX">
+    <div id="scWidgetTop" class="widget-top">
+      <header class="widget-header">
+        <div class="header-logo-wrap">
+          <img src="./assets/logo.png" alt="Logo Folk Trader" class="brand-logo" width="30" height="30" />
+        </div>
+        <h1 class="header-title">Screener IDX</h1>
+        <div class="header-actions">
+          <a href="./" class="icon-btn icon-btn--calc" title="Kembali ke Daily Trading Ideas" aria-label="Kembali ke Sinyal">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M19 12H5M12 19l-7-7 7-7" />
+            </svg>
+            <span class="calc-link-label">Sinyal</span>
+          </a>
+          <a href="./mappingidea" class="icon-btn icon-btn--calc" title="Mapping Idea" aria-label="Buka Mapping Idea">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="10" />
+              <path d="M2 12h20" />
+              <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
+            </svg>
+            <span class="calc-link-label">Mapping</span>
+          </a>
+          <a href="./kalkulator" class="icon-btn icon-btn--calc" title="Kalkulator Saham" aria-label="Buka Kalkulator Saham">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect width="16" height="20" x="4" y="2" rx="2" />
+              <line x1="8" x2="16" y1="6" y2="6" />
+              <line x1="16" x2="16" y1="14" y2="18" />
+              <path d="M16 10h.01M12 10h.01M8 10h.01M12 14h.01M8 14h.01M12 18h.01M8 18h.01" />
+            </svg>
+            <span class="calc-link-label">Kalkulator</span>
+          </a>
+          <button id="disclaimerBtn" type="button" class="icon-btn warning" title="Disclaimer" aria-label="Disclaimer">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+              <path d="M13 14h-2V9h2m0 9h-2v-2h2M1 21h22L12 2z" />
+            </svg>
+          </button>
+          <button id="themeBtn" type="button" class="icon-btn" title="Ganti Tema Gelap/Terang" aria-label="Ganti Tema">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="4"></circle>
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <div id="updateBanner" class="update-banner" role="status" aria-live="polite" hidden>
+        <span id="updateBannerText">Versi baru aplikasi tersedia.</span>
+        <div class="update-banner-actions">
+          <button id="reloadAppBtn" type="button" class="update-btn">Muat Ulang</button>
+          <button id="dismissUpdateBtn" type="button" class="update-dismiss" aria-label="Tutup pemberitahuan">✕</button>
+        </div>
+      </div>
+
+      <div id="statusStrip" class="status-strip">
+        <span id="statusText" class="status-message">Memuat data screener IDX...</span>
+        <span id="modeBadge" class="sc-mode-badge is-pending">Menyiapkan</span>
+      </div>
+    </div>
+
+    <div class="sc-main">
+      <!-- Cek 1 Ticker Bebas -->
+      <section class="sc-lookup-card" aria-label="Cek 1 Ticker Bebas">
+        <div class="sc-lookup-head">
+          <div>
+            <h2 class="sc-lookup-title">Cek Teknikal 1 Ticker Bebas</h2>
+            <p class="sc-lookup-sub">Masukkan kode saham BEI apa saja di luar daftar kurasi (1 request Yahoo Finance → 12 MA, 9 Oscillator, Pivot Klasik, 1D &amp; 1W).</p>
+          </div>
+        </div>
+        <form id="lookupForm" class="sc-lookup-form" novalidate>
+          <div class="sc-lookup-input-wrap">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="8" />
+              <path d="m21 21-4.3-4.3" />
+            </svg>
+            <input id="lookupInput" class="sc-lookup-input" type="text" maxlength="14" autocomplete="off" spellcheck="false" placeholder="Contoh: BRPT, BUMI, RAJA, WIFI" aria-label="Kode ticker saham IDX" />
+          </div>
+          <button id="lookupSubmitBtn" type="submit" class="sc-lookup-btn">Cek Teknikal</button>
+        </form>
+        <div class="sc-quick-tickers">
+          <span>Cepat:</span>
+          <button type="button" class="sc-quick-btn" data-quick-ticker="BBCA">BBCA</button>
+          <button type="button" class="sc-quick-btn" data-quick-ticker="ADRO">ADRO</button>
+          <button type="button" class="sc-quick-btn" data-quick-ticker="ANTM">ANTM</button>
+          <button type="button" class="sc-quick-btn" data-quick-ticker="TLKM">TLKM</button>
+          <button type="button" class="sc-quick-btn" data-quick-ticker="BRPT">BRPT</button>
+        </div>
+      </section>
+
+      <!-- Ringkasan & Kontrol Scan Kurasi -->
+      <section class="sc-summary-panel" aria-label="Ringkasan Screener">
+        <div class="sc-kpi-grid" id="kpiGrid">
+          <button type="button" class="sc-kpi-tile is-active" data-kpi-rating="All">
+            <span class="sc-kpi-label">Total Saham</span>
+            <span class="sc-kpi-val" id="kpiTotal">0</span>
+          </button>
+          <button type="button" class="sc-kpi-tile is-sbuy" data-kpi-rating="Strong Buy">
+            <span class="sc-kpi-label">Strong Buy</span>
+            <span class="sc-kpi-val" id="kpiStrongBuy">0</span>
+          </button>
+          <button type="button" class="sc-kpi-tile is-buy" data-kpi-rating="Buy">
+            <span class="sc-kpi-label">Buy</span>
+            <span class="sc-kpi-val" id="kpiBuy">0</span>
+          </button>
+          <button type="button" class="sc-kpi-tile is-neut" data-kpi-rating="Neutral">
+            <span class="sc-kpi-label">Neutral</span>
+            <span class="sc-kpi-val" id="kpiNeutral">0</span>
+          </button>
+          <button type="button" class="sc-kpi-tile is-sell" data-kpi-rating="SellOrStrong">
+            <span class="sc-kpi-label">Sell / S.Sell</span>
+            <span class="sc-kpi-val" id="kpiSell">0</span>
+          </button>
+        </div>
+
+        <div class="sc-dist-bar" aria-hidden="true">
+          <div id="distSbuy" class="sc-dist-seg sbuy" style="width:0%"></div>
+          <div id="distBuy" class="sc-dist-seg buy" style="width:0%"></div>
+          <div id="distNeut" class="sc-dist-seg neut" style="width:0%"></div>
+          <div id="distSell" class="sc-dist-seg sell" style="width:0%"></div>
+          <div id="distSsell" class="sc-dist-seg ssell" style="width:0%"></div>
+        </div>
+
+        <div class="sc-control-row">
+          <div class="sc-btn-group">
+            <button id="scanTop20Btn" type="button" class="sc-btn" title="Scan 20 emiten utama via Yahoo Finance Proxy">Scan Top 20</button>
+            <button id="scanCoreBtn" type="button" class="sc-btn" title="Scan 40 emiten Core via Yahoo Finance Proxy">Scan Core (40)</button>
+            <button id="scanAllBtn" type="button" class="sc-btn sc-btn--primary" title="Scan seluruh 80 emiten kurasi">Scan Semua (80)</button>
+            <button id="cancelScanBtn" type="button" class="sc-btn sc-btn--danger" hidden>Batal</button>
+          </div>
+          <div class="sc-btn-group">
+            <button id="reloadJsonBtn" type="button" class="sc-btn" title="Muat ulang snapshot ./data/screener-idx.json">Muat JSON</button>
+            <button id="exportJsonBtn" type="button" class="sc-btn admin-only" title="Unduh screener-idx.json siap upload ke repo">Export JSON</button>
+          </div>
+        </div>
+
+        <div id="scanProgressWrap" class="sc-progress-wrap" hidden>
+          <div class="sc-progress-head">
+            <span id="scanProgressText">Menyiapkan pemindaian...</span>
+            <strong id="scanProgressPct">0%</strong>
+          </div>
+          <div class="sc-progress-track">
+            <div id="scanProgressFill" class="sc-progress-fill"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Filter & Preset Bar -->
+      <section class="sc-filter-panel" aria-label="Filter Teknikal">
+        <div class="sc-filter-top">
+          <input id="searchInput" type="search" class="sc-search-input" placeholder="Cari ticker, nama emiten, atau sektor..." aria-label="Cari saham" />
+          <div class="sc-tf-switch" role="group" aria-label="Timeframe Analisis">
+            <button type="button" class="sc-tf-btn is-active" data-tf="1d">1D Harian</button>
+            <button type="button" class="sc-tf-btn" data-tf="1w">1W Mingguan</button>
+          </div>
+        </div>
+
+        <div class="sc-filter-grid">
+          <div class="sc-select-field">
+            <label for="ratingFilter">Rangkuman</label>
+            <select id="ratingFilter" class="sc-select">
+              <option value="All">Semua Rating</option>
+              <option value="Strong Buy">Strong Buy</option>
+              <option value="Buy">Buy</option>
+              <option value="BuyOrStrong">Buy &amp; Strong Buy</option>
+              <option value="Neutral">Neutral</option>
+              <option value="Sell">Sell</option>
+              <option value="Strong Sell">Strong Sell</option>
+              <option value="SellOrStrong">Sell &amp; Strong Sell</option>
+            </select>
+          </div>
+          <div class="sc-select-field">
+            <label for="sectorFilter">Sektor</label>
+            <select id="sectorFilter" class="sc-select">
+              <option value="All">Semua Sektor</option>
+            </select>
+          </div>
+          <div class="sc-select-field">
+            <label for="tierFilter">Kelompok</label>
+            <select id="tierFilter" class="sc-select">
+              <option value="All">Semua Kelompok</option>
+              <option value="Core">Core (40)</option>
+              <option value="Likuid">Likuid (40)</option>
+              <option value="Saved">Tersimpan ★</option>
+              <option value="Custom">Cek Bebas</option>
+            </select>
+          </div>
+          <div class="sc-select-field">
+            <label for="liqFilter">Nilai Transaksi</label>
+            <select id="liqFilter" class="sc-select">
+              <option value="0">Semua Likuiditas</option>
+              <option value="5000000000">≥ Rp 5 Miliar</option>
+              <option value="20000000000">≥ Rp 20 Miliar</option>
+              <option value="50000000000">≥ Rp 50 Miliar</option>
+              <option value="100000000000">≥ Rp 100 Miliar</option>
+            </select>
+          </div>
+          <div class="sc-select-field">
+            <label for="sortSelect">Urutkan</label>
+            <select id="sortSelect" class="sc-select">
+              <option value="score_desc">Skor Tertinggi</option>
+              <option value="score_asc">Skor Terendah</option>
+              <option value="chg_desc">Perubahan % ↑</option>
+              <option value="chg_asc">Perubahan % ↓</option>
+              <option value="rsi_asc">RSI Terendah</option>
+              <option value="rsi_desc">RSI Tertinggi</option>
+              <option value="vol_desc">Rasio Volume ↑</option>
+              <option value="val_desc">Nilai Transaksi ↑</option>
+              <option value="ticker_asc">Ticker A–Z</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="sc-chip-row" role="tablist" aria-label="Preset Sinyal Teknikal">
+          <button type="button" class="sc-chip is-active" data-preset="All">Semua</button>
+          <button type="button" class="sc-chip" data-preset="StrongBuy">Strong Buy</button>
+          <button type="button" class="sc-chip" data-preset="VolSpike">Volume ≥ 1.5x</button>
+          <button type="button" class="sc-chip" data-preset="RsiOversold">RSI Oversold (&lt;30)</button>
+          <button type="button" class="sc-chip" data-preset="RsiOverbought">RSI Overbought (&gt;70)</button>
+          <button type="button" class="sc-chip" data-preset="Breakout20">Breakout 20H</button>
+          <button type="button" class="sc-chip" data-preset="GoldenCross">Golden Cross (50&gt;200)</button>
+          <button type="button" class="sc-chip" data-preset="MacdBullCross">MACD Bull Cross</button>
+          <button type="button" class="sc-chip" data-preset="AboveMa200">Di Atas MA200</button>
+          <button type="button" class="sc-chip" data-preset="Near52wHigh">Dekat 52W High</button>
+        </div>
+
+        <div class="sc-result-bar">
+          <span id="resultCountText">Menampilkan 0 dari 0 saham</span>
+          <button id="resetFilterBtn" type="button" class="sc-link-reset">Reset Filter</button>
+        </div>
+      </section>
+
+      <!-- Empty / Pending Onboarding -->
+      <section id="emptyStateBox" class="sc-empty-box" hidden>
+        <h2 id="emptyTitle">Snapshot EOD Belum Terisi</h2>
+        <p id="emptyDesc">
+          File <code>./data/screener-idx.json</code> saat ini masih menunggu hasil pemindaian harian pertama.
+          Anda bisa langsung klik <strong>Scan Top 20 / Core / Semua 80</strong> untuk memindai via Yahoo Finance Proxy (disimpan di cache browser),
+          atau gunakan kotak <strong>Cek Teknikal 1 Ticker Bebas</strong> di atas.
+        </p>
+        <div class="sc-btn-group">
+          <button id="emptyScanTop20Btn" type="button" class="sc-btn">Scan Top 20 (Cepat)</button>
+          <button id="emptyScanAllBtn" type="button" class="sc-btn sc-btn--primary">Scan Semua 80 Emiten</button>
+        </div>
+      </section>
+
+      <!-- Desktop Table -->
+      <div class="sc-table-wrap" id="tableWrap" hidden>
+        <table class="sc-table">
+          <thead>
+            <tr>
+              <th>Emiten</th>
+              <th class="num">Harga</th>
+              <th class="num">Chg %</th>
+              <th class="center">Rangkuman</th>
+              <th class="center">MA (12)</th>
+              <th class="center">Osc (9)</th>
+              <th class="num">RSI 14</th>
+              <th class="num">MACD</th>
+              <th class="num">Vol×</th>
+              <th class="num">Nilai Trx</th>
+              <th>Sinyal</th>
+              <th class="center">Aksi</th>
+            </tr>
+          </thead>
+          <tbody id="tableBody"></tbody>
+        </table>
+      </div>
+
+      <!-- Mobile Cards -->
+      <div class="sc-card-list" id="cardList" hidden></div>
+
+      <p class="sc-note">
+        <strong>Catatan Metodologi:</strong> Seluruh indikator teknikal (12 Moving Averages, 9 Oscillators, Pivot Points Klasik, dan agregasi mingguan)
+        dihitung langsung dari data OHLCV Yahoo Finance (bukan scraping Investing.com). Rating <em>Strong Buy / Buy / Neutral / Sell / Strong Sell</em>
+        bersifat rule-based indikatif untuk riset &amp; edukasi, bukan ajakan membeli atau menjual efek.
+      </p>
+    </div>
+
+    <footer class="widget-footer">
+      <div class="footer-brand">
+        <span class="footer-logo-wrap" aria-hidden="true">
+          <img src="./assets/logo.png" alt="" class="brand-logo" width="20" height="20" />
+        </span>
+        <span class="footer-credit">Powered <strong>Folk Trader</strong> 2026</span>
+        <span class="footer-sep-dot" aria-hidden="true">·</span>
+        <span class="footer-version" data-app-version title="Versi aplikasi">v1.4.0</span>
+        <span class="footer-sep-dot" aria-hidden="true">·</span>
+        <button type="button" class="footer-disclaimer-btn" data-open-disclaimer>Disclaimer</button>
+        <span class="footer-sep-dot" aria-hidden="true">·</span>
+        <button type="button" class="footer-disclaimer-btn footer-update-btn" data-check-update hidden>Cek Update</button>
+      </div>
+    </footer>
+  </main>
+
+  <!-- Modal Bottom Sheet Detail Teknikal -->
+  <div id="detailModal" class="modal-backdrop modal-backdrop--sheet" role="dialog" aria-modal="true" aria-labelledby="detailModalTitle">
+    <div class="chart-modal sc-detail-modal">
+      <div class="sc-detail-head">
+        <div class="sc-detail-id">
+          <div class="sc-logo-box" id="detailLogoBox"></div>
+          <div style="min-width:0">
+            <div class="sc-detail-title" id="detailModalTitle">BBCA</div>
+            <div class="sc-detail-sub" id="detailModalSub">-</div>
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
+          <button id="detailBookmarkBtn" type="button" class="sc-star-btn" title="Simpan ke favorit lokal" aria-label="Simpan favorit">☆</button>
+          <button id="closeDetailBtn" type="button" class="icon-btn" aria-label="Tutup detail">✕</button>
+        </div>
+      </div>
+
+      <div class="sc-detail-body">
+        <div class="sc-detail-price-strip">
+          <div>
+            <div style="display:flex;align-items:baseline;gap:8px">
+              <span class="sc-detail-price-big" id="detailPrice">-</span>
+              <span id="detailChange" style="font-size:0.84rem;font-weight:700">-</span>
+            </div>
+            <div id="detailMetaDate" style="font-size:0.69rem;color:var(--text-muted);margin-top:2px">-</div>
+          </div>
+          <div class="sc-tf-switch" role="group" aria-label="Timeframe Detail">
+            <button type="button" class="sc-tf-btn is-active" data-detail-tf="1d">1D Harian</button>
+            <button type="button" class="sc-tf-btn" data-detail-tf="1w">1W Mingguan</button>
+          </div>
+        </div>
+
+        <!-- 3-Gauge Summary -->
+        <div class="sc-gauge-grid" id="detailGaugeGrid"></div>
+
+        <!-- Interactive Chart -->
+        <div class="sc-chart-card">
+          <div class="sc-chart-head">
+            <strong id="detailChartLabel">Grafik Candlestick &amp; Moving Averages</strong>
+            <div class="sc-btn-group">
+              <button id="loadChartBtn" type="button" class="sc-btn">Tampilkan Chart</button>
+              <button id="toggleMaBtn" type="button" class="sc-btn" data-ma-on="1" hidden>EMA20 / SMA50 / 200</button>
+            </div>
+          </div>
+          <div id="detailChartMount" class="sc-chart-mount">
+            Klik <strong>Tampilkan Chart</strong> untuk memuat grafik candlestick interaktif (Yahoo Finance).
+          </div>
+        </div>
+
+        <!-- Sub-Tabs Detail Teknikal -->
+        <div class="sc-tabs" role="tablist">
+          <button type="button" class="sc-tab-btn is-active" data-detail-tab="overview">Ringkasan</button>
+          <button type="button" class="sc-tab-btn" data-detail-tab="ma">Moving Averages (12)</button>
+          <button type="button" class="sc-tab-btn" data-detail-tab="osc">Oscillators (9)</button>
+          <button type="button" class="sc-tab-btn" data-detail-tab="pivot">Pivot Points</button>
+        </div>
+
+        <div id="detailTabContent"></div>
+
+        <div class="sc-detail-actions">
+          <a id="detailCalcLink" href="./kalkulator" class="sc-btn sc-btn--primary">Buka di Kalkulator</a>
+          <button id="detailCopyBtn" type="button" class="sc-btn">Salin Ringkasan</button>
+          <button id="detailRefreshBtn" type="button" class="sc-btn">Refresh Live</button>
+          <a id="detailYahooLink" href="https://finance.yahoo.com" target="_blank" rel="noopener noreferrer" class="sc-btn">Yahoo Finance ↗</a>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

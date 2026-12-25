@@ -1,4 +1,4 @@
-# Daily Trading Ideas — Folk Trader v1.3.0 (Firebase Edition — ADMIN)
+# Daily Trading Ideas — Folk Trader v1.4.0 (Firebase Edition — ADMIN)
 
 Konfigurasi **Cloud Firestore + Firebase Auth** sudah terhubung ke project **`dti-folk-trader-72ee9`**.
 
@@ -10,8 +10,8 @@ Konfigurasi **Cloud Firestore + Firebase Auth** sudah terhubung ke project **`dt
 - `ADMIN_MODE`: `true`
 - `SHEET_WEBAPP_URL`: `dipertahankan sementara untuk migrasi`
 - `SHEET_ID`: `dipertahankan sementara untuk migrasi`
-- Versi aplikasi: `CONFIG.APP_VERSION = '1.3.0'`
-- Service Worker cache: `'dti-shell-v1.3.0'` (dengan `'./js/firebase-client.js'` di `CORE_ASSETS`)
+- Versi aplikasi: `CONFIG.APP_VERSION = '1.4.0'`
+- Service Worker cache: `'dti-shell-v1.4.0'` (dengan `'./js/firebase-client.js'` di `CORE_ASSETS`)
 
 
 ## Pembaruan v1.3.0 (Mapping Idea TP/SL + Auto-Cek Per Ide)
@@ -63,3 +63,14 @@ Jangan buka `index.html` lewat `file://`. Jalankan lewat server HTTP lokal, misa
 - **`js/firebase-client.js`**: Menyimpan & menyinkronkan `AutoBEP` beserta metadata closed (`HitReason`, `HitTargetLabel`, `TargetLevel`, `HitPrice`, `EffectiveAvg`, `HitAt`) ke dokumen `signals` & `recap` (termasuk kolom ekspor CSV dan pembersihan saat `reopen`).
 - **`css/styles.css`**: Style `.idea-card--bep`, `.bep-banner`, `.winrate-bar-bep`, `.legend-dot.is-bep`, `.ladder-dot.is-bep`, `.ladder-marker--bep` (`height: 15px`), `.auto-bep-check.is-disabled`, `.form-hint`.
 - **`sw.js`**: Menaikkan `CACHE_NAME` ke `dti-shell-v48`.
+
+## Pembaruan v1.3.1
+- Nama PWA saat instalasi diubah menjadi **`Dashboard FTA`** (`manifest.webmanifest`, `apple-mobile-web-app-title`, `application-name`).
+- Pembaruan PWA kini sepenuhnya **manual** (menghapus auto `skipWaiting()` di `sw.js`, reload hanya setelah tombol **Muat Ulang** ditekan, serta integrasi banner update + tombol **Cek Update** di `index`, `kalkulator`, dan `mappingidea`).
+- `CONFIG.APP_VERSION`: `'1.3.1'`, `CACHE_NAME`: `'dti-shell-v1.4.0'`, `CONFIG.DISCLAIMER_VERSION`: tetap `'1.0'`.
+
+## Pembaruan v1.4.0 (Screener Teknikal Saham IDX — MVP Kurasi)
+- Halaman baru `./screener` (`screener.html`, `css/screener.css`, `js/screener-engine.js`, `js/screener.js`).
+- Daftar kurasi 80 emiten likuid di `data/idx-universe.json` (Core 40 / Likuid 40) + fitur **Cek 1 Ticker Bebas** (on-demand via `YAHOO_PROXY_URL`).
+- Snapshot `data/screener-idx.json` awalnya `pending` (tanpa harga palsu); dapat diisi via `node scripts/update-screener.mjs`, GitHub Actions `.github/workflows/update-screener.yml`, atau tombol **Scan Kurasi** di browser (+ **Export JSON** khusus Admin).
+- Tidak mengubah `admin/firestore.rules` maupun `worker/yahoo-proxy.js`.

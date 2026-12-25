@@ -1,0 +1,487 @@
+{
+  "schemaVersion": "1.0",
+  "note": "Daftar kurasi statis 80 emiten likuid BEI (Core 40 / Likuid 40) sebagai baseline MVP screener. Bukan konstituen resmi rebalance indeks BEI terbaru — silakan edit langsung bila perlu.",
+  "updatedAt": "2026-12-25",
+  "items": [
+    {
+      "ticker": "BBCA",
+      "name": "Bank Central Asia Tbk.",
+      "sector": "Keuangan",
+      "tier": "Core"
+    },
+    {
+      "ticker": "BBRI",
+      "name": "Bank Rakyat Indonesia (Persero) Tbk.",
+      "sector": "Keuangan",
+      "tier": "Core"
+    },
+    {
+      "ticker": "BMRI",
+      "name": "Bank Mandiri (Persero) Tbk.",
+      "sector": "Keuangan",
+      "tier": "Core"
+    },
+    {
+      "ticker": "BBNI",
+      "name": "Bank Negara Indonesia (Persero) Tbk.",
+      "sector": "Keuangan",
+      "tier": "Core"
+    },
+    {
+      "ticker": "BRIS",
+      "name": "Bank Syariah Indonesia Tbk.",
+      "sector": "Keuangan",
+      "tier": "Core"
+    },
+    {
+      "ticker": "BBTN",
+      "name": "Bank Tabungan Negara (Persero) Tbk.",
+      "sector": "Keuangan",
+      "tier": "Core"
+    },
+    {
+      "ticker": "ARTO",
+      "name": "Bank Jago Tbk.",
+      "sector": "Keuangan",
+      "tier": "Core"
+    },
+    {
+      "ticker": "BTPS",
+      "name": "Bank BTPN Syariah Tbk.",
+      "sector": "Keuangan",
+      "tier": "Likuid"
+    },
+    {
+      "ticker": "PNLF",
+      "name": "Panin Financial Tbk.",
+      "sector": "Keuangan",
+      "tier": "Likuid"
+    },
+    {
+      "ticker": "BFIN",
+      "name": "BFI Finance Indonesia Tbk.",
+      "sector": "Keuangan",
+      "tier": "Likuid"
+    },
+    {
+      "ticker": "BDMN",
+      "name": "Bank Danamon Indonesia Tbk.",
+      "sector": "Keuangan",
+      "tier": "Likuid"
+    },
+    {
+      "ticker": "ADRO",
+      "name": "Alamtri Resources Indonesia Tbk.",
+      "sector": "Energi",
+      "tier": "Core"
+    },
+    {
+      "ticker": "PTBA",
+      "name": "Bukit Asam Tbk.",
+      "sector": "Energi",
+      "tier": "Core"
+    },
+    {
+      "ticker": "ITMG",
+      "name": "Indo Tambangraya Megah Tbk.",
+      "sector": "Energi",
+      "tier": "Core"
+    },
+    {
+      "ticker": "HRUM",
+      "name": "Harum Energy Tbk.",
+      "sector": "Energi",
+      "tier": "Likuid"
+    },
+    {
+      "ticker": "MEDC",
+      "name": "Medco Energi Internasional Tbk.",
+      "sector": "Energi",
+      "tier": "Core"
+    },
+    {
+      "ticker": "PGAS",
+      "name": "Perusahaan Gas Negara Tbk.",
+      "sector": "Energi",
+      "tier": "Core"
+    },
+    {
+      "ticker": "AKRA",
+      "name": "AKR Corporindo Tbk.",
+      "sector": "Energi",
+      "tier": "Core"
+    },
+    {
+      "ticker": "ENRG",
+      "name": "Energi Mega Persada Tbk.",
+      "sector": "Energi",
+      "tier": "Likuid"
+    },
+    {
+      "ticker": "INDY",
+      "name": "Indika Energy Tbk.",
+      "sector": "Energi",
+      "tier": "Likuid"
+    },
+    {
+      "ticker": "BUMI",
+      "name": "Bumi Resources Tbk.",
+      "sector": "Energi",
+      "tier": "Likuid"
+    },
+    {
+      "ticker": "ADMR",
+      "name": "Adaro Minerals Indonesia Tbk.",
+      "sector": "Energi",
+      "tier": "Core"
+    },
+    {
+      "ticker": "ELSA",
+      "name": "Elnusa Tbk.",
+      "sector": "Energi",
+      "tier": "Likuid"
+    },
+    {
+      "ticker": "PGEO",
+      "name": "Pertamina Geothermal Energy Tbk.",
+      "sector": "Energi",
+      "tier": "Core"
+    },
+    {
+      "ticker": "ANTM",
+      "name": "Aneka Tambang Tbk.",
+      "sector": "Pertambangan",
+      "tier": "Core"
+    },
+    {
+      "ticker": "INCO",
+      "name": "Vale Indonesia Tbk.",
+      "sector": "Pertambangan",
+      "tier": "Core"
+    },
+    {
+      "ticker": "MDKA",
+      "name": "Merdeka Copper Gold Tbk.",
+      "sector": "Pertambangan",
+      "tier": "Core"
+    },
+    {
+      "ticker": "TINS",
+      "name": "Timah Tbk.",
+      "sector": "Pertambangan",
+      "tier": "Likuid"
+    },
+    {
+      "ticker": "MBMA",
+      "name": "Merdeka Battery Materials Tbk.",
+      "sector": "Pertambangan",
+      "tier": "Core"
+    },
+    {
+      "ticker": "NCKL",
+      "name": "Trimegah Bangun Persada Tbk.",
+      "sector": "Pertambangan",
+      "tier": "Likuid"
+    },
+    {
+      "ticker": "AMMN",
+      "name": "Amman Mineral Internasional Tbk.",
+      "sector": "Pertambangan",
+      "tier": "Core"
+    },
+    {
+      "ticker": "BRMS",
+      "name": "Bumi Resources Minerals Tbk.",
+      "sector": "Pertambangan",
+      "tier": "Core"
+    },
+    {
+      "ticker": "ARCI",
+      "name": "Archi Indonesia Tbk.",
+      "sector": "Pertambangan",
+      "tier": "Likuid"
+    },
+    {
+      "ticker": "UNTR",
+      "name": "United Tractors Tbk.",
+      "sector": "Pertambangan",
+      "tier": "Core"
+    },
+    {
+      "ticker": "TLKM",
+      "name": "Telkom Indonesia (Persero) Tbk.",
+      "sector": "Telko & Teknologi",
+      "tier": "Core"
+    },
+    {
+      "ticker": "ISAT",
+      "name": "Indosat Tbk.",
+      "sector": "Telko & Teknologi",
+      "tier": "Core"
+    },
+    {
+      "ticker": "EXCL",
+      "name": "XL Axiata Tbk.",
+      "sector": "Telko & Teknologi",
+      "tier": "Core"
+    },
+    {
+      "ticker": "TOWR",
+      "name": "Sarana Menara Nusantara Tbk.",
+      "sector": "Telko & Teknologi",
+      "tier": "Core"
+    },
+    {
+      "ticker": "TBIG",
+      "name": "Tower Bersama Infrastructure Tbk.",
+      "sector": "Telko & Teknologi",
+      "tier": "Likuid"
+    },
+    {
+      "ticker": "MTEL",
+      "name": "Dayamitra Telekomunikasi Tbk.",
+      "sector": "Telko & Teknologi",
+      "tier": "Core"
+    },
+    {
+      "ticker": "GOTO",
+      "name": "GoTo Gojek Tokopedia Tbk.",
+      "sector": "Telko & Teknologi",
+      "tier": "Core"
+    },
+    {
+      "ticker": "BUKA",
+      "name": "Bukalapak.com Tbk.",
+      "sector": "Telko & Teknologi",
+      "tier": "Likuid"
+    },
+    {
+      "ticker": "EMTK",
+      "name": "Elang Mahkota Teknologi Tbk.",
+      "sector": "Telko & Teknologi",
+      "tier": "Likuid"
+    },
+    {
+      "ticker": "ICBP",
+      "name": "Indofood CBP Sukses Makmur Tbk.",
+      "sector": "Konsumer & Ritel",
+      "tier": "Core"
+    },
+    {
+      "ticker": "INDF",
+      "name": "Indofood Sukses Makmur Tbk.",
+      "sector": "Konsumer & Ritel",
+      "tier": "Core"
+    },
+    {
+      "ticker": "UNVR",
+      "name": "Unilever Indonesia Tbk.",
+      "sector": "Konsumer & Ritel",
+      "tier": "Core"
+    },
+    {
+      "ticker": "KLBF",
+      "name": "Kalbe Farma Tbk.",
+      "sector": "Konsumer & Ritel",
+      "tier": "Core"
+    },
+    {
+      "ticker": "MYOR",
+      "name": "Mayora Indah Tbk.",
+      "sector": "Konsumer & Ritel",
+      "tier": "Likuid"
+    },
+    {
+      "ticker": "CMRY",
+      "name": "Cisarua Mountain Dairy Tbk.",
+      "sector": "Konsumer & Ritel",
+      "tier": "Likuid"
+    },
+    {
+      "ticker": "AMRT",
+      "name": "Sumber Alfaria Trijaya Tbk.",
+      "sector": "Konsumer & Ritel",
+      "tier": "Core"
+    },
+    {
+      "ticker": "ACES",
+      "name": "Aspirasi Hidup Indonesia Tbk.",
+      "sector": "Konsumer & Ritel",
+      "tier": "Core"
+    },
+    {
+      "ticker": "MAPI",
+      "name": "Mitra Adiperkasa Tbk.",
+      "sector": "Konsumer & Ritel",
+      "tier": "Core"
+    },
+    {
+      "ticker": "MAPA",
+      "name": "Map Aktif Adiperkasa Tbk.",
+      "sector": "Konsumer & Ritel",
+      "tier": "Likuid"
+    },
+    {
+      "ticker": "ERAA",
+      "name": "Erajaya Swasembada Tbk.",
+      "sector": "Konsumer & Ritel",
+      "tier": "Likuid"
+    },
+    {
+      "ticker": "SIDO",
+      "name": "Industri Jamu dan Farmasi Sido Muncul Tbk.",
+      "sector": "Konsumer & Ritel",
+      "tier": "Core"
+    },
+    {
+      "ticker": "ASII",
+      "name": "Astra International Tbk.",
+      "sector": "Industri & Dasar",
+      "tier": "Core"
+    },
+    {
+      "ticker": "BRPT",
+      "name": "Barito Pacific Tbk.",
+      "sector": "Industri & Dasar",
+      "tier": "Core"
+    },
+    {
+      "ticker": "TPIA",
+      "name": "Chandra Asri Pacific Tbk.",
+      "sector": "Industri & Dasar",
+      "tier": "Likuid"
+    },
+    {
+      "ticker": "INKP",
+      "name": "Indah Kiat Pulp & Paper Tbk.",
+      "sector": "Industri & Dasar",
+      "tier": "Core"
+    },
+    {
+      "ticker": "TKIM",
+      "name": "Pabrik Kertas Tjiwi Kimia Tbk.",
+      "sector": "Industri & Dasar",
+      "tier": "Likuid"
+    },
+    {
+      "ticker": "SMGR",
+      "name": "Semen Indonesia (Persero) Tbk.",
+      "sector": "Industri & Dasar",
+      "tier": "Likuid"
+    },
+    {
+      "ticker": "INTP",
+      "name": "Indocement Tunggal Prakarsa Tbk.",
+      "sector": "Industri & Dasar",
+      "tier": "Likuid"
+    },
+    {
+      "ticker": "AVIA",
+      "name": "Avia Avian Tbk.",
+      "sector": "Industri & Dasar",
+      "tier": "Likuid"
+    },
+    {
+      "ticker": "ESSA",
+      "name": "ESSA Industries Indonesia Tbk.",
+      "sector": "Industri & Dasar",
+      "tier": "Likuid"
+    },
+    {
+      "ticker": "SRTG",
+      "name": "Saratoga Investama Sedaya Tbk.",
+      "sector": "Industri & Dasar",
+      "tier": "Likuid"
+    },
+    {
+      "ticker": "BSDE",
+      "name": "Bumi Serpong Damai Tbk.",
+      "sector": "Properti & Infra",
+      "tier": "Likuid"
+    },
+    {
+      "ticker": "CTRA",
+      "name": "Ciputra Development Tbk.",
+      "sector": "Properti & Infra",
+      "tier": "Likuid"
+    },
+    {
+      "ticker": "PWON",
+      "name": "Pakuwon Jati Tbk.",
+      "sector": "Properti & Infra",
+      "tier": "Likuid"
+    },
+    {
+      "ticker": "SMRA",
+      "name": "Summarecon Agung Tbk.",
+      "sector": "Properti & Infra",
+      "tier": "Likuid"
+    },
+    {
+      "ticker": "PTPP",
+      "name": "PP (Persero) Tbk.",
+      "sector": "Properti & Infra",
+      "tier": "Likuid"
+    },
+    {
+      "ticker": "JSMR",
+      "name": "Jasa Marga (Persero) Tbk.",
+      "sector": "Properti & Infra",
+      "tier": "Likuid"
+    },
+    {
+      "ticker": "CPIN",
+      "name": "Charoen Pokphand Indonesia Tbk.",
+      "sector": "Agri & Unggas",
+      "tier": "Core"
+    },
+    {
+      "ticker": "JPFA",
+      "name": "Japfa Comfeed Indonesia Tbk.",
+      "sector": "Agri & Unggas",
+      "tier": "Likuid"
+    },
+    {
+      "ticker": "AALI",
+      "name": "Astra Agro Lestari Tbk.",
+      "sector": "Agri & Unggas",
+      "tier": "Likuid"
+    },
+    {
+      "ticker": "LSIP",
+      "name": "PP London Sumatra Indonesia Tbk.",
+      "sector": "Agri & Unggas",
+      "tier": "Likuid"
+    },
+    {
+      "ticker": "DSNG",
+      "name": "Dharma Satya Nusantara Tbk.",
+      "sector": "Agri & Unggas",
+      "tier": "Likuid"
+    },
+    {
+      "ticker": "TAPG",
+      "name": "Triputra Agro Persada Tbk.",
+      "sector": "Agri & Unggas",
+      "tier": "Likuid"
+    },
+    {
+      "ticker": "MIKA",
+      "name": "Mitra Keluarga Karyasehat Tbk.",
+      "sector": "Kesehatan & Media",
+      "tier": "Likuid"
+    },
+    {
+      "ticker": "HEAL",
+      "name": "Medikaloka Hermina Tbk.",
+      "sector": "Kesehatan & Media",
+      "tier": "Likuid"
+    },
+    {
+      "ticker": "SCMA",
+      "name": "Surya Citra Media Tbk.",
+      "sector": "Kesehatan & Media",
+      "tier": "Likuid"
+    }
+  ]
+}

@@ -1,6 +1,7 @@
 import { CONFIG } from './config.js';
 import { isYahooProxyConfigured, fetchYahooChart } from './api.js';
 import { initDisclaimer, isDisclaimerOpen, closeDisclaimerModal } from './disclaimer.js';
+import { initPWA } from './pwa.js';
 import {
   escapeHtml,
   parsePrice,
@@ -3085,6 +3086,11 @@ async function init() {
   applyAdminMode();
   bindEvents();
   initDisclaimer({ onModalChange: syncModalOpenClass, bindEscape: false });
+  initPWA({
+    showToast,
+    onModalChange: syncModalOpenClass,
+    onBannerChange: syncStickyOffset
+  });
   syncAdminUI();
   syncStickyOffset();
   renderView();

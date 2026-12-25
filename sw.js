@@ -1,13 +1,15 @@
-const CACHE_NAME = 'dti-shell-v1.3.0';
+const CACHE_NAME = 'dti-shell-v1.4.0';
 
 const CORE_ASSETS = [
   './',
   './kalkulator',
   './mappingidea',
+  './screener',
   './manifest.webmanifest',
   './css/styles.css',
   './css/calculator.css',
   './css/mapping-idea.css',
+  './css/screener.css',
   './js/config.js',
   './js/utils.js',
   './js/api.js',
@@ -18,7 +20,9 @@ const CORE_ASSETS = [
   './js/app.js',
   './js/calculator.js',
   './js/mapping-idea-firebase.js',
-  './js/mapping-idea.js'
+  './js/mapping-idea.js',
+  './js/screener-engine.js',
+  './js/screener.js'
 ];
 
 const OPTIONAL_ASSETS = [
@@ -26,7 +30,9 @@ const OPTIONAL_ASSETS = [
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-maskable-512.png',
-  './icons/apple-touch-icon.png'
+  './icons/apple-touch-icon.png',
+  './data/idx-universe.json',
+  './data/screener-idx.json'
 ];
 
 function fetchFresh(requestOrUrl, redirect = 'follow') {
@@ -77,7 +83,10 @@ self.addEventListener('install', (event) => {
           }
         })
       );
-    }).then(() => self.skipWaiting())
+    })
+    // Jangan panggil self.skipWaiting() otomatis agar PWA tidak restart/reload sendiri.
+    // Aktivasi menunggu user/admin menekan "Muat Ulang" (pesan SKIP_WAITING)
+    // atau saat semua tab aplikasi ditutup lalu dibuka kembali.
   );
 });
 
@@ -167,11 +176,16 @@ self.addEventListener('fetch', (event) => {
     const isMappingPage =
       normalizedPath.endsWith('/mappingidea') ||
       normalizedPath.endsWith('/mappingidea.html');
+    const isScreenerPage =
+      normalizedPath.endsWith('/screener') ||
+      normalizedPath.endsWith('/screener.html');
     const fallback = isCalcPage
       ? './kalkulator'
       : isMappingPage
         ? './mappingidea'
-        : './';
+        : isScreenerPage
+          ? './screener'
+          : './';
     event.respondWith(networkFirst(request, fallback));
     return;
   }

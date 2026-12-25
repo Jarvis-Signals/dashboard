@@ -1,8 +1,8 @@
 {
   "id": "./",
-  "name": "Daily Trading Ideas",
-  "short_name": "Trading Ideas",
-  "description": "Sinyal trading harian oleh Folk Trader — data harga & chart Yahoo Finance dengan tab Archived (Target Archived), tab Stoploss (Stoploss Hit), dan Winrate.",
+  "name": "Dashboard FTA",
+  "short_name": "Dashboard FTA",
+  "description": "Dashboard FTA — panel admin sinyal trading harian, Mapping Idea, status TP/SL, dan rekap oleh Folk Trader.",
   "lang": "id",
   "start_url": "./",
   "scope": "./",
@@ -39,6 +39,19 @@
       "short_name": "Kalkulator",
       "description": "Buka kalkulator P/L, Average Down, MM, TP, R/R, dan Dividen",
       "url": "./kalkulator",
+      "icons": [
+        {
+          "src": "./icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Screener Teknikal IDX",
+      "short_name": "Screener IDX",
+      "description": "Filter teknikal saham likuid IDX (MA, Oscillator, Pivot) & cek ticker bebas",
+      "url": "./screener",
       "icons": [
         {
           "src": "./icons/icon-192.png",
