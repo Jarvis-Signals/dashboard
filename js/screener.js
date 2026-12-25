@@ -243,7 +243,7 @@ function applyTheme(theme) {
   const t = theme === 'light' ? 'light' : 'dark';
   document.documentElement.setAttribute('data-theme', t);
   if (dom.themeColorMeta) {
-    dom.themeColorMeta.setAttribute('content', t === 'light' ? '#ffffff' : '#111827');
+    dom.themeColorMeta.setAttribute('content', t === 'light' ? '#ffffff' : '#12151b');
   }
   document.querySelector('meta[name="color-scheme"]')?.setAttribute('content', t);
   try {
@@ -873,7 +873,7 @@ function getChartThemeColors() {
   const isLight = document.documentElement.getAttribute('data-theme') === 'light';
   return isLight
     ? { bg: '#ffffff', text: '#334155', grid: 'rgba(15, 23, 42, 0.08)', border: 'rgba(15, 23, 42, 0.14)' }
-    : { bg: '#0b1220', text: '#94a3b8', grid: 'rgba(148, 163, 184, 0.10)', border: 'rgba(148, 163, 184, 0.18)' };
+    : { bg: '#101319', text: '#8a93a2', grid: 'rgba(138, 147, 162, 0.10)', border: 'rgba(138, 147, 162, 0.18)' };
 }
 
 function updateChartTheme() {
@@ -987,11 +987,11 @@ async function renderCandlestickChart(candles, isIntraday) {
     });
 
     candleSeries = chartInstance.addSeries(LWC.CandlestickSeries, {
-      upColor: '#10b981',
-      downColor: '#ef4444',
+      upColor: '#00c875',
+      downColor: '#f04444',
       borderVisible: false,
-      wickUpColor: '#10b981',
-      wickDownColor: '#ef4444'
+      wickUpColor: '#00c875',
+      wickDownColor: '#f04444'
     });
 
     volumeSeries = chartInstance.addSeries(LWC.HistogramSeries, {

@@ -588,7 +588,7 @@ function getCurrentTheme() {
 }
 
 function syncThemeColor(theme) {
-  dom.themeColorMeta?.setAttribute('content', theme === 'light' ? '#ffffff' : '#111827');
+  dom.themeColorMeta?.setAttribute('content', theme === 'light' ? '#ffffff' : '#12151b');
   document.querySelector('meta[name="color-scheme"]')?.setAttribute('content', theme === 'light' ? 'light' : 'dark');
 }
 
@@ -2758,10 +2758,10 @@ async function renderYahooChart() {
     }
 
     const isLight = getCurrentTheme() === 'light';
-    const textColor = isLight ? '#475569' : '#94a3b8';
-    const bgColor = isLight ? '#ffffff' : '#111827';
-    const gridColor = isLight ? '#e2e8f0' : '#1e293b';
-    const borderColor = isLight ? '#cbd5e1' : '#263248';
+    const textColor = isLight ? '#475569' : '#8a93a2';
+    const bgColor = isLight ? '#ffffff' : '#12151b';
+    const gridColor = isLight ? '#e2e8f0' : '#212631';
+    const borderColor = isLight ? '#cbd5e1' : '#262c38';
     const cur = displayQuote?.currency || chartData.quote?.currency || (symbol.endsWith('.JK') ? 'IDR' : '');
 
     dom.chartMount.innerHTML = '';
@@ -4005,19 +4005,19 @@ function getSignalCardThemeTokens() {
   };
   return {
     isLight,
-    outerBg: readVar('--bg-page', isLight ? '#f1f5f9' : '#0b0f19'),
-    bgWidget: readVar('--bg-widget', isLight ? '#ffffff' : '#111827'),
-    bgCard: readVar('--bg-card', isLight ? '#ffffff' : '#161f33'),
-    bgCardInner: readVar('--bg-card-inner', isLight ? '#f8fafc' : '#121a2b'),
-    bgHover: readVar('--bg-hover', isLight ? '#e2e8f0' : '#1e293b'),
-    border: readVar('--border', isLight ? '#e2e8f0' : '#263248'),
-    textMain: readVar('--text-main', isLight ? '#0f172a' : '#f1f5f9'),
-    textMuted: readVar('--text-muted', isLight ? '#64748b' : '#94a3b8'),
-    primary: readVar('--primary', isLight ? '#2563eb' : '#3b82f6'),
-    primarySoft: readVar('--primary-soft', isLight ? 'rgba(37, 99, 235, 0.12)' : 'rgba(59, 130, 246, 0.16)'),
-    success: readVar('--success', isLight ? '#059669' : '#10b981'),
+    outerBg: readVar('--bg-page', isLight ? '#f1f5f9' : '#0b0d10'),
+    bgWidget: readVar('--bg-widget', isLight ? '#ffffff' : '#12151b'),
+    bgCard: readVar('--bg-card', isLight ? '#ffffff' : '#181c24'),
+    bgCardInner: readVar('--bg-card-inner', isLight ? '#f8fafc' : '#141820'),
+    bgHover: readVar('--bg-hover', isLight ? '#e2e8f0' : '#212631'),
+    border: readVar('--border', isLight ? '#e2e8f0' : '#262c38'),
+    textMain: readVar('--text-main', isLight ? '#0f172a' : '#eceff4'),
+    textMuted: readVar('--text-muted', isLight ? '#64748b' : '#8a93a2'),
+    primary: readVar('--primary', isLight ? '#2563eb' : '#00ab6b'),
+    primarySoft: readVar('--primary-soft', isLight ? 'rgba(37, 99, 235, 0.12)' : 'rgba(0, 171, 107, 0.16)'),
+    success: readVar('--success', isLight ? '#059669' : '#00c875'),
     successSoft: readVar('--success-soft', isLight ? 'rgba(5, 150, 105, 0.12)' : 'rgba(16, 185, 129, 0.16)'),
-    danger: readVar('--danger', isLight ? '#dc2626' : '#ef4444'),
+    danger: readVar('--danger', isLight ? '#dc2626' : '#f04444'),
     dangerSoft: readVar('--danger-soft', isLight ? 'rgba(220, 38, 38, 0.12)' : 'rgba(239, 68, 68, 0.16)'),
     warning: readVar('--warning', isLight ? '#d97706' : '#f59e0b'),
     warningSoft: readVar('--warning-soft', isLight ? 'rgba(217, 119, 6, 0.12)' : 'rgba(245, 158, 11, 0.16)'),
@@ -4026,7 +4026,7 @@ function getSignalCardThemeTokens() {
     archivedBorder: isLight ? 'rgba(5, 150, 105, 0.45)' : 'rgba(16, 185, 129, 0.5)',
     slBorder: isLight ? 'rgba(220, 38, 38, 0.45)' : 'rgba(239, 68, 68, 0.5)',
     bepBorder: isLight ? 'rgba(217, 119, 6, 0.45)' : 'rgba(245, 158, 11, 0.5)',
-    primaryBorder: 'rgba(59, 130, 246, 0.42)',
+    primaryBorder: 'rgba(0, 171, 107, 0.42)',
     warningBorder: 'rgba(245, 158, 11, 0.35)'
   };
 }
@@ -5317,7 +5317,7 @@ function captureChartMountCanvasFallback(mountEl, bgColor) {
   out.height = Math.round(cssH * dpr);
   const ctx = out.getContext('2d');
   ctx.scale(dpr, dpr);
-  ctx.fillStyle = bgColor || '#111827';
+  ctx.fillStyle = bgColor || '#12151b';
   ctx.fillRect(0, 0, cssW, cssH);
 
   for (const c of canvases) {
@@ -5828,10 +5828,10 @@ async function captureChartShotForShare(snapshot, { showIndicators = true, visib
   }
 
   const isLight = getCurrentTheme() === 'light';
-  const textColor = isLight ? '#475569' : '#94a3b8';
-  const bgColor = isLight ? '#ffffff' : '#111827';
-  const gridColor = isLight ? '#e2e8f0' : '#1e293b';
-  const borderColor = isLight ? '#cbd5e1' : '#263248';
+  const textColor = isLight ? '#475569' : '#8a93a2';
+  const bgColor = isLight ? '#ffffff' : '#12151b';
+  const gridColor = isLight ? '#e2e8f0' : '#212631';
+  const borderColor = isLight ? '#cbd5e1' : '#262c38';
 
   const host = document.createElement('div');
   host.setAttribute('aria-hidden', 'true');
@@ -6108,7 +6108,7 @@ function openShareChartModal() {
   if (!dom.shareChartModal) return;
 
   const isLight = getCurrentTheme() === 'light';
-  const chartBg = isLight ? '#ffffff' : '#111827';
+  const chartBg = isLight ? '#ffffff' : '#12151b';
   const liveFallbackShot = captureLightweightChartCanvas(chart, dom.chartMount, chartBg);
   if (!liveFallbackShot) {
     showToast('Gagal mengambil tangkapan layar grafik');

@@ -6,13 +6,13 @@
 
 :root {
   --mi-sticky-top: 102px;
-  --mi-tv-chart-bg: #0b1220;
-  --mi-bull: #10b981;
-  --mi-bull-bg: rgba(16, 185, 129, 0.14);
-  --mi-bull-border: rgba(16, 185, 129, 0.34);
-  --mi-bear: #ef4444;
-  --mi-bear-bg: rgba(239, 68, 68, 0.14);
-  --mi-bear-border: rgba(239, 68, 68, 0.34);
+  --mi-tv-chart-bg: #101319;
+  --mi-bull: #00c875;
+  --mi-bull-bg: rgba(0, 200, 117, 0.14);
+  --mi-bull-border: rgba(0, 200, 117, 0.34);
+  --mi-bear: #f04444;
+  --mi-bear-bg: rgba(240, 68, 68, 0.14);
+  --mi-bear-border: rgba(240, 68, 68, 0.34);
   --mi-neut: #f59e0b;
   --mi-neut-bg: rgba(245, 158, 11, 0.14);
   --mi-neut-border: rgba(245, 158, 11, 0.34);
@@ -181,9 +181,9 @@
 
 .mi-chip.is-active {
   color: #ffffff;
-  background: var(--primary);
-  border-color: var(--primary);
-  box-shadow: 0 3px 10px rgba(59, 130, 246, 0.28);
+  background: var(--primary-btn);
+  border-color: var(--primary-btn);
+  box-shadow: 0 3px 10px rgba(0, 171, 107, 0.28);
 }
 
 .mi-chip--saved.is-active svg {
@@ -473,7 +473,7 @@
   background:
     linear-gradient(to right, rgba(148, 163, 184, 0.07) 1px, transparent 1px) 0 0 / 28px 28px,
     linear-gradient(to bottom, rgba(148, 163, 184, 0.07) 1px, transparent 1px) 0 0 / 28px 28px,
-    linear-gradient(145deg, #0f172a 0%, #162033 100%);
+    linear-gradient(145deg, #101319 0%, #181c24 100%);
 }
 
 [data-theme="light"] .mi-tv-placeholder {
@@ -1025,7 +1025,7 @@
   border-radius: 99px;
   color: var(--primary);
   background: var(--primary-soft);
-  border: 1px solid rgba(59, 130, 246, 0.28);
+  border: 1px solid rgba(0, 171, 107, 0.28);
 }
 
 .mi-detail-cat-label.is-idx {
@@ -2125,7 +2125,7 @@
   --mi-be: #38bdf8;
   --mi-be-bg: rgba(56, 189, 248, 0.14);
   --mi-be-border: rgba(56, 189, 248, 0.34);
-  --mi-inv: #94a3b8;
+  --mi-inv: #8a93a2;
   --mi-inv-bg: rgba(148, 163, 184, 0.14);
   --mi-inv-border: rgba(148, 163, 184, 0.32);
 }
@@ -2180,7 +2180,7 @@
   padding: 4px 9px;
   border-radius: 99px;
   background: var(--primary-soft);
-  border: 1px solid rgba(59, 130, 246, 0.34);
+  border: 1px solid rgba(0, 171, 107, 0.34);
   color: var(--primary);
   font-size: 0.71rem;
   font-weight: 800;
@@ -2256,7 +2256,7 @@
   width: 5px;
   height: 5px;
   border-radius: 99px;
-  background: #10b981;
+  background: #00c875;
   display: inline-block;
   margin-left: 1px;
   flex-shrink: 0;
@@ -2315,7 +2315,7 @@
   color: var(--text-muted);
 }
 
-.mi-status-badge.is-active { color: var(--primary); background: var(--primary-soft); border-color: rgba(59, 130, 246, 0.34); }
+.mi-status-badge.is-active { color: var(--primary); background: var(--primary-soft); border-color: rgba(0, 171, 107, 0.34); }
 .mi-status-badge.is-tp { color: var(--mi-bull); background: var(--mi-bull-bg); border-color: var(--mi-bull-border); }
 .mi-status-badge.is-sl { color: var(--mi-bear); background: var(--mi-bear-bg); border-color: var(--mi-bear-border); }
 .mi-status-badge.is-be { color: var(--mi-be); background: var(--mi-be-bg); border-color: var(--mi-be-border); }
@@ -2696,7 +2696,7 @@
   border-radius: 99px;
   color: var(--primary);
   background: var(--primary-soft);
-  border: 1px solid rgba(59, 130, 246, 0.3);
+  border: 1px solid rgba(0, 171, 107, 0.3);
 }
 
 .mi-subbox-desc {

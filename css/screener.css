@@ -39,7 +39,7 @@
   padding: 9px 13px;
   border-radius: var(--radius-md);
   background: var(--primary-soft);
-  border: 1px solid rgba(59, 130, 246, 0.28);
+  border: 1px solid rgba(0, 171, 107, 0.28);
   color: var(--text-main);
   font-size: 0.78rem;
   line-height: 1.4;
@@ -136,9 +136,9 @@
 }
 
 .sc-seg-btn.active {
-  background: var(--primary);
+  background: var(--primary-btn);
   color: #ffffff;
-  box-shadow: 0 2px 8px rgba(59, 130, 246, 0.35);
+  box-shadow: 0 2px 8px rgba(0, 171, 107, 0.32);
 }
 
 .sc-seg-btn--sm {
@@ -195,14 +195,14 @@
 }
 
 .sc-btn--primary {
-  background: var(--primary);
-  border-color: var(--primary);
+  background: var(--primary-btn);
+  border-color: var(--primary-btn);
   color: #ffffff;
 }
 
 .sc-btn--primary:hover {
-  background: #2563eb;
-  border-color: #2563eb;
+  background: var(--primary-btn-hover);
+  border-color: var(--primary-btn-hover);
 }
 
 .sc-btn--danger {
@@ -227,7 +227,7 @@
   padding: 12px 14px;
   border-radius: var(--radius-md);
   background: var(--bg-card);
-  border: 1px solid rgba(59, 130, 246, 0.35);
+  border: 1px solid rgba(0, 171, 107, 0.35);
 }
 
 .sc-progress-head {
@@ -261,7 +261,7 @@
 .sc-progress-fill {
   height: 100%;
   width: 0%;
-  background: linear-gradient(90deg, #3b82f6, #10b981);
+  background: linear-gradient(90deg, #008754, #00c875);
   border-radius: 999px;
   transition: width 0.2s ease;
 }
@@ -538,7 +538,7 @@
 
 .sc-tf-btn.active {
   background: var(--primary-soft);
-  border-color: rgba(59, 130, 246, 0.4);
+  border-color: rgba(0, 171, 107, 0.42);
   color: var(--primary);
 }
 
@@ -700,7 +700,7 @@
 }
 
 .sc-gauge-card.is-summary {
-  border-color: rgba(59, 130, 246, 0.35);
+  border-color: rgba(0, 171, 107, 0.35);
 }
 
 .sc-gauge-title {
@@ -954,7 +954,7 @@
 
 .sc-chip.active {
   background: var(--primary-soft);
-  border-color: rgba(59, 130, 246, 0.45);
+  border-color: rgba(0, 171, 107, 0.45);
   color: var(--primary);
 }
 
@@ -1101,7 +1101,7 @@
   height: 30px;
   border-radius: 8px;
   background: var(--primary-soft);
-  border: 1px solid rgba(59, 130, 246, 0.2);
+  border: 1px solid rgba(0, 171, 107, 0.22);
   color: var(--primary);
   display: grid;
   place-items: center;
@@ -1223,7 +1223,7 @@
   .sc-item-card:hover {
     transform: translateY(-2px);
     background: var(--bg-card);
-    border-color: rgba(59, 130, 246, 0.42);
+    border-color: rgba(0, 171, 107, 0.42);
     box-shadow: 0 12px 26px rgba(0, 0, 0, 0.24);
   }
   [data-theme="light"] .sc-item-card:hover {
@@ -1250,8 +1250,8 @@
 
 .sc-item-card.is-selected {
   border-color: var(--primary);
-  background: rgba(59, 130, 246, 0.08);
-  box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.28), 0 10px 24px rgba(59, 130, 246, 0.14);
+  background: rgba(0, 171, 107, 0.08);
+  box-shadow: 0 0 0 1px rgba(0, 171, 107, 0.30), 0 10px 24px rgba(0, 171, 107, 0.14);
 }
 
 [data-theme="light"] .sc-item-card.is-selected {

@@ -2,23 +2,25 @@
    Design Tokens (Dark Default & Light Theme)
    ======================================================== */
 :root {
-  --bg-page: #0b0f19;
-  --bg-widget: #111827;
-  --bg-card: #161f33;
-  --bg-card-inner: #121a2b;
-  --bg-hover: #1e293b;
-  --border: #263248;
-  --text-main: #f1f5f9;
-  --text-muted: #94a3b8;
-  --primary: #3b82f6;
-  --primary-soft: rgba(59, 130, 246, 0.16);
-  --success: #10b981;
-  --success-soft: rgba(16, 185, 129, 0.16);
-  --danger: #ef4444;
-  --danger-soft: rgba(239, 68, 68, 0.16);
+  --bg-page: #0b0d10;
+  --bg-widget: #12151b;
+  --bg-card: #181c24;
+  --bg-card-inner: #141820;
+  --bg-hover: #212631;
+  --border: #262c38;
+  --text-main: #eceff4;
+  --text-muted: #8a93a2;
+  --primary: #00ab6b;
+  --primary-soft: rgba(0, 171, 107, 0.16);
+  --primary-btn: #008754;
+  --primary-btn-hover: #007346;
+  --success: #00c875;
+  --success-soft: rgba(0, 200, 117, 0.15);
+  --danger: #f04444;
+  --danger-soft: rgba(240, 68, 68, 0.15);
   --warning: #f59e0b;
   --warning-soft: rgba(245, 158, 11, 0.16);
-  --shadow: 0 20px 45px rgba(0, 0, 0, 0.45);
+  --shadow: 0 20px 45px rgba(0, 0, 0, 0.55);
   --radius-lg: 14px;
   --radius-md: 10px;
   --radius-sm: 6px;
@@ -35,6 +37,8 @@
   --text-muted: #64748b;
   --primary: #2563eb;
   --primary-soft: rgba(37, 99, 235, 0.12);
+  --primary-btn: #2563eb;
+  --primary-btn-hover: #1d4ed8;
   --success: #059669;
   --success-soft: rgba(5, 150, 105, 0.12);
   --danger: #dc2626;
@@ -329,7 +333,7 @@ textarea:focus-visible {
 .update-btn {
   border: none;
   border-radius: var(--radius-sm);
-  background: var(--primary);
+  background: var(--primary-btn);
   color: #ffffff;
   font-size: 0.72rem;
   font-weight: 600;
@@ -1427,8 +1431,8 @@ textarea:focus-visible {
   left: 50%;
   transform: translateX(-50%) translateY(16px);
   max-width: calc(100vw - 32px);
-  background: #0f172a;
-  color: #f8fafc;
+  background: #181c24;
+  color: #eceff4;
   border: 1px solid var(--border);
   padding: 9px 16px;
   border-radius: 99px;
@@ -2617,17 +2621,17 @@ button.winrate-stat {
   --extra-accent-border: rgba(16, 185, 129, 0.42);
   --extra-accent-ring: rgba(16, 185, 129, 0.25);
   --extra-section-bg: rgba(16, 185, 129, 0.04);
-  --extra-card-bg: #161f33;
-  --extra-card-border: #2c3a54;
-  --extra-head-text: #cbd5e1;
-  --extra-label-text: #a8b8cf;
-  --extra-input-bg: #0b1220;
-  --extra-input-border: #566e94;
-  --extra-input-border-hover: #738cb3;
-  --extra-placeholder: #7d91ad;
-  --extra-remove-bg: #121a2b;
-  --extra-remove-text: #cbd5e1;
-  --extra-remove-border: #566e94;
+  --extra-card-bg: #181c24;
+  --extra-card-border: #2c3340;
+  --extra-head-text: #d6dce6;
+  --extra-label-text: #a1a9b8;
+  --extra-input-bg: #101319;
+  --extra-input-border: #3d4656;
+  --extra-input-border-hover: #5b667a;
+  --extra-placeholder: #6c7584;
+  --extra-remove-bg: #141820;
+  --extra-remove-text: #d6dce6;
+  --extra-remove-border: #3d4656;
   --extra-remove-hover-text: #fca5a5;
   --extra-remove-hover-bg: rgba(239, 68, 68, 0.18);
   --extra-remove-hover-border: #ef4444;
@@ -3221,7 +3225,7 @@ button.winrate-stat {
 
 .perf-chip.is-active {
   background: var(--primary-soft);
-  border-color: rgba(59, 130, 246, 0.4);
+  border-color: rgba(0, 171, 107, 0.42);
   color: var(--primary);
 }
 
@@ -3646,8 +3650,8 @@ button.winrate-stat {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(11, 15, 25, 0.58);
-  color: #f1f5f9;
+  background: rgba(11, 13, 16, 0.65);
+  color: #eceff4;
   font-size: 0.78rem;
   font-weight: 600;
   backdrop-filter: blur(2px);
@@ -3785,8 +3789,8 @@ button.winrate-stat {
 }
 
 .sharechart-btn--primary {
-  border: 1px solid var(--primary);
-  background: var(--primary);
+  border: 1px solid var(--primary-btn);
+  background: var(--primary-btn);
   color: #ffffff;
 }
 
@@ -4023,8 +4027,8 @@ button.winrate-stat {
 
 .fb-btn--primary {
   width: 100%;
-  background: var(--primary);
-  border-color: var(--primary);
+  background: var(--primary-btn);
+  border-color: var(--primary-btn);
   color: #ffffff;
 }
 
@@ -4318,29 +4322,31 @@ button.winrate-stat {
    (Dark Default & Light Theme) — v32.10
    ======================================================== */
 :root {
-  --bg-page: #090e1a;
-  --bg-widget: #111827;
-  --bg-card: #162033;
-  --bg-card-inner: #0f172a;
-  --bg-hover: #1e2c44;
-  --border: #243249;
-  --border-strong: #3b4f70;
-  --text-main: #f3f6fb;
-  --text-muted: #98abc4;
-  --primary: #3b82f6;
-  --primary-soft: rgba(59, 130, 246, 0.16);
-  --success: #10b981;
-  --success-soft: rgba(16, 185, 129, 0.16);
-  --danger: #ef4444;
-  --danger-soft: rgba(239, 68, 68, 0.16);
+  --bg-page: #0b0d10;
+  --bg-widget: #12151b;
+  --bg-card: #181c24;
+  --bg-card-inner: #141820;
+  --bg-hover: #212631;
+  --border: #262c38;
+  --border-strong: #363e4d;
+  --text-main: #eceff4;
+  --text-muted: #8a93a2;
+  --primary: #00ab6b;
+  --primary-soft: rgba(0, 171, 107, 0.16);
+  --primary-btn: #008754;
+  --primary-btn-hover: #007346;
+  --success: #00c875;
+  --success-soft: rgba(0, 200, 117, 0.15);
+  --danger: #f04444;
+  --danger-soft: rgba(240, 68, 68, 0.15);
   --warning: #f59e0b;
   --warning-soft: rgba(245, 158, 11, 0.16);
 
-  --input-bg: #0b1220;
-  --input-border: #566e94;
-  --input-border-hover: #7b96bf;
-  --input-placeholder: #7e93b0;
-  --focus-ring: rgba(59, 130, 246, 0.30);
+  --input-bg: #101319;
+  --input-border: #3d4656;
+  --input-border-hover: #5b667a;
+  --input-placeholder: #6c7584;
+  --focus-ring: rgba(0, 171, 107, 0.30);
 
   --card-shadow: 0 2px 10px rgba(0, 0, 0, 0.22);
   --card-shadow-hover: 0 10px 26px rgba(0, 0, 0, 0.34);
@@ -4362,6 +4368,8 @@ button.winrate-stat {
   --text-muted: #52647c;
   --primary: #2563eb;
   --primary-soft: rgba(37, 99, 235, 0.12);
+  --primary-btn: #2563eb;
+  --primary-btn-hover: #1d4ed8;
   --success: #059669;
   --success-soft: rgba(5, 150, 105, 0.12);
   --danger: #dc2626;
@@ -4405,7 +4413,7 @@ button.winrate-stat {
 }
 
 .icon-btn--install {
-  border-color: rgba(59, 130, 246, 0.30);
+  border-color: rgba(0, 171, 107, 0.32);
 }
 
 .icon-btn--fb {
@@ -4522,7 +4530,7 @@ button.winrate-stat {
 }
 
 .badge-primary {
-  border-color: rgba(59, 130, 246, 0.28);
+  border-color: rgba(0, 171, 107, 0.30);
 }
 
 .badge-warning {
@@ -4755,11 +4763,11 @@ button.winrate-stat {
 }
 
 .fb-btn--primary {
-  background: var(--primary);
-  border-color: var(--primary);
+  background: var(--primary-btn);
+  border-color: var(--primary-btn);
   border-radius: var(--radius-sm);
   color: #ffffff;
-  box-shadow: 0 2px 8px rgba(59, 130, 246, 0.25);
+  box-shadow: 0 2px 8px rgba(0, 171, 107, 0.25);
 }
 
 .fb-btn--danger,
@@ -4865,24 +4873,24 @@ button.winrate-stat {
   --perf-signal: #f59e0b;
   --perf-signal-soft: rgba(245, 158, 11, 0.14);
   --perf-signal-border: rgba(245, 158, 11, 0.34);
-  --perf-ihsg: #94a3b8;
-  --perf-ihsg-soft: rgba(148, 163, 184, 0.13);
-  --perf-ihsg-border: rgba(148, 163, 184, 0.32);
-  --perf-canvas-bg: #0c1424;
-  --perf-track-bg: #0b1220;
-  --perf-track-border: #25344d;
-  --perf-card-bg: linear-gradient(180deg, #162033 0%, #111a2c 100%);
-  --perf-card-shadow: 0 8px 28px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.05);
-  --perf-tip-bg: rgba(11, 18, 32, 0.94);
-  --perf-tip-border: rgba(148, 163, 184, 0.28);
-  --perf-grid-stroke: rgba(148, 163, 184, 0.15);
-  --perf-zero-stroke: rgba(148, 163, 184, 0.48);
-  --perf-mode-active-bg: #1f2f4a;
-  --perf-mode-active-color: #f3f6fb;
-  --perf-mode-active-shadow: 0 1px 4px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  --perf-range-active-bg: #2563eb;
+  --perf-ihsg: #8a93a2;
+  --perf-ihsg-soft: rgba(138, 147, 162, 0.13);
+  --perf-ihsg-border: rgba(138, 147, 162, 0.32);
+  --perf-canvas-bg: #101319;
+  --perf-track-bg: #0e1116;
+  --perf-track-border: #262c38;
+  --perf-card-bg: linear-gradient(180deg, #181c24 0%, #141820 100%);
+  --perf-card-shadow: 0 8px 28px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --perf-tip-bg: rgba(18, 21, 27, 0.96);
+  --perf-tip-border: rgba(138, 147, 162, 0.28);
+  --perf-grid-stroke: rgba(138, 147, 162, 0.14);
+  --perf-zero-stroke: rgba(138, 147, 162, 0.44);
+  --perf-mode-active-bg: #262c38;
+  --perf-mode-active-color: #eceff4;
+  --perf-mode-active-shadow: 0 1px 4px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --perf-range-active-bg: #008754;
   --perf-range-active-color: #ffffff;
-  --perf-range-active-shadow: 0 2px 10px rgba(37, 99, 235, 0.44);
+  --perf-range-active-shadow: 0 2px 10px rgba(0, 171, 107, 0.36);
 }
 
 [data-theme="light"] {
@@ -5250,7 +5258,7 @@ button.winrate-stat {
 
 .perf-floating-chip.is-active {
   background: var(--primary-soft);
-  border-color: rgba(59, 130, 246, 0.38);
+  border-color: rgba(0, 171, 107, 0.40);
   color: var(--primary);
 }
 
@@ -5593,11 +5601,11 @@ button.winrate-stat {
    ======================================================== */
 :root {
   --wr-win-text: #34d399;
-  --wr-win-val: #10b981;
-  --wr-win-border: rgba(16, 185, 129, 0.34);
+  --wr-win-val: #00c875;
+  --wr-win-border: rgba(0, 200, 117, 0.34);
   --wr-loss-text: #f87171;
-  --wr-loss-val: #ef4444;
-  --wr-loss-border: rgba(239, 68, 68, 0.34);
+  --wr-loss-val: #f04444;
+  --wr-loss-border: rgba(240, 68, 68, 0.34);
   --wr-active-text: #60a5fa;
   --wr-active-val: #3b82f6;
   --wr-active-border: rgba(59, 130, 246, 0.38);
@@ -5612,7 +5620,7 @@ button.winrate-stat {
   --wr-scope-watch-border: rgba(245, 158, 11, 0.34);
   --wr-scope-watch-color: #fbbf24;
   --wr-stat-bg: var(--bg-card-inner);
-  --wr-bar-tp: linear-gradient(90deg, #059669 0%, #34d399 100%);
+  --wr-bar-tp: linear-gradient(90deg, #008754 0%, #00c875 100%);
   --wr-bar-bep: linear-gradient(90deg, #d97706 0%, #fbbf24 100%);
   --wr-bar-sl: linear-gradient(90deg, #dc2626 0%, #f87171 100%);
 }
@@ -6125,8 +6133,8 @@ button.winrate-stat:focus-visible {
   justify-content: center;
   flex-shrink: 0;
   color: var(--primary);
-  background: rgba(59, 130, 246, 0.14);
-  border: 1px solid rgba(59, 130, 246, 0.28);
+  background: rgba(0, 171, 107, 0.14);
+  border: 1px solid rgba(0, 171, 107, 0.28);
 }
 
 .fb-modal-title-meta {
@@ -6307,7 +6315,7 @@ button.winrate-stat:focus-visible {
 }
 
 .fb-modal .fb-btn--primary {
-  box-shadow: 0 3px 10px rgba(59, 130, 246, 0.28);
+  box-shadow: 0 3px 10px rgba(0, 171, 107, 0.28);
 }
 
 .fb-modal .fb-actions-footer {
@@ -6750,7 +6758,7 @@ button.winrate-stat:focus-visible {
   padding: 2px 7px;
   border-radius: 6px;
   background: var(--primary-soft);
-  border: 1px solid rgba(59, 130, 246, 0.25);
+  border: 1px solid rgba(0, 171, 107, 0.28);
   white-space: nowrap;
   cursor: pointer;
   transition: filter 0.15s ease, border-color 0.15s ease;
@@ -6922,7 +6930,7 @@ button.winrate-stat:focus-visible {
 .portfolio-heat-btn.is-active {
   color: var(--primary);
   background: var(--primary-soft);
-  border-color: rgba(59, 130, 246, 0.4);
+  border-color: rgba(0, 171, 107, 0.42);
 }
 
 .portfolio-heat-btn:disabled {
@@ -7002,7 +7010,7 @@ button.winrate-stat:focus-visible {
 .portfolio-heat-preset.is-active {
   color: var(--primary);
   background: var(--primary-soft);
-  border-color: rgba(59, 130, 246, 0.42);
+  border-color: rgba(0, 171, 107, 0.42);
 }
 
 .portfolio-heat-settings-actions {
@@ -7043,8 +7051,8 @@ button.winrate-stat:focus-visible {
 }
 
 .portfolio-heat-settings-btn.is-primary {
-  background: var(--primary);
-  border-color: var(--primary);
+  background: var(--primary-btn);
+  border-color: var(--primary-btn);
   color: #ffffff;
 }
 
@@ -7305,7 +7313,7 @@ button.winrate-stat:focus-visible {
 }
 
 .monthly-bar-btn.is-active {
-  background: rgba(59, 130, 246, 0.12);
+  background: rgba(0, 171, 107, 0.14);
   border-color: var(--primary);
 }
 
@@ -7476,7 +7484,7 @@ button.winrate-stat:focus-visible {
   font-weight: 700;
   color: var(--primary);
   background: var(--primary-soft);
-  border: 1px solid rgba(59, 130, 246, 0.35);
+  border: 1px solid rgba(0, 171, 107, 0.35);
   white-space: nowrap;
   cursor: help;
 }
@@ -7648,7 +7656,7 @@ button.winrate-stat:focus-visible {
 
 .status-lock-switch:checked::after {
   transform: translateX(18px);
-  background: #0b0f19;
+  background: #0b0d10;
 }
 
 .status-lock-switch:focus-visible {
@@ -7703,7 +7711,7 @@ button.winrate-stat:focus-visible {
 
 .auto-bep-switch:checked::after {
   transform: translateX(18px);
-  background: #0b0f19;
+  background: #0b0d10;
 }
 
 .auto-bep-switch:disabled {
@@ -8024,7 +8032,7 @@ button.winrate-stat:focus-visible {
   font-variant-numeric: tabular-nums;
   color: var(--primary);
   background: var(--primary-soft);
-  border: 1px solid rgba(59, 130, 246, 0.25);
+  border: 1px solid rgba(0, 171, 107, 0.28);
 }
 
 .idx-schedule-section {
@@ -8245,7 +8253,7 @@ html.admin-gate-checking body::before {
   margin-left: -14px;
   border-radius: 50%;
   border: 2.5px solid rgba(148, 163, 184, 0.28);
-  border-top-color: var(--primary, #3b82f6);
+  border-top-color: var(--primary, #00ab6b);
   animation: adminGateSpin 0.75s linear infinite;
   z-index: 140;
   pointer-events: none;
@@ -8491,7 +8499,7 @@ html.admin-gate-locked #scCloseAuthBtn {
 }
 
 .tv-auth-alert.is-info {
-  border-color: rgba(59, 130, 246, 0.35);
+  border-color: rgba(0, 171, 107, 0.35);
   background: var(--primary-soft);
   color: #93c5fd;
 }
@@ -9102,7 +9110,7 @@ html.admin-gate-locked #scCloseAuthBtn {
   height: 3px;
   width: 100%;
   flex-shrink: 0;
-  background: linear-gradient(90deg, rgba(245, 158, 11, 0.25), var(--warning), rgba(59, 130, 246, 0.75));
+  background: linear-gradient(90deg, rgba(245, 158, 11, 0.25), var(--warning), rgba(0, 171, 107, 0.75));
 }
 
 .disclaimer-header {
@@ -9307,7 +9315,7 @@ html.admin-gate-locked #scCloseAuthBtn {
   min-height: 40px;
   border: none;
   border-radius: 10px;
-  background: var(--primary);
+  background: var(--primary-btn);
   color: #ffffff;
   font-family: inherit;
   font-size: 0.85rem;

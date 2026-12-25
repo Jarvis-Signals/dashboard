@@ -964,7 +964,7 @@ export function parseYahooChartResponse(json, interval = '1d', requestedRange = 
   const volume = sortedEntries.map((item) => ({
     time: item.time,
     value: item.volume,
-    color: item.close >= item.open ? 'rgba(16, 185, 129, 0.45)' : 'rgba(239, 68, 68, 0.45)'
+    color: item.close >= item.open ? 'rgba(0, 200, 117, 0.45)' : 'rgba(240, 68, 68, 0.45)'
   }));
 
   for (const item of sortedEntries) {
@@ -3480,7 +3480,7 @@ export function buildDemoChartData(symbol, entryNum, tpNum, slNum, demoQuote, ra
   const volume = series.map((s) => ({
     time: s.time,
     value: s.volume,
-    color: s.close >= s.open ? 'rgba(16, 185, 129, 0.45)' : 'rgba(239, 68, 68, 0.45)'
+    color: s.close >= s.open ? 'rgba(0, 200, 117, 0.45)' : 'rgba(240, 68, 68, 0.45)'
   }));
 
   const prevClose = Number.isFinite(demoQuote?.previousClose)

@@ -415,7 +415,7 @@ function applyTheme(theme) {
     // Abaikan
   }
   if (dom.themeColorMeta) {
-    dom.themeColorMeta.setAttribute('content', t === 'light' ? '#ffffff' : '#111827');
+    dom.themeColorMeta.setAttribute('content', t === 'light' ? '#ffffff' : '#12151b');
   }
   document.querySelector('meta[name="color-scheme"]')?.setAttribute('content', t);
 }
@@ -572,7 +572,7 @@ function renderSymbolBadgeHtml(item, sizeClass = '') {
 
 function renderChartPlaceholderHtml(item, extraClass = '') {
   const bm = getBiasMeta(item?.bias);
-  const stroke = bm.key === 'bull' ? '#10b981' : bm.key === 'bear' ? '#ef4444' : '#f59e0b';
+  const stroke = bm.key === 'bull' ? '#00c875' : bm.key === 'bear' ? '#f04444' : '#f59e0b';
   const fillId = `miGrad_${bm.key}`;
   const pathD = bm.key === 'bull'
     ? 'M0,155 L42,140 L84,148 L130,118 L178,124 L228,90 L276,98 L330,62 L380,48 L400,40'

@@ -58,7 +58,7 @@
   font-weight: 700;
   letter-spacing: -0.025em;
   line-height: 1.15;
-  background: linear-gradient(90deg, #60a5fa 0%, #22d3ee 100%);
+  background: linear-gradient(90deg, #00c875 0%, #22d3ee 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
@@ -85,7 +85,7 @@
   font-weight: 600;
   color: var(--primary);
   background: var(--primary-soft);
-  border: 1px solid rgba(59, 130, 246, 0.25);
+  border: 1px solid rgba(0, 171, 107, 0.28);
   padding: 4px 10px;
   border-radius: 99px;
   white-space: nowrap;
@@ -99,7 +99,7 @@
   gap: 10px;
   padding: 10px 12px;
   border-radius: var(--radius-md);
-  border: 1px solid rgba(59, 130, 246, 0.35);
+  border: 1px solid rgba(0, 171, 107, 0.35);
   background: var(--primary-soft);
   color: var(--text-main);
   font-size: 0.78rem;
@@ -591,7 +591,7 @@
 }
 
 .calc-hero-result.is-primary {
-  border-color: rgba(59, 130, 246, 0.35);
+  border-color: rgba(0, 171, 107, 0.35);
   background: var(--primary-soft);
 }
 
@@ -692,7 +692,7 @@
 }
 
 .calc-callout--info {
-  border-color: rgba(59, 130, 246, 0.3);
+  border-color: rgba(0, 171, 107, 0.32);
   background: var(--primary-soft);
   color: var(--text-main);
 }
@@ -935,7 +935,7 @@
 }
 
 .prefill-tp-chip {
-  border: 1px solid rgba(59, 130, 246, 0.45);
+  border: 1px solid rgba(0, 171, 107, 0.45);
   background: var(--bg-card);
   color: var(--primary);
   font-size: 0.68rem;

@@ -170,7 +170,7 @@
       }
       document.documentElement.setAttribute('data-theme', next);
       const meta = document.getElementById('themeColorMeta');
-      if (meta) meta.setAttribute('content', next === 'light' ? '#ffffff' : '#111827');
+      if (meta) meta.setAttribute('content', next === 'light' ? '#ffffff' : '#12151b');
       document.querySelector('meta[name="color-scheme"]')?.setAttribute('content', next);
       return next;
     }
