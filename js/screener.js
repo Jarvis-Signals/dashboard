@@ -243,8 +243,9 @@ function applyTheme(theme) {
   const t = theme === 'light' ? 'light' : 'dark';
   document.documentElement.setAttribute('data-theme', t);
   if (dom.themeColorMeta) {
-    dom.themeColorMeta.setAttribute('content', t === 'light' ? '#f8fafc' : '#111827');
+    dom.themeColorMeta.setAttribute('content', t === 'light' ? '#ffffff' : '#111827');
   }
+  document.querySelector('meta[name="color-scheme"]')?.setAttribute('content', t);
   try {
     localStorage.setItem(THEME_KEY, t);
   } catch {}

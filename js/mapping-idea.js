@@ -417,6 +417,7 @@ function applyTheme(theme) {
   if (dom.themeColorMeta) {
     dom.themeColorMeta.setAttribute('content', t === 'light' ? '#ffffff' : '#111827');
   }
+  document.querySelector('meta[name="color-scheme"]')?.setAttribute('content', t);
 }
 
 function syncStickyOffset() {

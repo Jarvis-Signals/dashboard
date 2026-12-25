@@ -6,6 +6,30 @@
   <meta name="description" content="Stock Screener Teknikal IDX oleh Folk Trader — ringkasan sinyal Moving Averages, Oscillators, Pivot Points, volume spike, breakout, dan chart candlestick interaktif." />
   <meta name="theme-color" content="#111827" id="themeColorMeta" />
   <meta name="color-scheme" content="dark light" />
+  <script>
+    (function () {
+      var theme = 'dark';
+      try {
+        if (localStorage.getItem('dti_theme') === 'light') theme = 'light';
+      } catch (e) {}
+      var root = document.documentElement;
+      root.setAttribute('data-theme', theme);
+      var themeMeta = document.getElementById('themeColorMeta');
+      if (themeMeta) {
+        themeMeta.setAttribute('content', theme === 'light' ? '#ffffff' : '#111827');
+      }
+      var schemeMeta = document.querySelector('meta[name="color-scheme"]');
+      if (schemeMeta) schemeMeta.setAttribute('content', theme);
+    })();
+  </script>
+  <style>
+    html[data-theme="dark"] { background-color: #111827; color-scheme: dark; }
+    html[data-theme="light"] { background-color: #ffffff; color-scheme: light; }
+    @media (min-width: 640px) {
+      html[data-theme="dark"] { background-color: #090e1a; }
+      html[data-theme="light"] { background-color: #eef2f7; }
+    }
+  </style>
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />

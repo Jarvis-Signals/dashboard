@@ -60,6 +60,23 @@ html {
   scroll-behavior: smooth;
 }
 
+html[data-theme="dark"] {
+  color-scheme: dark;
+  background: var(--bg-widget);
+}
+
+html[data-theme="light"] {
+  color-scheme: light;
+  background: var(--bg-widget);
+}
+
+@media (min-width: 640px) {
+  html[data-theme="dark"],
+  html[data-theme="light"] {
+    background: var(--bg-page);
+  }
+}
+
 body {
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif;
   background: var(--bg-widget);

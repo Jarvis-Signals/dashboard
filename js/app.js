@@ -589,6 +589,7 @@ function getCurrentTheme() {
 
 function syncThemeColor(theme) {
   dom.themeColorMeta?.setAttribute('content', theme === 'light' ? '#ffffff' : '#111827');
+  document.querySelector('meta[name="color-scheme"]')?.setAttribute('content', theme === 'light' ? 'light' : 'dark');
 }
 
 function initTheme() {
