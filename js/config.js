@@ -80,7 +80,7 @@ export const CONFIG = {
   // Catatan keamanan: karena aplikasi ini web statis, nilai di sini terlihat di source code klien.
   // Format key: huruf kecil tanpa spasi (case-insensitive saat dicocokkan).
   ADMIN_USERNAME_ALIASES: {
-    // 'admin': 'email-admin-anda@domain.com'
+    'admin': 'jarvisfm.fund.id@domain.com'
   },
   // Khusus build user (ADMIN_MODE: false): izinkan tambah/edit/hapus sinyal pribadi di localStorage
   ALLOW_USER_LOCAL_CUSTOM_SIGNALS: false
