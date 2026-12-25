@@ -1,4 +1,4 @@
-# Daily Trading Ideas — Folk Trader v1.2.0 (Firebase Edition — ADMIN)
+# Daily Trading Ideas — Folk Trader v1.3.0 (Firebase Edition — ADMIN)
 
 Konfigurasi **Cloud Firestore + Firebase Auth** sudah terhubung ke project **`dti-folk-trader-72ee9`**.
 
@@ -10,8 +10,14 @@ Konfigurasi **Cloud Firestore + Firebase Auth** sudah terhubung ke project **`dt
 - `ADMIN_MODE`: `true`
 - `SHEET_WEBAPP_URL`: `dipertahankan sementara untuk migrasi`
 - `SHEET_ID`: `dipertahankan sementara untuk migrasi`
-- Versi aplikasi: `CONFIG.APP_VERSION = '1.2.0'`
-- Service Worker cache: `'dti-shell-v1.2.0'` (dengan `'./js/firebase-client.js'` di `CORE_ASSETS`)
+- Versi aplikasi: `CONFIG.APP_VERSION = '1.3.0'`
+- Service Worker cache: `'dti-shell-v1.3.0'` (dengan `'./js/firebase-client.js'` di `CORE_ASSETS`)
+
+
+## Pembaruan v1.3.0 (Mapping Idea TP/SL + Auto-Cek Per Ide)
+- Penambahan status hasil (`Active`, `Target Hit`, `Stoploss Hit`, `BE`, `Invalid`), filter status, ringkasan Winrate TP/SL, dan node riwayat hasil di halaman detail Mapping Idea.
+- Khusus Admin: update status manual (modal cepat & composer), toggle `Auto-Cek TP/SL` per ide (default `OFF`), saklar global jeda auto-cek, dan banner konfirmasi saat Admin membuka halaman via `YAHOO_PROXY_URL`.
+- Tidak memerlukan perubahan `firestore.rules` maupun `worker/yahoo-proxy.js`.
 
 ## Checklist Sebelum Deploy
 1. Pastikan **Cloud Firestore** sudah dibuat di lokasi `asia-southeast2` (Jakarta) atau `asia-southeast1` (Singapore).

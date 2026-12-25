@@ -1,4 +1,5 @@
 import { CONFIG } from './config.js';
+import { isYahooProxyConfigured, fetchYahooChart } from './api.js';
 import { initDisclaimer, isDisclaimerOpen, closeDisclaimerModal } from './disclaimer.js';
 import {
   escapeHtml,
@@ -18,6 +19,7 @@ import {
   subscribeGlobalIdeas,
   createGlobalIdea,
   updateGlobalIdea,
+  updateGlobalIdeaOutcome,
   deleteGlobalIdea
 } from './mapping-idea-firebase.js';
 
@@ -25,6 +27,169 @@ const THEME_KEY = 'dti_theme';
 const BOOKMARKS_KEY = 'dti_mi_bookmarks';
 const VALID_CATEGORIES = new Set(['All', 'IDX', 'Crypto', 'Forex', 'Komoditas', 'Saved']);
 const VALID_BIASES = new Set(['All', 'Bullish', 'Bearish', 'Neutral']);
+const VALID_STATUSES = new Set(['All', 'Active', 'Target Hit', 'Stoploss Hit', 'BE', 'Invalid']);
+const IDEA_STATUS_LIST = ['Active', 'Target Hit', 'Stoploss Hit', 'BE', 'Invalid'];
+const YAHOO_SYMBOL_REGEX = /^[A-Z0-9^._=-]{1,20}$/;
+
+function normalizeIdeaStatus(raw) {
+  const s = String(raw || '').trim();
+  return IDEA_STATUS_LIST.includes(s) ? s : 'Active';
+}
+
+function getStatusMeta(status) {
+  const s = normalizeIdeaStatus(status);
+  if (s === 'Target Hit') {
+    return {
+      key: 'tp',
+      value: 'Target Hit',
+      label: 'Target Hit',
+      shortLabel: 'Hit TP',
+      badgeText: 'HIT TP',
+      iconSvg: '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>'
+    };
+  }
+  if (s === 'Stoploss Hit') {
+    return {
+      key: 'sl',
+      value: 'Stoploss Hit',
+      label: 'Stoploss Hit',
+      shortLabel: 'Hit SL',
+      badgeText: 'HIT SL',
+      iconSvg: '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>'
+    };
+  }
+  if (s === 'BE') {
+    return {
+      key: 'be',
+      value: 'BE',
+      label: 'BE',
+      shortLabel: 'Breakeven',
+      badgeText: 'BE',
+      iconSvg: '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"></line></svg>'
+    };
+  }
+  if (s === 'Invalid') {
+    return {
+      key: 'inv',
+      value: 'Invalid',
+      label: 'Invalid',
+      shortLabel: 'Invalid / Closed',
+      badgeText: 'INVALID',
+      iconSvg: '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><line x1="5.6" y1="5.6" x2="18.4" y2="18.4"></line></svg>'
+    };
+  }
+  return {
+    key: 'active',
+    value: 'Active',
+    label: 'Active',
+    shortLabel: 'Active',
+    badgeText: 'ACTIVE',
+    iconSvg: '<span class="mi-status-pulse" aria-hidden="true"></span>'
+  };
+}
+
+function renderStatusBadgeHtml(status, { compact = false, autoTrack = false } = {}) {
+  const sm = getStatusMeta(status);
+  const cls = compact ? `mi-card-status-pill is-${sm.key}` : `mi-status-badge is-${sm.key}`;
+  const text = compact ? sm.badgeText : sm.shortLabel;
+  const autoTag = sm.key === 'active' && autoTrack
+    ? (compact ? ' <span class="mi-auto-dot" title="Auto-cek harga aktif" aria-label="Auto-cek aktif"></span>' : '')
+    : '';
+  return `<span class="${cls}" title="Status: ${escapeHtml(sm.shortLabel)}">${sm.iconSvg}<span>${escapeHtml(text)}</span>${autoTag}</span>`;
+}
+
+function suggestYahooSymbol(category, ticker) {
+  const cat = String(category || '').trim();
+  const raw = String(ticker || '').trim().toUpperCase();
+  if (!raw) return { symbol: '', hint: '' };
+
+  if (cat === 'IDX') {
+    const clean = raw.replace(/[^A-Z0-9.]/g, '');
+    if (!clean) return { symbol: '', hint: '' };
+    const sym = clean.endsWith('.JK') ? clean : `${clean}.JK`;
+    return { symbol: sym, hint: `Saran IDX memakai suffix .JK (${sym}).` };
+  }
+
+  if (cat === 'Crypto') {
+    let clean = raw.replace(/\s+/g, '');
+    if (clean.includes('/')) {
+      const parts = clean.split('/').filter(Boolean);
+      const base = (parts[0] || '').replace(/[^A-Z0-9]/g, '');
+      let quote = (parts[1] || 'USD').replace(/[^A-Z0-9]/g, '');
+      if (quote === 'USDT' || quote === 'USDC') quote = 'USD';
+      const sym = base && quote ? `${base}-${quote}` : '';
+      return { symbol: YAHOO_SYMBOL_REGEX.test(sym) ? sym : '', hint: sym ? `Dipetakan dari ${raw} → ${sym}.` : '' };
+    }
+    clean = clean.replace(/[^A-Z0-9-]/g, '');
+    if (clean.includes('-')) {
+      const sym = clean.replace(/-USDT$/, '-USD').replace(/-USDC$/, '-USD');
+      return { symbol: YAHOO_SYMBOL_REGEX.test(sym) ? sym : '', hint: '' };
+    }
+    if (/^[A-Z0-9]{2,10}USDT$/.test(clean)) {
+      const sym = `${clean.slice(0, -4)}-USD`;
+      return { symbol: sym, hint: `Dipetakan ke pasangan USD (${sym}).` };
+    }
+    if (/^[A-Z0-9]{2,10}USDC$/.test(clean)) {
+      const sym = `${clean.slice(0, -4)}-USD`;
+      return { symbol: sym, hint: `Dipetakan ke pasangan USD (${sym}).` };
+    }
+    if (/^[A-Z0-9]{2,10}USD$/.test(clean) && clean.length > 3) {
+      const sym = `${clean.slice(0, -3)}-USD`;
+      return { symbol: sym, hint: `Dipetakan ke format Yahoo (${sym}).` };
+    }
+    if (/^[A-Z0-9]{2,10}$/.test(clean)) {
+      const sym = `${clean}-USD`;
+      return { symbol: sym, hint: `Saran pasangan Crypto USD (${sym}).` };
+    }
+    return { symbol: '', hint: 'Masukkan format Yahoo seperti BTC-USD atau ETH-USD.' };
+  }
+
+  if (cat === 'Forex') {
+    const clean = raw.replace(/[^A-Z0-9=]/g, '');
+    if (clean.endsWith('=X') && YAHOO_SYMBOL_REGEX.test(clean)) {
+      return { symbol: clean, hint: '' };
+    }
+    if (/^[A-Z]{6}$/.test(clean)) {
+      const sym = `${clean}=X`;
+      return { symbol: sym, hint: `Dipetakan ke format Forex Yahoo (${sym}). Cek selisih spread broker.` };
+    }
+    return { symbol: '', hint: 'Masukkan format Forex Yahoo seperti EURUSD=X atau USDJPY=X.' };
+  }
+
+  if (cat === 'Komoditas') {
+    const compact = raw.replace(/[^A-Z0-9]/g, '');
+    if (/^(XAU|GOLD|EMAS)/.test(compact)) {
+      return {
+        symbol: '',
+        hint: 'Perhatian: Komoditas spot (XAU/USD) berbeda dengan futures Yahoo (GC=F). Isi manual jika tetap ingin memantau futures, atau biarkan OFF.'
+      };
+    }
+    if (/^(XAG|SILVER|PERAK)/.test(compact)) {
+      return {
+        symbol: '',
+        hint: 'Perhatian: Perak spot (XAG/USD) berbeda dengan futures Yahoo (SI=F). Isi manual atau biarkan OFF.'
+      };
+    }
+    if (/^(WTI|USOIL|CL)/.test(compact)) {
+      return {
+        symbol: '',
+        hint: 'Perhatian: Minyak spot berbeda dengan futures Yahoo (CL=F). Isi manual atau biarkan OFF.'
+      };
+    }
+    return {
+      symbol: '',
+      hint: 'Komoditas tidak diisi otomatis karena harga futures Yahoo bisa berbeda dengan harga spot broker.'
+    };
+  }
+
+  return { symbol: '', hint: '' };
+}
+
+function formatPriceInputClean(num) {
+  if (!Number.isFinite(num)) return '';
+  if (Math.abs(num) >= 100 && Number.isInteger(num)) return String(num);
+  return String(Number(num.toFixed(Math.abs(num) < 1 ? 6 : 4)));
+}
 const isAdminMode = Boolean(CONFIG.ADMIN_MODE);
 const MAX_WIDTH = 1200;
 const MAX_BASE64_BYTES = 720 * 1024; // Aman di bawah batas 1 MiB dokumen Firestore
@@ -37,6 +202,7 @@ const state = {
   loaded: false,
   loadError: false,
   category: VALID_CATEGORIES.has(initialCatRaw) ? initialCatRaw : 'All',
+  status: 'All',
   bias: 'All',
   sort: 'newest',
   search: '',
@@ -50,7 +216,16 @@ const state = {
   editingId: null,
   imageDataUrl: '',
   imageMeta: null,
-  user: null
+  user: null,
+  omIdeaId: null,
+  omStatus: 'Active',
+  omSource: 'manual',
+  globalAutoEnabled: loadGlobalAutoCheckEnabled(),
+  autoDismissed: loadDismissedAutoHits(),
+  autoAlerts: {},
+  autoChecking: false,
+  autoLastCheckedMs: 0,
+  autoErrors: 0
 };
 
 const dom = {
@@ -61,12 +236,14 @@ const dom = {
   statusText: document.getElementById('statusText'),
   // Feed
   feedView: document.getElementById('miFeedView'),
+  outcomeStats: document.getElementById('miOutcomeStats'),
   biasStats: document.getElementById('miBiasStats'),
   countText: document.getElementById('miCountText'),
   chips: Array.from(document.querySelectorAll('.mi-chip[data-cat]')),
   savedCount: document.getElementById('miSavedCount'),
   searchInput: document.getElementById('miSearchInput'),
   searchClearBtn: document.getElementById('miSearchClearBtn'),
+  statusSelect: document.getElementById('miStatusSelect'),
   biasSelect: document.getElementById('miBiasSelect'),
   sortSelect: document.getElementById('miSortSelect'),
   feed: document.getElementById('miFeed'),
@@ -100,6 +277,38 @@ const dom = {
   entryInput: document.getElementById('miEntryInput'),
   tpInput: document.getElementById('miTpInput'),
   slInput: document.getElementById('miSlInput'),
+  statusInput: document.getElementById('miStatusInput'),
+  outcomePriceField: document.getElementById('miOutcomePriceField'),
+  outcomePriceInput: document.getElementById('miOutcomePriceInput'),
+  outcomeNoteField: document.getElementById('miOutcomeNoteField'),
+  outcomeNoteInput: document.getElementById('miOutcomeNoteInput'),
+  autoTrackInput: document.getElementById('miAutoTrackInput'),
+  autoTrackFieldsWrap: document.getElementById('miAutoTrackFieldsWrap'),
+  yahooSymbolInput: document.getElementById('miYahooSymbolInput'),
+  suggestYahooBtn: document.getElementById('miSuggestYahooBtn'),
+  yahooHint: document.getElementById('miYahooHint'),
+  autoBaselineRow: document.getElementById('miAutoBaselineRow'),
+  autoBaselineText: document.getElementById('miAutoBaselineText'),
+  resetAutoFromInput: document.getElementById('miResetAutoFromInput'),
+  // Auto panel
+  autoPanel: document.getElementById('miAutoPanel'),
+  globalAutoToggle: document.getElementById('miGlobalAutoToggle'),
+  autoStatusMeta: document.getElementById('miAutoStatusMeta'),
+  autoCheckNowBtn: document.getElementById('miAutoCheckNowBtn'),
+  autoCheckNowLabel: document.getElementById('miAutoCheckNowLabel'),
+  autoAlertList: document.getElementById('miAutoAlertList'),
+  // Outcome quick modal
+  outcomeModal: document.getElementById('miOutcomeModal'),
+  outcomeModalSub: document.getElementById('miOutcomeModalSub'),
+  closeOutcomeBtn: document.getElementById('miCloseOutcomeBtn'),
+  cancelOutcomeBtn: document.getElementById('miCancelOutcomeBtn'),
+  outcomeForm: document.getElementById('miOutcomeForm'),
+  outcomeStatusBtns: document.getElementById('miOutcomeStatusBtns'),
+  omFieldsWrap: document.getElementById('miOmFieldsWrap'),
+  omPriceInput: document.getElementById('miOmPriceInput'),
+  omNoteInput: document.getElementById('miOmNoteInput'),
+  omSourceNote: document.getElementById('miOmSourceNote'),
+  saveOutcomeBtn: document.getElementById('miSaveOutcomeBtn'),
   descInput: document.getElementById('miDescInput'),
   toolbar: document.getElementById('miEditorToolbar'),
   dropzone: document.getElementById('miDropzone'),
@@ -516,7 +725,8 @@ function buildIdeaShareUrl(ideaId) {
 
 function buildIdeaSummaryText(item) {
   const lines = [];
-  const head = [item.category, item.ticker, item.bias].filter(Boolean).join(' • ');
+  const sm = getStatusMeta(item.status);
+  const head = [item.category, item.ticker, item.bias, sm.shortLabel].filter(Boolean).join(' • ');
   lines.push(`📊 ${item.title}`);
   if (head) lines.push(head);
   if (item.entry || item.tp || item.sl) {
@@ -527,6 +737,12 @@ function buildIdeaSummaryText(item) {
     const { rr } = computeLevelMetrics(item);
     if (rr) lvls.push(rr);
     lines.push(lvls.join(' | '));
+  }
+  if (sm.key !== 'active') {
+    const resParts = [`Status: ${sm.shortLabel}`];
+    if (item.outcomePrice) resParts.push(`Harga kena: ${item.outcomePrice}`);
+    lines.push(resParts.join(' | '));
+    if (item.outcomeNote) lines.push(`Evaluasi: ${item.outcomeNote.trim()}`);
   }
   const excerpt = toPlainExcerpt(item.description);
   if (excerpt) {
@@ -552,9 +768,11 @@ function getCategoryScopedIdeas() {
 function getFilteredIdeas() {
   const q = state.search.trim().toLowerCase();
   const base = getCategoryScopedIdeas().filter((item) => {
+    const itemStatus = normalizeIdeaStatus(item.status);
+    if (state.status !== 'All' && itemStatus !== state.status) return false;
     if (state.bias !== 'All' && item.bias !== state.bias) return false;
     if (q) {
-      const hay = `${item.title} ${item.ticker} ${item.category} ${item.bias} ${item.description}`.toLowerCase();
+      const hay = `${item.title} ${item.ticker} ${item.category} ${item.bias} ${itemStatus} ${item.outcomeNote || ''} ${item.description}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -594,6 +812,7 @@ function syncModalOpenClass() {
   const anyOpen = Boolean(
     dom.lightboxModal?.classList.contains('open') ||
     dom.composerModal?.classList.contains('open') ||
+    dom.outcomeModal?.classList.contains('open') ||
     dom.authModal?.classList.contains('open') ||
     isDisclaimerOpen()
   );
@@ -743,10 +962,14 @@ function applyAdminMode() {
   document.body.classList.remove('role-admin');
   document.querySelectorAll('.admin-only').forEach((el) => el.remove());
   dom.composerModal?.remove();
+  dom.outcomeModal?.remove();
+  dom.autoPanel?.remove();
   dom.authModal?.remove();
   dom.adminAuthBtn = null;
   dom.openComposerBtn = null;
   dom.composerModal = null;
+  dom.outcomeModal = null;
+  dom.autoPanel = null;
   dom.authModal = null;
 }
 
@@ -867,10 +1090,29 @@ function openComposer(item = null) {
   if (dom.entryInput) dom.entryInput.value = item?.entry || '';
   if (dom.tpInput) dom.tpInput.value = item?.tp || '';
   if (dom.slInput) dom.slInput.value = item?.sl || '';
+  if (dom.statusInput) dom.statusInput.value = normalizeIdeaStatus(item?.status);
+  if (dom.outcomePriceInput) dom.outcomePriceInput.value = item?.outcomePrice || '';
+  if (dom.outcomeNoteInput) dom.outcomeNoteInput.value = item?.outcomeNote || '';
+  if (dom.autoTrackInput) dom.autoTrackInput.checked = Boolean(item?.autoTrack) && (item?.bias || 'Bullish') !== 'Neutral';
+  if (dom.yahooSymbolInput) dom.yahooSymbolInput.value = item?.yahooSymbol || '';
+  if (dom.resetAutoFromInput) dom.resetAutoFromInput.checked = false;
+  if (dom.autoBaselineRow && dom.autoBaselineText) {
+    const showBase = Boolean(item?.id && item?.autoTrack && item?.autoCheckFromMs);
+    dom.autoBaselineRow.hidden = !showBase;
+    if (showBase) {
+      dom.autoBaselineText.textContent = `Evaluasi candle sejak: ${formatWibDateTime(item.autoCheckFromMs)}`;
+    }
+  }
+  syncComposerStatusUI();
+  syncComposerAutoTrackUI({ refreshHint: true });
   if (dom.descInput) dom.descInput.value = item?.description || '';
   const levelsDetails = dom.composerModal.querySelector('.mi-levels-details');
   if (levelsDetails) {
-    levelsDetails.open = Boolean(item?.entry || item?.tp || item?.sl);
+    levelsDetails.open = Boolean(
+      item?.entry || item?.tp || item?.sl ||
+      item?.autoTrack ||
+      (item?.status && normalizeIdeaStatus(item.status) !== 'Active')
+    );
   }
   setComposerImage(item?.imageDataUrl || '', item?.imageMeta || null);
   dom.composerModal.hidden = false;
@@ -909,6 +1151,528 @@ function closeAuthModal() {
   dom.authModal.classList.remove('open');
   dom.authModal.hidden = true;
   syncModalOpenClass();
+}
+
+
+// ========================================================
+// Admin Auto-Cek TP/SL Engine (Yahoo Finance, Mode Konfirmasi)
+// ========================================================
+const AUTO_CHECK_GLOBAL_KEY = 'dti_mi_auto_check_enabled';
+const AUTO_CHECK_DISMISSED_KEY = 'dti_mi_auto_check_dismissed';
+const AUTO_CHECK_MIN_INTERVAL_MS = 60 * 1000;
+
+function loadGlobalAutoCheckEnabled() {
+  try {
+    const raw = localStorage.getItem(AUTO_CHECK_GLOBAL_KEY);
+    if (raw === null) return true; // default siap memantau ide yang autoTrack=true
+    return raw !== '0' && raw !== 'false';
+  } catch {
+    return true;
+  }
+}
+
+function saveGlobalAutoCheckEnabled(enabled) {
+  try {
+    localStorage.setItem(AUTO_CHECK_GLOBAL_KEY, enabled ? '1' : '0');
+  } catch {
+    // Abaikan jika storage diblokir
+  }
+}
+
+function loadDismissedAutoHits() {
+  try {
+    const raw = sessionStorage.getItem(AUTO_CHECK_DISMISSED_KEY);
+    if (!raw) return new Set();
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? new Set(arr.map(String)) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+function saveDismissedAutoHits() {
+  try {
+    sessionStorage.setItem(AUTO_CHECK_DISMISSED_KEY, JSON.stringify(Array.from(state.autoDismissed)));
+  } catch {
+    // Abaikan
+  }
+}
+
+function getEligibleAutoTrackIdeas() {
+  return state.ideas.filter((item) => {
+    if (normalizeIdeaStatus(item.status) !== 'Active') return false;
+    if (!item.autoTrack) return false;
+    if (item.bias !== 'Bullish' && item.bias !== 'Bearish') return false;
+    const sym = String(item.yahooSymbol || '').trim().toUpperCase();
+    if (!YAHOO_SYMBOL_REGEX.test(sym)) return false;
+    const tpNum = parsePrice(item.tp);
+    const slNum = parsePrice(item.sl);
+    return (Number.isFinite(tpNum) && tpNum > 0) || (Number.isFinite(slNum) && slNum > 0);
+  });
+}
+
+function evaluateIdeaAutoHit(item, chartData) {
+  if (!item || !chartData) return null;
+  if (normalizeIdeaStatus(item.status) !== 'Active' || !item.autoTrack) return null;
+  const isBull = item.bias === 'Bullish';
+  const isBear = item.bias === 'Bearish';
+  if (!isBull && !isBear) return null;
+
+  const tpNum = parsePrice(item.tp);
+  const slNum = parsePrice(item.sl);
+  const hasTp = Number.isFinite(tpNum) && tpNum > 0;
+  const hasSl = Number.isFinite(slNum) && slNum > 0;
+  if (!hasTp && !hasSl) return null;
+
+  const baselineMs = Number.isFinite(Number(item.autoCheckFromMs)) && Number(item.autoCheckFromMs) > 0
+    ? Number(item.autoCheckFromMs)
+    : (Number(item.createdAtMs) || 0);
+  const baselineSec = Math.floor(baselineMs / 1000);
+  const isIntraday = Boolean(chartData.quote?.rawCandlesIsIntraday);
+  const candles = Array.isArray(chartData.rawCandles) ? chartData.rawCandles : [];
+  const quote = chartData.quote || null;
+  const livePrice = Number.isFinite(quote?.price) ? quote.price : NaN;
+  const marketTimeMs = Number.isFinite(quote?.marketTime) ? quote.marketTime : 0;
+
+  // Cek candle kronologis sejak titik awal evaluasi
+  for (const c of candles) {
+    if (!c || !Number.isFinite(c.ts)) continue;
+    const validTs = isIntraday
+      ? c.ts >= baselineSec
+      : (c.ts + 86400) >= baselineSec;
+    if (!validTs) continue;
+
+    const tpHit = hasTp && (isBull ? c.high >= tpNum : c.low <= tpNum);
+    const slHit = hasSl && (isBull ? c.low <= slNum : c.high >= slNum);
+    const candleTsMs = c.ts * 1000;
+
+    if (tpHit && slHit) {
+      const sig = `${item.id}|AMBIG|${candleTsMs}|${tpNum}|${slNum}`;
+      return {
+        ideaId: item.id,
+        sig,
+        kind: 'ambiguous',
+        suggestedStatus: '',
+        symbol: item.yahooSymbol,
+        tpNum: hasTp ? tpNum : null,
+        slNum: hasSl ? slNum : null,
+        detectedPrice: Number.isFinite(livePrice) ? formatPriceInputClean(livePrice) : '',
+        livePrice: Number.isFinite(livePrice) ? formatPriceInputClean(livePrice) : '',
+        candleTsMs,
+        candleHigh: formatPriceInputClean(c.high),
+        candleLow: formatPriceInputClean(c.low),
+        checkedAtMs: Date.now()
+      };
+    }
+
+    if (tpHit) {
+      const sig = `${item.id}|Target Hit|${candleTsMs}|${tpNum}`;
+      return {
+        ideaId: item.id,
+        sig,
+        kind: 'hit',
+        suggestedStatus: 'Target Hit',
+        symbol: item.yahooSymbol,
+        tpNum: hasTp ? tpNum : null,
+        slNum: hasSl ? slNum : null,
+        detectedPrice: formatPriceInputClean(tpNum),
+        touchExtreme: formatPriceInputClean(isBull ? c.high : c.low),
+        livePrice: Number.isFinite(livePrice) ? formatPriceInputClean(livePrice) : '',
+        candleTsMs,
+        checkedAtMs: Date.now()
+      };
+    }
+
+    if (slHit) {
+      const sig = `${item.id}|Stoploss Hit|${candleTsMs}|${slNum}`;
+      return {
+        ideaId: item.id,
+        sig,
+        kind: 'hit',
+        suggestedStatus: 'Stoploss Hit',
+        symbol: item.yahooSymbol,
+        tpNum: hasTp ? tpNum : null,
+        slNum: hasSl ? slNum : null,
+        detectedPrice: formatPriceInputClean(slNum),
+        touchExtreme: formatPriceInputClean(isBull ? c.low : c.high),
+        livePrice: Number.isFinite(livePrice) ? formatPriceInputClean(livePrice) : '',
+        candleTsMs,
+        checkedAtMs: Date.now()
+      };
+    }
+  }
+
+  // Fallback harga live bila candle terbaru belum tertutup
+  if (Number.isFinite(livePrice) && marketTimeMs >= baselineMs) {
+    const tpHitLive = hasTp && (isBull ? livePrice >= tpNum : livePrice <= tpNum);
+    const slHitLive = hasSl && (isBull ? livePrice <= slNum : livePrice >= slNum);
+    if (tpHitLive && slHitLive) {
+      return {
+        ideaId: item.id,
+        sig: `${item.id}|AMBIG_LIVE|${Math.floor(marketTimeMs / 60000)}`,
+        kind: 'ambiguous',
+        suggestedStatus: '',
+        symbol: item.yahooSymbol,
+        tpNum: hasTp ? tpNum : null,
+        slNum: hasSl ? slNum : null,
+        detectedPrice: formatPriceInputClean(livePrice),
+        livePrice: formatPriceInputClean(livePrice),
+        candleTsMs: marketTimeMs,
+        checkedAtMs: Date.now()
+      };
+    }
+    if (tpHitLive) {
+      return {
+        ideaId: item.id,
+        sig: `${item.id}|Target Hit|LIVE|${tpNum}`,
+        kind: 'hit',
+        suggestedStatus: 'Target Hit',
+        symbol: item.yahooSymbol,
+        tpNum: hasTp ? tpNum : null,
+        slNum: hasSl ? slNum : null,
+        detectedPrice: formatPriceInputClean(livePrice),
+        touchExtreme: formatPriceInputClean(livePrice),
+        livePrice: formatPriceInputClean(livePrice),
+        candleTsMs: marketTimeMs,
+        checkedAtMs: Date.now()
+      };
+    }
+    if (slHitLive) {
+      return {
+        ideaId: item.id,
+        sig: `${item.id}|Stoploss Hit|LIVE|${slNum}`,
+        kind: 'hit',
+        suggestedStatus: 'Stoploss Hit',
+        symbol: item.yahooSymbol,
+        tpNum: hasTp ? tpNum : null,
+        slNum: hasSl ? slNum : null,
+        detectedPrice: formatPriceInputClean(livePrice),
+        touchExtreme: formatPriceInputClean(livePrice),
+        livePrice: formatPriceInputClean(livePrice),
+        candleTsMs: marketTimeMs,
+        checkedAtMs: Date.now()
+      };
+    }
+  }
+
+  return null;
+}
+
+function getPendingAlertForIdea(ideaId) {
+  const alert = state.autoAlerts[ideaId];
+  if (!alert) return null;
+  if (state.autoDismissed.has(alert.sig)) return null;
+  const item = state.ideas.find((x) => x.id === ideaId);
+  if (!item || normalizeIdeaStatus(item.status) !== 'Active' || !item.autoTrack) return null;
+  return alert;
+}
+
+function getVisibleAutoAlerts() {
+  return Object.values(state.autoAlerts).filter((alert) => {
+    if (!alert || state.autoDismissed.has(alert.sig)) return false;
+    const item = state.ideas.find((x) => x.id === alert.ideaId);
+    return Boolean(item && normalizeIdeaStatus(item.status) === 'Active' && item.autoTrack);
+  });
+}
+
+function renderAutoPanel() {
+  if (!isAdminMode || !dom.autoPanel) return;
+  const authed = isAdminAuthed();
+  const eligible = getEligibleAutoTrackIdeas();
+  const proxyReady = isYahooProxyConfigured();
+
+  if (!authed) {
+    dom.autoPanel.hidden = true;
+    return;
+  }
+
+  dom.autoPanel.hidden = false;
+  if (dom.globalAutoToggle) {
+    dom.globalAutoToggle.checked = state.globalAutoEnabled;
+    dom.globalAutoToggle.disabled = !proxyReady;
+  }
+  if (dom.autoCheckNowBtn) {
+    dom.autoCheckNowBtn.disabled = state.autoChecking || !proxyReady || eligible.length === 0;
+  }
+  if (dom.autoCheckNowLabel) {
+    dom.autoCheckNowLabel.textContent = state.autoChecking ? 'Memeriksa...' : 'Cek Sekarang';
+  }
+
+  if (dom.autoStatusMeta) {
+    if (!proxyReady) {
+      dom.autoStatusMeta.textContent = 'YAHOO_PROXY_URL belum dikonfigurasi di js/config.js';
+    } else if (!state.globalAutoEnabled) {
+      dom.autoStatusMeta.textContent = `Dijeda sementara • ${eligible.length} ide auto-cek tersimpan`;
+    } else if (state.autoChecking) {
+      dom.autoStatusMeta.textContent = `Memeriksa ${eligible.length} ide via Yahoo Finance...`;
+    } else if (eligible.length === 0) {
+      dom.autoStatusMeta.textContent = 'Belum ada ide aktif dengan toggle Auto-Cek ON';
+    } else {
+      const checkedNote = state.autoLastCheckedMs
+        ? ` • Terakhir cek ${formatRelativeTimeId(state.autoLastCheckedMs)}`
+        : '';
+      const errNote = state.autoErrors > 0 ? ` • ${state.autoErrors} gagal dimuat` : '';
+      dom.autoStatusMeta.textContent = `Siap • ${eligible.length} ide dipantau${checkedNote}${errNote}`;
+    }
+  }
+
+  if (!dom.autoAlertList) return;
+  const alerts = getVisibleAutoAlerts();
+  if (alerts.length === 0) {
+    dom.autoAlertList.hidden = true;
+    dom.autoAlertList.innerHTML = '';
+    return;
+  }
+
+  dom.autoAlertList.hidden = false;
+  dom.autoAlertList.innerHTML = alerts.map((a) => {
+    const item = state.ideas.find((x) => x.id === a.ideaId);
+    if (!item) return '';
+    const isAmbig = a.kind === 'ambiguous';
+    const isTp = a.suggestedStatus === 'Target Hit';
+    const toneCls = isAmbig ? 'is-ambig' : isTp ? 'is-tp' : 'is-sl';
+    const heading = isAmbig
+      ? 'TP & SL sama-sama tersentuh — pilih manual'
+      : isTp
+        ? `Terindikasi Target Hit (TP ${escapeHtml(item.tp)})`
+        : `Terindikasi Stoploss Hit (SL ${escapeHtml(item.sl)})`;
+    const priceBits = [
+      a.livePrice ? `Live: ${escapeHtml(a.livePrice)}` : '',
+      !isAmbig && a.touchExtreme ? `Ekstrem candle: ${escapeHtml(a.touchExtreme)}` : '',
+      isAmbig && a.candleHigh && a.candleLow ? `High ${escapeHtml(a.candleHigh)} / Low ${escapeHtml(a.candleLow)}` : '',
+      a.candleTsMs ? formatWibDateTime(a.candleTsMs) : ''
+    ].filter(Boolean).join(' · ');
+
+    return `
+      <div class="mi-auto-alert-item ${toneCls}" data-alert-idea-id="${escapeHtml(item.id)}">
+        <div class="mi-auto-alert-info">
+          <div class="mi-auto-alert-title">
+            <span class="mi-auto-alert-tag">${escapeHtml(heading)}</span>
+            <button type="button" class="mi-auto-alert-link" data-open-alert-idea="${escapeHtml(item.id)}">${escapeHtml(item.ticker || item.category)} — ${escapeHtml(item.title)}</button>
+          </div>
+          <div class="mi-auto-alert-meta">${escapeHtml(a.symbol)} · ${priceBits}</div>
+        </div>
+        <div class="mi-auto-alert-actions">
+          ${!isAmbig ? `
+            <button type="button" class="mi-auto-btn-confirm ${isTp ? 'is-tp' : 'is-sl'}" data-confirm-alert="${escapeHtml(item.id)}">
+              Konfirmasi ${isTp ? 'Hit TP' : 'Hit SL'}
+            </button>
+          ` : ''}
+          <button type="button" class="mi-action-btn" data-manual-alert="${escapeHtml(item.id)}">Ubah Manual</button>
+          <button type="button" class="mi-action-btn" data-dismiss-alert="${escapeHtml(item.id)}">Abaikan</button>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+async function runAutoChecks({ force = false } = {}) {
+  if (!isAdminMode || !isAdminAuthed()) return;
+  if (!isYahooProxyConfigured()) {
+    renderAutoPanel();
+    return;
+  }
+  if (!state.globalAutoEnabled && !force) {
+    renderAutoPanel();
+    return;
+  }
+  if (state.autoChecking) return;
+
+  const eligible = getEligibleAutoTrackIdeas();
+  if (eligible.length === 0) {
+    state.autoAlerts = {};
+    state.autoErrors = 0;
+    renderAutoPanel();
+    return;
+  }
+
+  const nowMs = Date.now();
+  if (!force && state.autoLastCheckedMs > 0 && (nowMs - state.autoLastCheckedMs) < AUTO_CHECK_MIN_INTERVAL_MS) {
+    renderAutoPanel();
+    return;
+  }
+
+  state.autoChecking = true;
+  state.autoErrors = 0;
+  renderAutoPanel();
+
+  // Kelompokkan berdasarkan simbol Yahoo agar hemat kuota proxy
+  const bySymbol = new Map();
+  for (const item of eligible) {
+    const sym = String(item.yahooSymbol || '').trim().toUpperCase();
+    if (!bySymbol.has(sym)) bySymbol.set(sym, []);
+    bySymbol.get(sym).push(item);
+  }
+
+  const nextAlerts = {};
+  const nowSec = Math.floor(nowMs / 1000);
+
+  for (const [sym, items] of bySymbol.entries()) {
+    const baselines = items.map((it) => (
+      Number.isFinite(Number(it.autoCheckFromMs)) && Number(it.autoCheckFromMs) > 0
+        ? Number(it.autoCheckFromMs)
+        : (Number(it.createdAtMs) || nowMs)
+    ));
+    const minBaselineMs = Math.min(...baselines);
+    const minBaselineSec = Math.max(0, Math.floor(minBaselineMs / 1000));
+    const ageDays = Math.max(0, (nowMs - minBaselineMs) / 86400000);
+
+    const interval = ageDays <= 5 ? '15m' : ageDays <= 55 ? '1h' : '1d';
+    const period1 = interval === '1d' ? Math.max(0, minBaselineSec - 86400) : minBaselineSec;
+    const period2 = nowSec + 300;
+
+    try {
+      const chartData = await fetchYahooChart(sym, { interval, period1, period2 });
+      for (const it of items) {
+        const hit = evaluateIdeaAutoHit(it, chartData);
+        if (hit) nextAlerts[it.id] = hit;
+      }
+    } catch (err) {
+      console.warn(`Auto-cek gagal untuk ${sym}:`, err);
+      state.autoErrors++;
+    }
+  }
+
+  state.autoAlerts = nextAlerts;
+  state.autoLastCheckedMs = Date.now();
+  state.autoChecking = false;
+
+  const visibleCount = getVisibleAutoAlerts().length;
+  renderAutoPanel();
+  renderView();
+  if (force) {
+    if (visibleCount > 0) {
+      showToast(`Ditemukan ${visibleCount} ide yang perlu konfirmasi TP/SL.`);
+    } else if (state.autoErrors > 0) {
+      showToast(`Pengecekan selesai dengan ${state.autoErrors} simbol gagal dimuat.`, 3400);
+    } else {
+      showToast('Semua ide auto-cek masih Active (belum menyentuh TP/SL).');
+    }
+  }
+}
+
+async function confirmAutoAlert(ideaId) {
+  const alert = getPendingAlertForIdea(ideaId);
+  const item = state.ideas.find((x) => x.id === ideaId);
+  if (!alert || !item || alert.kind !== 'hit' || !isAdminAuthed()) return;
+  const noteTime = alert.candleTsMs ? formatWibDateTime(alert.candleTsMs) : formatWibDateTime(Date.now());
+  const autoNote = alert.suggestedStatus === 'Target Hit'
+    ? `TP tersentuh (${alert.symbol}) · dikonfirmasi dari auto-cek pada ${noteTime}.`
+    : `SL tersentuh (${alert.symbol}) · dikonfirmasi dari auto-cek pada ${noteTime}.`;
+  try {
+    await updateGlobalIdeaOutcome(item.id, {
+      status: alert.suggestedStatus,
+      outcomePrice: alert.detectedPrice || '',
+      outcomeNote: autoNote,
+      outcomeSource: 'auto_confirmed',
+      closedAtMs: alert.candleTsMs || Date.now()
+    });
+    delete state.autoAlerts[item.id];
+    renderAutoPanel();
+    showToast(`Status "${item.title}" dikonfirmasi: ${alert.suggestedStatus}.`);
+  } catch (err) {
+    console.error(err);
+    showToast(err.message || 'Gagal mengonfirmasi status ke Firestore.', 3600);
+  }
+}
+
+function dismissAutoAlert(ideaId) {
+  const alert = getPendingAlertForIdea(ideaId);
+  if (!alert) return;
+  state.autoDismissed.add(alert.sig);
+  saveDismissedAutoHits();
+  renderAutoPanel();
+  renderView();
+  showToast('Peringatan diabaikan untuk sesi ini.');
+}
+
+// ========================================================
+// Admin Quick Outcome Modal
+// ========================================================
+function setOutcomeModalStatus(statusVal) {
+  const norm = normalizeIdeaStatus(statusVal);
+  state.omStatus = norm;
+  if (dom.outcomeStatusBtns) {
+    dom.outcomeStatusBtns.querySelectorAll('[data-om-status]').forEach((btn) => {
+      btn.classList.toggle('is-selected', btn.dataset.omStatus === norm);
+    });
+  }
+  const showFields = norm !== 'Active';
+  if (dom.omFieldsWrap) dom.omFieldsWrap.hidden = !showFields;
+  if (dom.omSourceNote) {
+    if (!showFields) {
+      dom.omSourceNote.textContent = 'Mengembalikan ide ke Active akan menghapus catatan hasil lama.';
+    } else if (state.omSource === 'auto_confirmed') {
+      dom.omSourceNote.textContent = 'Sumber status: Auto-cek (disesuaikan & dikonfirmasi Admin).';
+    } else {
+      dom.omSourceNote.textContent = 'Sumber status: Manual Admin (pengecekan otomatis otomatis berhenti).';
+    }
+  }
+}
+
+function openOutcomeModal(item, { prefillStatus = '', prefillPrice = '', prefillNote = '', source = 'manual' } = {}) {
+  if (!isAdminMode || !dom.outcomeModal || !item) return;
+  if (!isAdminAuthed()) {
+    openAuthModal();
+    showToast('Silakan login Admin terlebih dahulu.');
+    return;
+  }
+  state.omIdeaId = item.id;
+  state.omSource = source === 'auto_confirmed' ? 'auto_confirmed' : 'manual';
+  if (dom.outcomeModalSub) {
+    dom.outcomeModalSub.textContent = `${item.ticker || item.category} — ${item.title}`;
+  }
+  const targetStatus = prefillStatus ? normalizeIdeaStatus(prefillStatus) : normalizeIdeaStatus(item.status);
+  if (dom.omPriceInput) dom.omPriceInput.value = prefillPrice !== '' ? prefillPrice : (item.outcomePrice || '');
+  if (dom.omNoteInput) dom.omNoteInput.value = prefillNote !== '' ? prefillNote : (item.outcomeNote || '');
+  if (dom.saveOutcomeBtn) dom.saveOutcomeBtn.disabled = false;
+  setOutcomeModalStatus(targetStatus);
+  dom.outcomeModal.hidden = false;
+  dom.outcomeModal.classList.add('open');
+  syncModalOpenClass();
+}
+
+function closeOutcomeModal() {
+  if (!dom.outcomeModal) return;
+  state.omIdeaId = null;
+  state.omSource = 'manual';
+  dom.outcomeModal.classList.remove('open');
+  dom.outcomeModal.hidden = true;
+  syncModalOpenClass();
+}
+
+function syncComposerStatusUI() {
+  if (!dom.statusInput) return;
+  const st = normalizeIdeaStatus(dom.statusInput.value);
+  const show = st !== 'Active';
+  if (dom.outcomePriceField) dom.outcomePriceField.hidden = !show;
+  if (dom.outcomeNoteField) dom.outcomeNoteField.hidden = !show;
+}
+
+function syncComposerAutoTrackUI({ refreshHint = true } = {}) {
+  if (!dom.autoTrackInput) return;
+  const biasVal = dom.biasInput?.value || 'Bullish';
+  const isNeutral = biasVal === 'Neutral';
+  if (isNeutral) {
+    dom.autoTrackInput.checked = false;
+    dom.autoTrackInput.disabled = true;
+  } else {
+    dom.autoTrackInput.disabled = false;
+  }
+  const on = Boolean(dom.autoTrackInput.checked) && !isNeutral;
+  if (dom.autoTrackFieldsWrap) dom.autoTrackFieldsWrap.hidden = !on;
+  if (dom.yahooHint && refreshHint) {
+    if (isNeutral) {
+      dom.yahooHint.textContent = 'Auto-cek dinonaktifkan otomatis karena bias Neutral tidak memiliki arah target tunggal.';
+      dom.yahooHint.classList.add('is-warn');
+    } else {
+      const cat = dom.categoryInput?.value || 'Crypto';
+      const ticker = dom.tickerInput?.value || '';
+      const suggestion = suggestYahooSymbol(cat, ticker);
+      dom.yahooHint.textContent = suggestion.hint || 'Gunakan simbol valid Yahoo Finance tanpa garis miring (contoh: BBCA.JK, BTC-USD, EURUSD=X).';
+      dom.yahooHint.classList.toggle('is-warn', cat === 'Komoditas');
+    }
+  }
 }
 
 async function handleDeleteIdea(item, { closeDetail = false } = {}) {
@@ -969,6 +1733,7 @@ function syncFilterControlsUI() {
     btn.classList.toggle('is-active', active);
     btn.setAttribute('aria-selected', active ? 'true' : 'false');
   });
+  if (dom.statusSelect) dom.statusSelect.value = state.status;
   if (dom.biasSelect) dom.biasSelect.value = state.bias;
   if (dom.sortSelect) dom.sortSelect.value = state.sort;
   if (dom.searchInput && dom.searchInput.value !== state.search) {
@@ -991,6 +1756,44 @@ function renderSkeletonCards(count = 6) {
       <div class="mi-skel mi-skel--foot"></div>
     </div>
   `).join('');
+}
+
+function renderOutcomeStats() {
+  if (!dom.outcomeStats) return;
+  const scoped = getCategoryScopedIdeas();
+  if (!state.loaded || scoped.length === 0) {
+    dom.outcomeStats.innerHTML = '';
+    return;
+  }
+  let tp = 0;
+  let sl = 0;
+  let be = 0;
+  for (const it of scoped) {
+    const st = normalizeIdeaStatus(it.status);
+    if (st === 'Target Hit') tp++;
+    else if (st === 'Stoploss Hit') sl++;
+    else if (st === 'BE') be++;
+  }
+  const decided = tp + sl;
+  if (decided === 0 && be === 0) {
+    dom.outcomeStats.innerHTML = '';
+    return;
+  }
+  const parts = [];
+  if (tp > 0) {
+    parts.push(`<button type="button" class="mi-outcome-pill is-tp${state.status === 'Target Hit' ? ' is-active' : ''}" data-status-pill="Target Hit" title="Filter Target Hit">TP ${tp}</button>`);
+  }
+  if (sl > 0) {
+    parts.push(`<button type="button" class="mi-outcome-pill is-sl${state.status === 'Stoploss Hit' ? ' is-active' : ''}" data-status-pill="Stoploss Hit" title="Filter Stoploss Hit">SL ${sl}</button>`);
+  }
+  if (be > 0) {
+    parts.push(`<button type="button" class="mi-outcome-pill is-be${state.status === 'BE' ? ' is-active' : ''}" data-status-pill="BE" title="Filter Breakeven">BE ${be}</button>`);
+  }
+  if (decided > 0) {
+    const wr = ((tp / decided) * 100).toFixed(1).replace(/\.0$/, '');
+    parts.push(`<span class="mi-outcome-wr" title="Winrate dihitung dari TP / (TP + SL)">WR ${wr}%</span>`);
+  }
+  dom.outcomeStats.innerHTML = parts.join('');
 }
 
 function renderBiasStats() {
@@ -1023,6 +1826,7 @@ function renderBiasStats() {
 function renderFeed() {
   if (!dom.feed) return;
   syncFilterControlsUI();
+  renderOutcomeStats();
   renderBiasStats();
 
   if (!state.loaded && !state.loadError && isGlobalFirebaseConfigured()) {
@@ -1036,7 +1840,7 @@ function renderFeed() {
   if (dom.countText) dom.countText.textContent = `${rows.length} Ide`;
 
   if (rows.length === 0) {
-    const hasFilter = state.category !== 'All' || state.bias !== 'All' || state.search.trim() !== '';
+    const hasFilter = state.category !== 'All' || state.status !== 'All' || state.bias !== 'All' || state.search.trim() !== '';
     const emptyTitle = state.category === 'Saved'
       ? 'Belum ada ide tersimpan'
       : hasFilter
@@ -1067,13 +1871,19 @@ function renderFeed() {
 
   dom.feed.innerHTML = rows.map((item) => {
     const bm = getBiasMeta(item.bias);
+    const sm = getStatusMeta(item.status);
     const timeMeta = getEffectiveTimeMeta(item);
     const excerpt = toPlainExcerpt(item.description);
     const isBookmarked = state.bookmarks.has(item.id);
     const detailHref = `?idea=${encodeURIComponent(item.id)}`;
     const hlClass = state.highlightId === item.id ? ' is-highlighted' : '';
-    const hasLevels = Boolean(item.entry || item.tp || item.sl);
+    const pendingAlert = isAdminAuthed() ? getPendingAlertForIdea(item.id) : null;
+    const alertCls = pendingAlert ? ' is-alert-pending' : '';
+    const hasLevels = Boolean(item.entry || item.tp || item.sl || (sm.key !== 'active' && item.outcomePrice));
     const { rr } = hasLevels ? computeLevelMetrics(item) : { rr: '' };
+    const hitChipHtml = sm.key !== 'active' && item.outcomePrice
+      ? `<span class="mi-tv-hit-chip is-${sm.key}">Kena ${escapeHtml(item.outcomePrice)}</span>`
+      : '';
 
     const levelsHtml = hasLevels ? `
       <div class="mi-tv-levels">
@@ -1082,7 +1892,10 @@ function renderFeed() {
           ${item.tp ? `<span class="mi-tv-lvl is-tp"><small>TP</small>${escapeHtml(item.tp)}</span>` : ''}
           ${item.sl ? `<span class="mi-tv-lvl is-sl"><small>SL</small>${escapeHtml(item.sl)}</span>` : ''}
         </div>
-        ${rr ? `<span class="mi-tv-rr">${escapeHtml(rr)}</span>` : ''}
+        <div class="mi-tv-levels-right">
+          ${hitChipHtml}
+          ${rr ? `<span class="mi-tv-rr">${escapeHtml(rr)}</span>` : ''}
+        </div>
       </div>
     ` : '';
 
@@ -1102,7 +1915,7 @@ function renderFeed() {
     ` : '';
 
     return `
-      <article class="mi-tv-card${hlClass}" data-idea-id="${escapeHtml(item.id)}">
+      <article class="mi-tv-card${hlClass}${alertCls}" data-idea-id="${escapeHtml(item.id)}">
         <div class="mi-tv-text">
           <a href="${detailHref}" class="mi-tv-title-link" data-open-id="${escapeHtml(item.id)}">
             <h3 class="mi-tv-title">${escapeHtml(item.title)}</h3>
@@ -1117,6 +1930,10 @@ function renderFeed() {
             <a href="${detailHref}" class="mi-tv-preview-link" data-open-id="${escapeHtml(item.id)}" aria-label="Buka analisa ${escapeHtml(item.title)}">
               ${mediaInner}
             </a>
+            <div class="mi-tv-corner-tl">
+              ${renderStatusBadgeHtml(item.status, { compact: true, autoTrack: Boolean(item.autoTrack) })}
+              ${pendingAlert ? `<span class="mi-card-alert-pill" title="Terindikasi hit TP/SL — perlu konfirmasi Admin">Cek Hit</span>` : ''}
+            </div>
             <div class="mi-tv-corner-tr">
               ${zoomBtnHtml}
               <span class="mi-preview-cat-pill${item.category === 'IDX' ? ' is-idx' : ''}">${escapeHtml(item.category)}</span>
@@ -1151,6 +1968,12 @@ function renderFeed() {
                 </svg>
               </button>
               ${canEdit ? `
+                <button type="button" class="mi-icon-action mi-icon-action--outcome" data-outcome-id="${escapeHtml(item.id)}" title="Update status TP/SL" aria-label="Update status ${escapeHtml(item.title)}">
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M9 11l3 3L22 4"></path>
+                    <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
+                  </svg>
+                </button>
                 <button type="button" class="mi-icon-action" data-edit-id="${escapeHtml(item.id)}" title="Edit ide" aria-label="Edit ide ${escapeHtml(item.title)}">
                   <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M12 20h9"></path>
@@ -1211,6 +2034,7 @@ function renderDetailView() {
   if (dom.detailTopCopyBtn) dom.detailTopCopyBtn.hidden = false;
 
   const bm = getBiasMeta(item.bias);
+  const sm = getStatusMeta(item.status);
   const timeMeta = getEffectiveTimeMeta(item);
   const updated = isIdeaUpdated(item);
   const hasLevels = Boolean(item.entry || item.tp || item.sl);
@@ -1234,6 +2058,23 @@ function renderDetailView() {
          ${renderChartPlaceholderHtml(item)}
        </div>`;
 
+  const outcomeNodeHtml = sm.key !== 'active' ? `
+    <div class="mi-tl-item">
+      <div class="mi-tl-rail"><span class="mi-tl-dot is-${sm.key}" aria-hidden="true"></span></div>
+      <div class="mi-tl-body">
+        <div class="mi-tl-head">
+          <span class="mi-tl-label is-${sm.key}">Hasil: ${escapeHtml(sm.shortLabel)}</span>
+          <span class="mi-tl-source-pill">${item.outcomeSource === 'auto_confirmed' ? 'Auto • Dikonfirmasi' : 'Manual'}</span>
+          ${item.closedAtMs ? `<time class="mi-tl-time" datetime="${new Date(Number(item.closedAtMs)).toISOString()}" title="${escapeHtml(formatWibDateTime(item.closedAtMs))}">${escapeHtml(formatWibDateTime(item.closedAtMs))}</time>` : ''}
+        </div>
+        <div class="mi-tl-outcome-card is-${sm.key}">
+          ${item.outcomePrice ? `<div class="mi-tl-outcome-price">Harga kena: <strong>${escapeHtml(item.outcomePrice)}</strong></div>` : ''}
+          ${item.outcomeNote ? `<div class="mi-tl-outcome-note">${escapeHtml(item.outcomeNote).replace(/\n/g, '<br />')}</div>` : (!item.outcomePrice ? `<div class="mi-tl-outcome-note">Status ditandai sebagai ${escapeHtml(sm.shortLabel)} oleh Folk Trader.</div>` : '')}
+        </div>
+      </div>
+    </div>
+  ` : '';
+
   const updateNodeHtml = updated ? `
     <div class="mi-tl-item">
       <div class="mi-tl-rail"><span class="mi-tl-dot is-update" aria-hidden="true"></span></div>
@@ -1251,7 +2092,8 @@ function renderDetailView() {
 
   const tags = [
     { label: item.category, filterType: 'cat', filterVal: item.category },
-    { label: bm.label, filterType: 'bias', filterVal: item.bias }
+    { label: bm.label, filterType: 'bias', filterVal: item.bias },
+    { label: sm.shortLabel, filterType: 'status', filterVal: sm.value }
   ];
   if (item.ticker) tags.push({ label: `$${item.ticker}`, filterType: 'search', filterVal: item.ticker });
   if (hasLevels) tags.push({ label: 'Rencana Entry / TP / SL', filterType: 'none', filterVal: '' });
@@ -1269,6 +2111,7 @@ function renderDetailView() {
               <span class="mi-related-meta">
                 <span class="mi-related-bias-dot is-${rbm.key}" aria-hidden="true"></span>
                 <span>${escapeHtml(r.ticker || r.category)}</span>
+                ${normalizeIdeaStatus(r.status) !== 'Active' ? `<span>·</span><span class="mi-related-status is-${getStatusMeta(r.status).key}">${escapeHtml(getStatusMeta(r.status).badgeText)}</span>` : ''}
                 <span>·</span>
                 <span>${escapeHtml(rTime.shortRelative)}</span>
               </span>
@@ -1291,6 +2134,8 @@ function renderDetailView() {
         </span>
         <span class="mi-detail-cat-label${item.category === 'IDX' ? ' is-idx' : ''}">${escapeHtml(item.category)}</span>
         <span class="mi-bias-badge is-${bm.key}">${bm.iconSvg}<span>${escapeHtml(bm.shortLabel)}</span></span>
+        ${renderStatusBadgeHtml(item.status)}
+        ${sm.key === 'active' && item.autoTrack ? `<span class="mi-auto-indicator" title="${escapeHtml(item.yahooSymbol ? `Auto-cek aktif (${item.yahooSymbol})` : 'Auto-cek harga aktif')}">Auto-cek aktif${item.yahooSymbol ? ` · ${escapeHtml(item.yahooSymbol)}` : ''}</span>` : ''}
         <time class="mi-detail-time" datetime="${new Date(timeMeta.ts).toISOString()}" title="${escapeHtml(timeMeta.exactWib)}">${escapeHtml(timeMeta.relative)}</time>
       </div>
       <h1 class="mi-detail-title">${escapeHtml(item.title)}</h1>
@@ -1355,6 +2200,13 @@ function renderDetailView() {
         </button>
       ` : ''}
       ${canEdit ? `
+        <button type="button" class="mi-detail-action-btn mi-detail-action-btn--outcome" data-detail-outcome>
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M9 11l3 3L22 4"></path>
+            <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
+          </svg>
+          <span>Update Status</span>
+        </button>
         <button type="button" class="mi-detail-action-btn" data-detail-edit>
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M12 20h9"></path>
@@ -1374,6 +2226,30 @@ function renderDetailView() {
       ` : ''}
     </div>
 
+    ${(() => {
+      const dAlert = canEdit ? getPendingAlertForIdea(item.id) : null;
+      if (!dAlert) return '';
+      const isAmbig = dAlert.kind === 'ambiguous';
+      const isTp = dAlert.suggestedStatus === 'Target Hit';
+      const heading = isAmbig
+        ? 'TP & SL sama-sama tersentuh — silakan pilih manual'
+        : isTp
+          ? `Terindikasi Target Hit (TP ${escapeHtml(item.tp)})`
+          : `Terindikasi Stoploss Hit (SL ${escapeHtml(item.sl)})`;
+      return `
+        <div class="mi-auto-alert-item mi-detail-auto-alert ${isAmbig ? 'is-ambig' : isTp ? 'is-tp' : 'is-sl'}">
+          <div class="mi-auto-alert-info">
+            <div class="mi-auto-alert-title"><span class="mi-auto-alert-tag">${heading}</span></div>
+            <div class="mi-auto-alert-meta">${escapeHtml(dAlert.symbol)}${dAlert.livePrice ? ` · Live: ${escapeHtml(dAlert.livePrice)}` : ''}${dAlert.candleTsMs ? ` · ${escapeHtml(formatWibDateTime(dAlert.candleTsMs))}` : ''}</div>
+          </div>
+          <div class="mi-auto-alert-actions">
+            ${!isAmbig ? `<button type="button" class="mi-auto-btn-confirm ${isTp ? 'is-tp' : 'is-sl'}" data-confirm-alert="${escapeHtml(item.id)}">Konfirmasi ${isTp ? 'Hit TP' : 'Hit SL'}</button>` : ''}
+            <button type="button" class="mi-action-btn" data-manual-alert="${escapeHtml(item.id)}">Ubah Manual</button>
+            <button type="button" class="mi-action-btn" data-dismiss-alert="${escapeHtml(item.id)}">Abaikan</button>
+          </div>
+        </div>
+      `;
+    })()}
     <div class="mi-detail-grid">
       <div class="mi-detail-main">
         ${planHtml}
@@ -1390,6 +2266,7 @@ function renderDetailView() {
               <div class="mi-article-body">${renderRichMarkdown(item.description)}</div>
             </div>
           </div>
+          ${outcomeNodeHtml}
           ${updateNodeHtml}
         </div>
       </div>
@@ -1559,12 +2436,26 @@ function bindEvents() {
     });
   });
 
+  // Outcome summary pills (TP / SL / BE) di hero
+  dom.outcomeStats?.addEventListener('click', (e) => {
+    const pill = e.target.closest('button[data-status-pill]');
+    if (!pill) return;
+    const clicked = pill.dataset.statusPill || 'All';
+    state.status = state.status === clicked ? 'All' : clicked;
+    renderFeed();
+  });
+
   // Bias summary pills di hero
   dom.biasStats?.addEventListener('click', (e) => {
     const pill = e.target.closest('button[data-bias-pill]');
     if (!pill) return;
     const clicked = pill.dataset.biasPill || 'All';
     state.bias = state.bias === clicked ? 'All' : clicked;
+    renderFeed();
+  });
+
+  dom.statusSelect?.addEventListener('change', () => {
+    state.status = VALID_STATUSES.has(dom.statusSelect.value) ? dom.statusSelect.value : 'All';
     renderFeed();
   });
 
@@ -1599,6 +2490,7 @@ function bindEvents() {
     const resetBtn = e.target.closest('[data-reset-filters]');
     if (resetBtn) {
       state.category = 'All';
+      state.status = 'All';
       state.bias = 'All';
       state.search = '';
       state.sort = 'newest';
@@ -1629,6 +2521,15 @@ function bindEvents() {
       e.preventDefault();
       e.stopPropagation();
       void copyText(buildIdeaShareUrl(copyBtn.dataset.copyId), 'Tautan ide disalin!');
+      return;
+    }
+
+    const outcomeBtn = e.target.closest('[data-outcome-id]');
+    if (outcomeBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      const item = state.ideas.find((x) => x.id === outcomeBtn.dataset.outcomeId);
+      if (item) openOutcomeModal(item);
       return;
     }
 
@@ -1700,6 +2601,34 @@ function bindEvents() {
       void shareIdea(item);
       return;
     }
+    const confirmBtn = e.target.closest('[data-confirm-alert]');
+    if (confirmBtn) {
+      void confirmAutoAlert(confirmBtn.dataset.confirmAlert);
+      return;
+    }
+    const manualBtn = e.target.closest('[data-manual-alert]');
+    if (manualBtn) {
+      const target = state.ideas.find((x) => x.id === manualBtn.dataset.manualAlert);
+      const alert = getPendingAlertForIdea(manualBtn.dataset.manualAlert);
+      if (target) {
+        openOutcomeModal(target, {
+          prefillStatus: alert?.kind === 'hit' ? alert.suggestedStatus : 'Target Hit',
+          prefillPrice: alert?.detectedPrice || '',
+          prefillNote: '',
+          source: alert?.kind === 'hit' ? 'auto_confirmed' : 'manual'
+        });
+      }
+      return;
+    }
+    const dismissBtn = e.target.closest('[data-dismiss-alert]');
+    if (dismissBtn) {
+      dismissAutoAlert(dismissBtn.dataset.dismissAlert);
+      return;
+    }
+    if (e.target.closest('[data-detail-outcome]')) {
+      openOutcomeModal(item);
+      return;
+    }
     if (e.target.closest('[data-detail-edit]')) {
       openComposer(item);
       return;
@@ -1721,14 +2650,22 @@ function bindEvents() {
       const tVal = tagBtn.dataset.tagVal || '';
       if (tType === 'cat' && VALID_CATEGORIES.has(tVal)) {
         state.category = tVal;
+        state.status = 'All';
+        state.bias = 'All';
+        state.search = '';
+      } else if (tType === 'status' && VALID_STATUSES.has(tVal)) {
+        state.category = 'All';
+        state.status = tVal;
         state.bias = 'All';
         state.search = '';
       } else if (tType === 'bias' && VALID_BIASES.has(tVal)) {
         state.category = 'All';
+        state.status = 'All';
         state.bias = tVal;
         state.search = '';
       } else if (tType === 'search') {
         state.category = 'All';
+        state.status = 'All';
         state.bias = 'All';
         state.search = tVal;
       }
@@ -1778,6 +2715,117 @@ function bindEvents() {
   });
   dom.removeImgBtn?.addEventListener('click', () => setComposerImage('', null));
 
+  // Status & Auto-Cek controls di Composer
+  dom.statusInput?.addEventListener('change', syncComposerStatusUI);
+  dom.biasInput?.addEventListener('change', () => syncComposerAutoTrackUI({ refreshHint: true }));
+  dom.categoryInput?.addEventListener('change', () => syncComposerAutoTrackUI({ refreshHint: true }));
+  dom.tickerInput?.addEventListener('input', () => syncComposerAutoTrackUI({ refreshHint: true }));
+  dom.autoTrackInput?.addEventListener('change', () => {
+    if (dom.autoTrackInput.checked && dom.yahooSymbolInput && !dom.yahooSymbolInput.value.trim()) {
+      const s = suggestYahooSymbol(dom.categoryInput?.value || 'Crypto', dom.tickerInput?.value || '');
+      if (s.symbol) dom.yahooSymbolInput.value = s.symbol;
+    }
+    syncComposerAutoTrackUI({ refreshHint: true });
+  });
+  dom.suggestYahooBtn?.addEventListener('click', () => {
+    const s = suggestYahooSymbol(dom.categoryInput?.value || 'Crypto', dom.tickerInput?.value || '');
+    if (s.symbol && dom.yahooSymbolInput) {
+      dom.yahooSymbolInput.value = s.symbol;
+      showToast(`Saran simbol diisi: ${s.symbol}`);
+    } else {
+      showToast(s.hint || 'Tidak ada saran otomatis untuk ticker ini.', 3400);
+    }
+    syncComposerAutoTrackUI({ refreshHint: true });
+  });
+
+  // Panel Auto-Cek global & banner alert list
+  dom.globalAutoToggle?.addEventListener('change', () => {
+    state.globalAutoEnabled = Boolean(dom.globalAutoToggle.checked);
+    saveGlobalAutoCheckEnabled(state.globalAutoEnabled);
+    renderAutoPanel();
+    if (state.globalAutoEnabled) {
+      void runAutoChecks({ force: true });
+    } else {
+      showToast('Auto-Cek TP/SL dijeda sementara.');
+    }
+  });
+  dom.autoCheckNowBtn?.addEventListener('click', () => void runAutoChecks({ force: true }));
+  dom.autoAlertList?.addEventListener('click', (e) => {
+    const openBtn = e.target.closest('[data-open-alert-idea]');
+    if (openBtn) {
+      openIdeaDetail(openBtn.dataset.openAlertIdea, { pushHistory: true });
+      return;
+    }
+    const confirmBtn = e.target.closest('[data-confirm-alert]');
+    if (confirmBtn) {
+      void confirmAutoAlert(confirmBtn.dataset.confirmAlert);
+      return;
+    }
+    const manualBtn = e.target.closest('[data-manual-alert]');
+    if (manualBtn) {
+      const target = state.ideas.find((x) => x.id === manualBtn.dataset.manualAlert);
+      const alert = getPendingAlertForIdea(manualBtn.dataset.manualAlert);
+      if (target) {
+        openOutcomeModal(target, {
+          prefillStatus: alert?.kind === 'hit' ? alert.suggestedStatus : 'Target Hit',
+          prefillPrice: alert?.detectedPrice || '',
+          prefillNote: '',
+          source: alert?.kind === 'hit' ? 'auto_confirmed' : 'manual'
+        });
+      }
+      return;
+    }
+    const dismissBtn = e.target.closest('[data-dismiss-alert]');
+    if (dismissBtn) {
+      dismissAutoAlert(dismissBtn.dataset.dismissAlert);
+    }
+  });
+
+  // Quick Outcome Modal controls
+  dom.closeOutcomeBtn?.addEventListener('click', closeOutcomeModal);
+  dom.cancelOutcomeBtn?.addEventListener('click', closeOutcomeModal);
+  dom.outcomeModal?.addEventListener('click', (e) => {
+    if (e.target === dom.outcomeModal) closeOutcomeModal();
+  });
+  dom.outcomeStatusBtns?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-om-status]');
+    if (!btn) return;
+    setOutcomeModalStatus(btn.dataset.omStatus);
+  });
+  dom.outcomeForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!isAdminAuthed() || !state.omIdeaId) return;
+    const item = state.ideas.find((x) => x.id === state.omIdeaId);
+    if (!item) {
+      closeOutcomeModal();
+      return;
+    }
+    if (dom.saveOutcomeBtn) dom.saveOutcomeBtn.disabled = true;
+    try {
+      const st = normalizeIdeaStatus(state.omStatus);
+      await updateGlobalIdeaOutcome(item.id, {
+        status: st,
+        outcomePrice: st !== 'Active' ? (dom.omPriceInput?.value.trim() || '') : '',
+        outcomeNote: st !== 'Active' ? (dom.omNoteInput?.value.trim() || '') : '',
+        outcomeSource: st !== 'Active' ? state.omSource : '',
+        closedAtMs: st !== 'Active'
+          ? (normalizeIdeaStatus(item.status) === st && item.closedAtMs ? item.closedAtMs : Date.now())
+          : null
+      });
+      if (st !== 'Active') {
+        delete state.autoAlerts[item.id];
+      }
+      renderAutoPanel();
+      closeOutcomeModal();
+      showToast(`Status diperbarui ke ${st}.`);
+    } catch (err) {
+      console.error(err);
+      showToast(err.message || 'Gagal menyimpan status ke Firestore.', 3600);
+    } finally {
+      if (dom.saveOutcomeBtn) dom.saveOutcomeBtn.disabled = false;
+    }
+  });
+
   ['dragenter', 'dragover'].forEach((evt) => {
     dom.dropzone?.addEventListener(evt, (e) => {
       e.preventDefault();
@@ -1818,15 +2866,70 @@ function bindEvents() {
       showToast('Judul dan deskripsi wajib diisi.');
       return;
     }
+    const category = dom.categoryInput?.value || 'Crypto';
+    const ticker = dom.tickerInput?.value.trim().toUpperCase() || '';
+    const bias = dom.biasInput?.value || 'Bullish';
+    const entry = dom.entryInput?.value.trim() || '';
+    const tp = dom.tpInput?.value.trim() || '';
+    const sl = dom.slInput?.value.trim() || '';
+    const status = normalizeIdeaStatus(dom.statusInput?.value);
+    const autoTrackReq = Boolean(dom.autoTrackInput?.checked);
+    const yahooSymbol = dom.yahooSymbolInput?.value.trim().toUpperCase() || '';
+
+    if (autoTrackReq) {
+      if (bias === 'Neutral') {
+        showToast('Auto-Cek tidak bisa diaktifkan untuk bias Neutral.', 3400);
+        return;
+      }
+      if (!YAHOO_SYMBOL_REGEX.test(yahooSymbol)) {
+        showToast('Simbol Yahoo tidak valid (tanpa garis miring /, contoh: BBCA.JK atau BTC-USD).', 3800);
+        dom.yahooSymbolInput?.focus();
+        return;
+      }
+      const tpNum = parsePrice(tp);
+      const slNum = parsePrice(sl);
+      if (!(Number.isFinite(tpNum) && tpNum > 0) && !(Number.isFinite(slNum) && slNum > 0)) {
+        showToast('Isi minimal salah satu harga Take Profit atau Stop Loss untuk Auto-Cek.', 3800);
+        dom.tpInput?.focus();
+        return;
+      }
+    }
+
+    const existing = state.editingId ? state.ideas.find((x) => x.id === state.editingId) : null;
+    const isClosed = status !== 'Active';
+    const closedAtMs = isClosed
+      ? (existing && normalizeIdeaStatus(existing.status) === status && existing.closedAtMs
+        ? existing.closedAtMs
+        : Date.now())
+      : null;
+
+    const resetAutoFrom = Boolean(dom.resetAutoFromInput?.checked);
+    const levelOrSymChanged = existing
+      ? (existing.yahooSymbol !== yahooSymbol || existing.tp !== tp || existing.sl !== sl || existing.bias !== bias || !existing.autoTrack)
+      : true;
+    const autoCheckFromMs = autoTrackReq
+      ? (existing && !resetAutoFrom && !levelOrSymChanged && existing.autoCheckFromMs
+        ? existing.autoCheckFromMs
+        : Date.now())
+      : null;
+
     const payload = {
       title,
       description,
-      category: dom.categoryInput?.value || 'Crypto',
-      ticker: dom.tickerInput?.value.trim().toUpperCase() || '',
-      bias: dom.biasInput?.value || 'Bullish',
-      entry: dom.entryInput?.value.trim() || '',
-      tp: dom.tpInput?.value.trim() || '',
-      sl: dom.slInput?.value.trim() || '',
+      category,
+      ticker,
+      bias,
+      entry,
+      tp,
+      sl,
+      status,
+      outcomePrice: isClosed ? (dom.outcomePriceInput?.value.trim() || '') : '',
+      outcomeNote: isClosed ? (dom.outcomeNoteInput?.value.trim() || '') : '',
+      outcomeSource: isClosed ? (existing?.outcomeSource && normalizeIdeaStatus(existing.status) === status ? existing.outcomeSource : 'manual') : '',
+      closedAtMs,
+      autoTrack: autoTrackReq,
+      yahooSymbol: autoTrackReq ? yahooSymbol : yahooSymbol,
+      autoCheckFromMs,
       imageDataUrl: state.imageDataUrl,
       imageMeta: state.imageMeta
     };
@@ -1879,9 +2982,11 @@ function bindEvents() {
       if (dom.authPassword) dom.authPassword.value = '';
       setAuthPasswordVisible(false);
       syncAdminUI();
+      renderAutoPanel();
       renderView();
       closeAuthModal();
       showToast('Login Admin berhasil.');
+      if (state.loaded) void runAutoChecks({ force: false });
     } catch (err) {
       setAuthAlert(dom.authAlert, formatGlobalAuthError(err, 'Gagal login Admin.'), 'error');
     } finally {
@@ -1919,7 +3024,9 @@ function bindEvents() {
     await signOutGlobalIdeasAdmin();
     state.user = null;
     if (dom.authResetView) dom.authResetView.hidden = true;
+    state.autoAlerts = {};
     syncAdminUI();
+    renderAutoPanel();
     renderView();
     showToast('Logout Admin berhasil.');
   });
@@ -1931,6 +3038,8 @@ function bindEvents() {
         closeDisclaimerModal({ persistChoice: false, acknowledgeSession: true });
       } else if (dom.lightboxModal?.classList.contains('open')) {
         closeLightbox();
+      } else if (dom.outcomeModal?.classList.contains('open')) {
+        closeOutcomeModal();
       } else if (dom.composerModal?.classList.contains('open')) {
         closeComposer();
       } else if (dom.authModal?.classList.contains('open')) {
@@ -1992,8 +3101,11 @@ async function init() {
     try {
       await initGlobalIdeasAuth((user) => {
         state.user = user;
+        if (!user) state.autoAlerts = {};
         syncAdminUI();
+        renderAutoPanel();
         renderView();
+        if (user && state.loaded) void runAutoChecks({ force: false });
       });
     } catch (err) {
       console.warn('Auth init gagal:', err);
@@ -2009,7 +3121,9 @@ async function init() {
         state.loadError = false;
         dom.statusStrip?.classList.remove('offline', 'demo', 'sheet-warn');
         if (dom.statusText) dom.statusText.textContent = `Live • ${rows.length} Mapping Idea`;
+        renderAutoPanel();
         renderView();
+        if (isAdminAuthed()) void runAutoChecks({ force: false });
       },
       (err) => {
         console.warn('Snapshot global_ideas error:', err);

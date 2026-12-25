@@ -11,7 +11,7 @@
  */
 export const CONFIG = {
   // Versi aplikasi (sumber tunggal untuk UI User & Admin)
-  APP_VERSION: '1.2.0',
+  APP_VERSION: '1.3.0',
   // Versi teks disclaimer (ubah jika isi disclaimer direvisi agar muncul ulang ke semua pengguna)
   DISCLAIMER_VERSION: '1.0',
 

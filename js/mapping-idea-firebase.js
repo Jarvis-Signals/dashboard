@@ -134,8 +134,22 @@ export async function signOutGlobalIdeasAdmin() {
   cachedUser = null;
 }
 
+const VALID_IDEA_STATUSES = new Set(['Active', 'Target Hit', 'Stoploss Hit', 'BE', 'Invalid']);
+
+export function normalizeIdeaStatus(raw) {
+  const s = String(raw || '').trim();
+  return VALID_IDEA_STATUSES.has(s) ? s : 'Active';
+}
+
+function normalizeNullableMs(val) {
+  if (val === null || val === undefined || val === '') return null;
+  const n = Number(val);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
 function mapDocToIdea(docSnap) {
   const d = docSnap.data() || {};
+  const status = normalizeIdeaStatus(d.status);
   return {
     id: docSnap.id,
     title: String(d.title || '').trim(),
@@ -146,6 +160,14 @@ function mapDocToIdea(docSnap) {
     entry: d.entry !== undefined && d.entry !== null ? String(d.entry).trim() : '',
     tp: d.tp !== undefined && d.tp !== null ? String(d.tp).trim() : '',
     sl: d.sl !== undefined && d.sl !== null ? String(d.sl).trim() : '',
+    status,
+    outcomePrice: d.outcomePrice !== undefined && d.outcomePrice !== null ? String(d.outcomePrice).trim() : '',
+    outcomeNote: d.outcomeNote !== undefined && d.outcomeNote !== null ? String(d.outcomeNote) : '',
+    outcomeSource: d.outcomeSource === 'auto_confirmed' || d.outcomeSource === 'manual' ? d.outcomeSource : '',
+    closedAtMs: normalizeNullableMs(d.closedAtMs),
+    autoTrack: Boolean(d.autoTrack),
+    yahooSymbol: String(d.yahooSymbol || '').trim().toUpperCase(),
+    autoCheckFromMs: normalizeNullableMs(d.autoCheckFromMs),
     imageDataUrl: typeof d.imageDataUrl === 'string' ? d.imageDataUrl : '',
     imageMeta: d.imageMeta || null,
     createdAtMs: Number.isFinite(Number(d.createdAtMs)) ? Number(d.createdAtMs) : Date.now(),
@@ -191,6 +213,10 @@ export async function createGlobalIdea(payload) {
   const { sdk, db } = await ensureFirestore();
   const now = Date.now();
   const colRef = sdk.collection(db, getGlobalIdeasCollectionName());
+  const status = normalizeIdeaStatus(payload.status);
+  const isClosed = status !== 'Active';
+  const autoTrack = Boolean(payload.autoTrack) && String(payload.bias || 'Neutral') !== 'Neutral';
+  const yahooSymbol = String(payload.yahooSymbol || '').trim().toUpperCase();
   const docData = {
     title: String(payload.title || '').trim(),
     description: String(payload.description || '').trim(),
@@ -200,6 +226,16 @@ export async function createGlobalIdea(payload) {
     entry: String(payload.entry || '').trim(),
     tp: String(payload.tp || '').trim(),
     sl: String(payload.sl || '').trim(),
+    status,
+    outcomePrice: isClosed ? String(payload.outcomePrice || '').trim() : '',
+    outcomeNote: isClosed ? String(payload.outcomeNote || '').trim() : '',
+    outcomeSource: isClosed
+      ? (payload.outcomeSource === 'auto_confirmed' ? 'auto_confirmed' : 'manual')
+      : '',
+    closedAtMs: isClosed ? (normalizeNullableMs(payload.closedAtMs) || now) : null,
+    autoTrack,
+    yahooSymbol,
+    autoCheckFromMs: autoTrack ? (normalizeNullableMs(payload.autoCheckFromMs) || now) : null,
     imageDataUrl: typeof payload.imageDataUrl === 'string' ? payload.imageDataUrl : '',
     imageMeta: payload.imageMeta || null,
     createdAtMs: now,
@@ -213,6 +249,11 @@ export async function createGlobalIdea(payload) {
 export async function updateGlobalIdea(id, payload) {
   const { sdk, db } = await ensureFirestore();
   const ref = sdk.doc(db, getGlobalIdeasCollectionName(), String(id));
+  const now = Date.now();
+  const status = normalizeIdeaStatus(payload.status);
+  const isClosed = status !== 'Active';
+  const autoTrack = Boolean(payload.autoTrack) && String(payload.bias || 'Neutral') !== 'Neutral';
+  const yahooSymbol = String(payload.yahooSymbol || '').trim().toUpperCase();
   const docData = {
     title: String(payload.title || '').trim(),
     description: String(payload.description || '').trim(),
@@ -222,9 +263,39 @@ export async function updateGlobalIdea(id, payload) {
     entry: String(payload.entry || '').trim(),
     tp: String(payload.tp || '').trim(),
     sl: String(payload.sl || '').trim(),
+    status,
+    outcomePrice: isClosed ? String(payload.outcomePrice || '').trim() : '',
+    outcomeNote: isClosed ? String(payload.outcomeNote || '').trim() : '',
+    outcomeSource: isClosed
+      ? (payload.outcomeSource === 'auto_confirmed' ? 'auto_confirmed' : 'manual')
+      : '',
+    closedAtMs: isClosed ? (normalizeNullableMs(payload.closedAtMs) || now) : null,
+    autoTrack,
+    yahooSymbol,
+    autoCheckFromMs: autoTrack ? (normalizeNullableMs(payload.autoCheckFromMs) || now) : null,
     imageDataUrl: typeof payload.imageDataUrl === 'string' ? payload.imageDataUrl : '',
     imageMeta: payload.imageMeta || null,
-    updatedAtMs: Date.now()
+    updatedAtMs: now
+  };
+  await sdk.updateDoc(ref, docData);
+  return { id: String(id), ...docData };
+}
+
+export async function updateGlobalIdeaOutcome(id, patch = {}) {
+  const { sdk, db } = await ensureFirestore();
+  const ref = sdk.doc(db, getGlobalIdeasCollectionName(), String(id));
+  const now = Date.now();
+  const status = normalizeIdeaStatus(patch.status);
+  const isClosed = status !== 'Active';
+  const docData = {
+    status,
+    outcomePrice: isClosed ? String(patch.outcomePrice || '').trim() : '',
+    outcomeNote: isClosed ? String(patch.outcomeNote || '').trim() : '',
+    outcomeSource: isClosed
+      ? (patch.outcomeSource === 'auto_confirmed' ? 'auto_confirmed' : 'manual')
+      : '',
+    closedAtMs: isClosed ? (normalizeNullableMs(patch.closedAtMs) || now) : null,
+    updatedAtMs: now
   };
   await sdk.updateDoc(ref, docData);
   return { id: String(id), ...docData };

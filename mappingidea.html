@@ -76,6 +76,7 @@
           <p class="mi-hero-sub">Analisa teknikal &amp; pemetaan chart IDX, Crypto, Forex &amp; Komoditas</p>
         </div>
         <div class="mi-hero-stats">
+          <div id="miOutcomeStats" class="mi-outcome-stats" aria-label="Ringkasan hasil TP/SL"></div>
           <div id="miBiasStats" class="mi-bias-stats" aria-label="Ringkasan bias pasar"></div>
           <span class="mi-hero-count">
             <span class="mi-hero-count-dot" aria-hidden="true"></span>
@@ -113,6 +114,14 @@
                 </svg>
               </button>
             </div>
+            <select id="miStatusSelect" class="mi-select" aria-label="Filter status hasil">
+              <option value="All">Semua Status</option>
+              <option value="Active">Active</option>
+              <option value="Target Hit">Target Hit</option>
+              <option value="Stoploss Hit">Stoploss Hit</option>
+              <option value="BE">BE (Breakeven)</option>
+              <option value="Invalid">Invalid / Closed</option>
+            </select>
             <select id="miBiasSelect" class="mi-select" aria-label="Filter bias">
               <option value="All">Semua Bias</option>
               <option value="Bullish">Bullish</option>
@@ -125,6 +134,28 @@
             </select>
           </div>
         </div>
+      </section>
+
+      <!-- Panel Admin: Saklar Global Auto-Cek & Banner Konfirmasi Hit TP/SL -->
+      <section id="miAutoPanel" class="mi-auto-panel admin-only" aria-label="Kontrol Auto-Cek TP/SL Admin" hidden>
+        <div class="mi-auto-bar">
+          <div class="mi-auto-bar-left">
+            <label class="mi-switch-inline" for="miGlobalAutoToggle">
+              <input id="miGlobalAutoToggle" type="checkbox" class="mi-switch-input" checked />
+              <span class="mi-switch-track" aria-hidden="true"><span class="mi-switch-thumb"></span></span>
+              <span class="mi-switch-label">Auto-Cek TP/SL</span>
+            </label>
+            <span id="miAutoStatusMeta" class="mi-auto-meta">Menunggu login Admin...</span>
+          </div>
+          <button id="miAutoCheckNowBtn" type="button" class="mi-auto-check-btn">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12a9 9 0 1 1-2.64-6.36"></path>
+              <polyline points="21 3 21 9 15 9"></polyline>
+            </svg>
+            <span id="miAutoCheckNowLabel">Cek Sekarang</span>
+          </button>
+        </div>
+        <div id="miAutoAlertList" class="mi-auto-alert-list" hidden></div>
       </section>
 
       <section id="miFeed" class="mi-feed" aria-live="polite" aria-label="Daftar Mapping Idea"></section>
@@ -167,7 +198,7 @@
         </span>
         <span class="footer-credit">Powered <strong>Folk Trader</strong> 2026</span>
         <span class="footer-sep-dot" aria-hidden="true">·</span>
-        <span class="footer-version" data-app-version title="Versi aplikasi">v1.2.0</span>
+        <span class="footer-version" data-app-version title="Versi aplikasi">v1.3.0</span>
         <span class="footer-sep-dot" aria-hidden="true">·</span>
         <button type="button" class="footer-disclaimer-btn" data-open-disclaimer>Disclaimer</button>
       </div>
@@ -278,7 +309,7 @@
           </div>
 
           <details class="mi-levels-details">
-            <summary>Level Trading Opsional (Entry / TP / SL)</summary>
+            <summary>Level Trading, Status Hasil &amp; Auto-Cek TP/SL</summary>
             <div class="mi-meta-grid">
               <label class="mi-field">
                 <span>Entry</span>
@@ -293,12 +324,111 @@
                 <input id="miSlInput" type="text" placeholder="mis. 94000" />
               </label>
             </div>
+
+            <div class="mi-composer-subbox">
+              <div class="mi-subbox-head">
+                <span class="mi-subbox-title">Status Hasil Ide</span>
+                <span class="mi-subbox-hint">Manual selalu diprioritaskan</span>
+              </div>
+              <div class="mi-status-grid">
+                <label class="mi-field">
+                  <span>Status</span>
+                  <select id="miStatusInput">
+                    <option value="Active">Active (Berjalan)</option>
+                    <option value="Target Hit">Target Hit (TP)</option>
+                    <option value="Stoploss Hit">Stoploss Hit (SL)</option>
+                    <option value="BE">BE (Breakeven)</option>
+                    <option value="Invalid">Invalid / Closed</option>
+                  </select>
+                </label>
+                <label id="miOutcomePriceField" class="mi-field" hidden>
+                  <span>Harga Kena (opsional)</span>
+                  <input id="miOutcomePriceInput" type="text" placeholder="mis. 102000" />
+                </label>
+              </div>
+              <label id="miOutcomeNoteField" class="mi-field" style="margin-top:8px;" hidden>
+                <span>Catatan Evaluasi (opsional)</span>
+                <textarea id="miOutcomeNoteInput" class="mi-note-textarea" rows="2" maxlength="1000" placeholder="mis. TP tersentuh pada breakout sesi New York"></textarea>
+              </label>
+            </div>
+
+            <div class="mi-composer-subbox mi-composer-subbox--auto">
+              <div class="mi-auto-toggle-row">
+                <label class="mi-switch-inline" for="miAutoTrackInput">
+                  <input id="miAutoTrackInput" type="checkbox" class="mi-switch-input" />
+                  <span class="mi-switch-track" aria-hidden="true"><span class="mi-switch-thumb"></span></span>
+                  <span class="mi-switch-label">Auto-Cek TP/SL (Yahoo Finance)</span>
+                </label>
+                <span class="mi-auto-pill-mode">Mode Konfirmasi</span>
+              </div>
+              <p class="mi-subbox-desc">Default <strong>OFF</strong>. Saat aktif, halaman Admin memeriksa harga via proxy Yahoo Finance lalu menampilkan banner konfirmasi (tidak menimpa status secara otomatis).</p>
+              <div id="miAutoTrackFieldsWrap" class="mi-autotrack-fields" hidden>
+                <label class="mi-field">
+                  <span>Simbol Yahoo Finance (tanpa garis miring <code>/</code>)</span>
+                  <div class="mi-yahoo-input-row">
+                    <input id="miYahooSymbolInput" type="text" maxlength="20" placeholder="BBCA.JK, BTC-USD, EURUSD=X" autocomplete="off" />
+                    <button id="miSuggestYahooBtn" type="button" class="mi-action-btn">Saran</button>
+                  </div>
+                </label>
+                <p id="miYahooHint" class="mi-yahoo-hint"></p>
+                <div id="miAutoBaselineRow" class="mi-auto-baseline-row" hidden>
+                  <span id="miAutoBaselineText">Titik awal evaluasi: -</span>
+                  <label class="mi-check-inline">
+                    <input id="miResetAutoFromInput" type="checkbox" />
+                    <span>Reset evaluasi ke waktu sekarang</span>
+                  </label>
+                </div>
+              </div>
+            </div>
           </details>
         </div>
 
         <div class="mi-composer-foot">
           <button id="miCancelComposerBtn" type="button" class="btn-retry">Batal</button>
           <button id="miPublishBtn" type="submit" class="mi-publish-btn">Publikasikan</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal Update Status Cepat (khusus build admin) -->
+  <div id="miOutcomeModal" class="modal-backdrop admin-only" role="dialog" aria-modal="true" aria-labelledby="miOutcomeModalTitle" hidden>
+    <div class="modal mi-outcome-modal">
+      <div class="mi-composer-head">
+        <div>
+          <h3 id="miOutcomeModalTitle" class="mi-composer-title">Update Status Ide</h3>
+          <p id="miOutcomeModalSub" class="mi-outcome-sub">-</p>
+        </div>
+        <button id="miCloseOutcomeBtn" type="button" class="icon-btn" aria-label="Tutup">
+          <svg viewBox="0 0 14 14" width="14" height="14" aria-hidden="true">
+            <path stroke="currentColor" stroke-width="1.6" d="m1.5 1.5 11 11m0-11-11 11" stroke-linecap="round"></path>
+          </svg>
+        </button>
+      </div>
+      <form id="miOutcomeForm">
+        <div class="mi-composer-body">
+          <div id="miOutcomeStatusBtns" class="mi-om-status-grid" role="radiogroup" aria-label="Pilih status ide">
+            <button type="button" class="mi-om-status-btn is-active-opt" data-om-status="Active">Active</button>
+            <button type="button" class="mi-om-status-btn is-tp-opt" data-om-status="Target Hit">Target Hit (TP)</button>
+            <button type="button" class="mi-om-status-btn is-sl-opt" data-om-status="Stoploss Hit">Stoploss Hit (SL)</button>
+            <button type="button" class="mi-om-status-btn is-be-opt" data-om-status="BE">BE (Breakeven)</button>
+            <button type="button" class="mi-om-status-btn is-inv-opt" data-om-status="Invalid">Invalid / Closed</button>
+          </div>
+          <div id="miOmFieldsWrap" class="mi-om-fields">
+            <label class="mi-field">
+              <span>Harga Kena (opsional)</span>
+              <input id="miOmPriceInput" type="text" placeholder="mis. 102000" />
+            </label>
+            <label class="mi-field">
+              <span>Catatan Evaluasi (opsional)</span>
+              <textarea id="miOmNoteInput" class="mi-note-textarea" rows="3" maxlength="1000" placeholder="Tambahkan catatan singkat hasil eksekusi / alasan invalid..."></textarea>
+            </label>
+          </div>
+          <p id="miOmSourceNote" class="mi-om-source-note">Sumber status: Manual Admin (menonaktifkan pengecekan otomatis untuk ide ini).</p>
+        </div>
+        <div class="mi-composer-foot">
+          <button id="miCancelOutcomeBtn" type="button" class="btn-retry">Batal</button>
+          <button id="miSaveOutcomeBtn" type="submit" class="mi-publish-btn">Simpan Status</button>
         </div>
       </form>
     </div>
@@ -443,7 +573,7 @@
 
         <div class="tv-auth-footer">
           <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg>
-          <span>Akses khusus Admin Folk Trader · Firebase Auth · <span data-app-version>v1.2.0</span></span>
+          <span>Akses khusus Admin Folk Trader · Firebase Auth · <span data-app-version>v1.3.0</span></span>
         </div>
       </div>
     </div>
