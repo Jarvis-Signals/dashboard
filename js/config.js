@@ -26,6 +26,7 @@ export const CONFIG = {
   FIREBASE_SIGNALS_COLLECTION: 'signals',
   FIREBASE_RECAP_COLLECTION: 'recap',
   FIREBASE_GLOBAL_IDEAS_COLLECTION: 'global_ideas',
+  FIREBASE_SCREENER_COLLECTION: 'screener_snapshot',
   FIREBASE_CONFIG: {
     apiKey: 'AIzaSyBm_K0E5H9IDV5kH1OURvQR76gKnZWuU6k',
     authDomain: 'dti-folk-trader-72ee9.firebaseapp.com',
@@ -89,9 +90,7 @@ export const STORAGE_KEYS = {
   recapSyncState: 'dti_recap_sync_state_yf',
   activeSort: 'dti_active_sort_yf',
   shareChartIndicators: 'dti_share_chart_indicators',
-  disclaimerAck: 'dti_disclaimer_ack_version',
-  screenerCache: 'dti_screener_cache_v1',
-  screenerBookmarks: 'dti_screener_bookmarks_v1'
+  disclaimerAck: 'dti_disclaimer_ack_version'
 };
 
 // Chart candlestick interaktif open-source (Apache-2.0) untuk merender OHLCV Yahoo Finance

@@ -21,7 +21,9 @@ const CORE_ASSETS = [
   './js/calculator.js',
   './js/mapping-idea-firebase.js',
   './js/mapping-idea.js',
-  './js/screener-engine.js',
+  './js/idx-universe.js',
+  './js/technicals.js',
+  './js/screener-firebase.js',
   './js/screener.js'
 ];
 
@@ -30,9 +32,7 @@ const OPTIONAL_ASSETS = [
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-maskable-512.png',
-  './icons/apple-touch-icon.png',
-  './data/idx-universe.json',
-  './data/screener-idx.json'
+  './icons/apple-touch-icon.png'
 ];
 
 function fetchFresh(requestOrUrl, redirect = 'follow') {
@@ -128,7 +128,7 @@ async function networkFirst(request, fallbackKey) {
       // Bersihkan flag redirected sebelum masuk cache agar fallback offline navigasi selalu valid.
       const cleanResponse = await stripRedirect(rawResponse);
       // Cache selalu di bawah URL request asli agar navigasi antar halaman
-      // (./ vs ./kalkulator vs ./mappingidea) tidak saling menimpa.
+      // (./ vs ./kalkulator vs ./mappingidea vs ./screener) tidak saling menimpa.
       await cache.put(request, cleanResponse.clone());
       return cleanResponse;
     }

@@ -64,13 +64,7 @@ Jangan buka `index.html` lewat `file://`. Jalankan lewat server HTTP lokal, misa
 - **`css/styles.css`**: Style `.idea-card--bep`, `.bep-banner`, `.winrate-bar-bep`, `.legend-dot.is-bep`, `.ladder-dot.is-bep`, `.ladder-marker--bep` (`height: 15px`), `.auto-bep-check.is-disabled`, `.form-hint`.
 - **`sw.js`**: Menaikkan `CACHE_NAME` ke `dti-shell-v48`.
 
-## Pembaruan v1.3.1
+## Pembaruan v1.4.0
 - Nama PWA saat instalasi diubah menjadi **`Dashboard FTA`** (`manifest.webmanifest`, `apple-mobile-web-app-title`, `application-name`).
 - Pembaruan PWA kini sepenuhnya **manual** (menghapus auto `skipWaiting()` di `sw.js`, reload hanya setelah tombol **Muat Ulang** ditekan, serta integrasi banner update + tombol **Cek Update** di `index`, `kalkulator`, dan `mappingidea`).
 - `CONFIG.APP_VERSION`: `'1.3.1'`, `CACHE_NAME`: `'dti-shell-v1.4.0'`, `CONFIG.DISCLAIMER_VERSION`: tetap `'1.0'`.
-
-## Pembaruan v1.4.0 (Screener Teknikal Saham IDX — MVP Kurasi)
-- Halaman baru `./screener` (`screener.html`, `css/screener.css`, `js/screener-engine.js`, `js/screener.js`).
-- Daftar kurasi 80 emiten likuid di `data/idx-universe.json` (Core 40 / Likuid 40) + fitur **Cek 1 Ticker Bebas** (on-demand via `YAHOO_PROXY_URL`).
-- Snapshot `data/screener-idx.json` awalnya `pending` (tanpa harga palsu); dapat diisi via `node scripts/update-screener.mjs`, GitHub Actions `.github/workflows/update-screener.yml`, atau tombol **Scan Kurasi** di browser (+ **Export JSON** khusus Admin).
-- Tidak mengubah `admin/firestore.rules` maupun `worker/yahoo-proxy.js`.

@@ -1,1299 +1,1785 @@
-import { CONFIG, STORAGE_KEYS } from './config.js';
-import {
-  isYahooProxyConfigured,
-  fetchYahooChart,
-  ensureLightweightCharts
-} from './api.js';
-import {
-  escapeHtml,
-  safeUrl,
-  formatPrice,
-  formatVolume,
-  buildStockbitLogoUrl,
-  buildYahooFinanceUrl
-} from './utils.js';
+import { CONFIG } from './config.js';
+import { isYahooProxyConfigured, fetchYahooChart, ensureLightweightCharts } from './api.js';
 import { initDisclaimer, isDisclaimerOpen, closeDisclaimerModal } from './disclaimer.js';
 import { initPWA } from './pwa.js';
 import {
-  normalizeIdxTicker,
-  buildYahooIdxSymbol,
-  extractCandlesFromYahooJson,
-  aggregateWeeklyCandles,
-  buildScreenerRecordFromYahoo,
-  buildLineOverlaySeries
-} from './screener-engine.js';
+  escapeHtml,
+  formatPrice,
+  formatVolume,
+  formatSignedPct,
+  buildStockbitLogoUrl,
+  buildYahooFinanceUrl,
+  getIdxMarketStatus
+} from './utils.js';
+import {
+  DEFAULT_LQ45,
+  DEFAULT_IDX80,
+  DEFAULT_CUSTOM_TICKERS,
+  MAX_UNIVERSE_TICKERS,
+  parseCustomTickerList,
+  UNIVERSE_LABELS,
+  normalizeTickerCode,
+  toYahooIdxSymbol,
+  getStockMeta,
+  resolveUniverseEntries,
+  buildInvestingSearchUrl
+} from './idx-universe.js';
+import {
+  getRatingMeta,
+  analyzeCandlesTechnical,
+  calcSMASeries,
+  calcEMASeries,
+  summarizeForSnapshot,
+  computeSnapshotStats,
+} from './technicals.js';
+import {
+  isScreenerFirebaseConfigured,
+  getScreenerUser,
+  initScreenerAuth,
+  formatScreenerAuthError,
+  signInScreenerAdmin,
+  sendScreenerPasswordReset,
+  signOutScreenerAdmin,
+  subscribeScreenerSnapshot,
+  subscribeUniverseConfig,
+  saveScreenerSnapshot,
+  saveUniverseConfig
+} from './screener-firebase.js';
 
-const THEME_KEY = STORAGE_KEYS.theme || 'dti_theme';
-const CACHE_KEY = STORAGE_KEYS.screenerCache || 'dti_screener_cache_v1';
-const BOOKMARKS_KEY = STORAGE_KEYS.screenerBookmarks || 'dti_screener_bookmarks_v1';
+const THEME_KEY = 'dti_theme';
+const SNAP_CACHE_PREFIX = 'dti_screener_snap_v1_';
 
-const state = {
-  universe: [],
-  universeMap: new Map(),
-  records: [],
-  customRecords: new Map(), // ticker -> record (Cek Bebas)
-  candlesCache: new Map(),  // ticker -> raw daily candles array (in-memory session)
-  bookmarks: new Set(),
-  sourceMode: 'pending',    // 'eod' | 'cache' | 'live' | 'pending'
-  marketDate: null,
-  generatedAt: null,
-  timeframe: '1d',
-  search: '',
-  ratingFilter: 'All',
-  sectorFilter: 'All',
-  tierFilter: 'All',
-  minValueIdr: 0,
-  sortMode: 'score_desc',
-  preset: 'All',
-  scanning: false,
-  cancelScanRequested: false,
-  activeDetailTicker: null,
-  detailTimeframe: '1d',
-  detailTab: 'overview',
-  chartInstance: null,
-  chartLoadedTicker: null,
-  showMaOverlay: true
+const TIMEFRAME_CONFIG = {
+  '15m': { label: '15m', yahooInterval: '15m', chartRange: '1mo', scanRange: '1mo', isIntraday: true },
+  '1h':  { label: '1H',  yahooInterval: '1h',  chartRange: '3mo', scanRange: '3mo', isIntraday: true },
+  '1d':  { label: '1D',  yahooInterval: '1d',  chartRange: '1y',  scanRange: '1y',  isIntraday: false },
+  '1w':  { label: '1W',  yahooInterval: '1wk', chartRange: '5y',  scanRange: '5y',  isIntraday: false }
 };
 
-const dom = {};
+const OVERLAY_COLORS = {
+  ema20: '#38bdf8',
+  sma50: '#f59e0b',
+  sma200: '#a78bfa'
+};
+
+const $ = (id) => document.getElementById(id);
+
+const dom = {
+  widgetTop: $('scWidgetTop'),
+  themeBtn: $('themeBtn'),
+  themeColorMeta: $('themeColorMeta'),
+  statusText: $('statusText'),
+  notice: $('scNotice'),
+  noticeText: $('scNoticeText'),
+  marketBadge: $('scMarketBadge'),
+  countMeta: $('scCountMeta'),
+  lastScanText: $('scLastScanText'),
+  kpiTotal: $('scKpiTotal'),
+  kpiUniverseSub: $('scKpiUniverseSub'),
+  kpiBullish: $('scKpiBullish'),
+  kpiStrongBuySub: $('scKpiStrongBuySub'),
+  kpiNeutral: $('scKpiNeutral'),
+  kpiBearish: $('scKpiBearish'),
+  kpiStrongSellSub: $('scKpiStrongSellSub'),
+  kpiVolSpike: $('scKpiVolSpike'),
+  kpiBreakout: $('scKpiBreakout'),
+  kpiAvgRsiSub: $('scKpiAvgRsiSub'),
+  chartCard: $('scChartCard'),
+  symbolLogo: $('scSymbolLogo'),
+  symbolCode: $('scSymbolCode'),
+  symbolSector: $('scSymbolSector'),
+  symbolRatingBadge: $('scSymbolRatingBadge'),
+  symbolName: $('scSymbolName'),
+  priceNow: $('scPriceNow'),
+  priceChg: $('scPriceChg'),
+  investingLink: $('scInvestingLink'),
+  yahooLink: $('scYahooLink'),
+  refreshChartBtn: $('scRefreshChartBtn'),
+  quickForm: $('scQuickForm'),
+  quickInput: $('scQuickInput'),
+  ohlcBar: $('scOhlcBar'),
+  chartMeta: $('scChartMeta'),
+  chartMount: $('scChartMount'),
+  chartState: $('scChartState'),
+  gaugeMA: $('scGaugeMA'),
+  gaugeMALabel: $('scGaugeMALabel'),
+  gaugeMACounts: $('scGaugeMACounts'),
+  gaugeSummary: $('scGaugeSummary'),
+  gaugeSummaryLabel: $('scGaugeSummaryLabel'),
+  gaugeSummaryCounts: $('scGaugeSummaryCounts'),
+  gaugeOsc: $('scGaugeOsc'),
+  gaugeOscLabel: $('scGaugeOscLabel'),
+  gaugeOscCounts: $('scGaugeOscCounts'),
+  quickTechStrip: $('scQuickTechStrip'),
+  toggleDetailBtn: $('scToggleDetailBtn'),
+  detailPanel: $('scDetailPanel'),
+  maDetailBadge: $('scMaDetailBadge'),
+  maTableBody: $('scMaTableBody'),
+  oscDetailBadge: $('scOscDetailBadge'),
+  oscTableBody: $('scOscTableBody'),
+  pivotTableBody: $('scPivotTableBody'),
+  searchInput: $('scSearchInput'),
+  sectorSelect: $('scSectorSelect'),
+  signalFilter: $('scSignalFilter'),
+  sortSelect: $('scSortSelect'),
+  exportCsvBtn: $('scExportCsvBtn'),
+  ratingChips: $('scRatingChips'),
+  tableWrap: $('scTableWrap'),
+  tableBody: $('scTableBody'),
+  cardsGrid: $('scCardsGrid'),
+  emptyState: $('scEmptyState'),
+  emptyTitle: $('scEmptyTitle'),
+  emptyDesc: $('scEmptyDesc'),
+  toast: $('toast'),
+  adminAuthBtn: $('scAdminAuthBtn'),
+  manageUniverseBtn: $('scManageUniverseBtn'),
+  runScanBtn: $('scRunScanBtn'),
+  cancelScanBtn: $('scCancelScanBtn'),
+  progressCard: $('scProgressCard'),
+  progressLabel: $('scProgressLabel'),
+  progressPct: $('scProgressPct'),
+  progressFill: $('scProgressFill'),
+  authModal: $('scAuthModal'),
+  authBackBtn: $('scAuthBackBtn'),
+  closeAuthBtn: $('scCloseAuthBtn'),
+  authLoginView: $('scAuthLoginView'),
+  authResetView: $('scAuthResetView'),
+  authSessionView: $('scAuthSessionView'),
+  authAlert: $('scAuthAlert'),
+  authForm: $('scAuthForm'),
+  authEmail: $('scAuthEmail'),
+  authPassword: $('scAuthPassword'),
+  authTogglePwdBtn: $('scAuthTogglePwdBtn'),
+  authForgotBtn: $('scAuthForgotBtn'),
+  authRemember: $('scAuthRemember'),
+  authSubmitBtn: $('scAuthSubmitBtn'),
+  authResetAlert: $('scAuthResetAlert'),
+  authResetForm: $('scAuthResetForm'),
+  authResetEmail: $('scAuthResetEmail'),
+  authResetSubmitBtn: $('scAuthResetSubmitBtn'),
+  authAvatar: $('scAuthAvatar'),
+  authUserEmail: $('scAuthUserEmail'),
+  authUserUid: $('scAuthUserUid'),
+  authCopyUidBtn: $('scAuthCopyUidBtn'),
+  authLogoutBtn: $('scAuthLogoutBtn'),
+  authStateText: $('scAuthStateText'),
+  universeModal: $('scUniverseModal'),
+  closeUniverseBtn: $('scCloseUniverseBtn'),
+  cancelUniverseBtn: $('scCancelUniverseBtn'),
+  resetUniverseBtn: $('scResetUniverseBtn'),
+  saveUniverseBtn: $('scSaveUniverseBtn'),
+  universeTextarea: $('scUniverseTextarea'),
+  universeEditCount: $('scUniverseEditCount'),
+  universeModalMsg: $('scUniverseModalMsg'),
+};
+
+const state = {
+  universe: 'lq45',
+  snapTf: '1d',
+  chartTf: '1d',
+  universeConfig: null,
+  snapshot: null,
+  search: '',
+  sector: '',
+  signal: '',
+  rating: '',
+  sort: 'score_desc',
+  viewMode: window.innerWidth < 768 ? 'cards' : 'table',
+  selectedTicker: '',
+  selectedMeta: null,
+  selectedCandles: [],
+  selectedQuote: null,
+  selectedAnalysis: null,
+  overlays: {
+    ema20: true,
+    sma50: true,
+    sma200: false,
+    pivot: true
+  },
+  detailOpen: false,
+  chartReqSeq: 0,
+  user: null,
+  authReady: false,
+  isScanning: false,
+  scanAbort: false,
+  editUniverseKey: 'lq45',
+  authView: 'login',
+};
+
+let chartInstance = null;
+let chartLwc = null;
+let candleSeries = null;
+let volumeSeries = null;
+let overlaySeriesMap = {};
+let pivotLines = [];
+let chartResizeObserver = null;
 let toastTimer = null;
 
-function cacheDom() {
-  const ids = [
-    'scWidgetTop', 'themeBtn', 'themeColorMeta', 'statusText', 'modeBadge',
-    'lookupForm', 'lookupInput', 'lookupSubmitBtn',
-    'kpiTotal', 'kpiStrongBuy', 'kpiBuy', 'kpiNeutral', 'kpiSell',
-    'distSbuy', 'distBuy', 'distNeut', 'distSell', 'distSsell',
-    'scanTop20Btn', 'scanCoreBtn', 'scanAllBtn', 'cancelScanBtn',
-    'reloadJsonBtn', 'exportJsonBtn',
-    'scanProgressWrap', 'scanProgressText', 'scanProgressPct', 'scanProgressFill',
-    'searchInput', 'ratingFilter', 'sectorFilter', 'tierFilter', 'liqFilter',
-    'sortSelect', 'resultCountText', 'resetFilterBtn',
-    'emptyStateBox', 'emptyTitle', 'emptyDesc', 'emptyScanTop20Btn', 'emptyScanAllBtn',
-    'tableWrap', 'tableBody', 'cardList',
-    'detailModal', 'detailLogoBox', 'detailModalTitle', 'detailModalSub',
-    'detailBookmarkBtn', 'closeDetailBtn', 'detailPrice', 'detailChange',
-    'detailMetaDate', 'detailGaugeGrid', 'detailChartLabel', 'loadChartBtn',
-    'toggleMaBtn', 'detailChartMount', 'detailTabContent',
-    'detailCalcLink', 'detailCopyBtn', 'detailRefreshBtn', 'detailYahooLink',
-    'toast'
-  ];
-  ids.forEach((id) => {
-    dom[id] = document.getElementById(id);
-  });
-}
-
-function showToast(msg, duration = 2600) {
+function showToast(message) {
   if (!dom.toast) return;
-  dom.toast.textContent = msg;
+  dom.toast.textContent = String(message || '');
   dom.toast.classList.add('show');
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => dom.toast.classList.remove('show'), duration);
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    dom.toast?.classList.remove('show');
+  }, 2900);
 }
 
-function initTheme() {
-  let saved = 'dark';
-  try {
-    saved = localStorage.getItem(THEME_KEY) || 'dark';
-  } catch {
-    saved = 'dark';
-  }
-  applyTheme(saved);
-  dom.themeBtn?.addEventListener('click', () => {
-    const cur = document.documentElement.getAttribute('data-theme') || 'dark';
-    applyTheme(cur === 'dark' ? 'light' : 'dark');
-    if (state.activeDetailTicker && state.chartLoadedTicker === state.activeDetailTicker) {
-      renderDetailChart(state.activeDetailTicker);
-    }
+function setStatus(msg) {
+  if (dom.statusText) dom.statusText.textContent = String(msg || '');
+}
+
+function applyAppVersion() {
+  const label = `v${String(CONFIG.APP_VERSION || '1.4.0').replace(/^v/i, '')}`;
+  document.querySelectorAll('[data-app-version]').forEach((el) => {
+    el.textContent = label;
   });
 }
 
 function applyTheme(theme) {
   const t = theme === 'light' ? 'light' : 'dark';
   document.documentElement.setAttribute('data-theme', t);
+  if (dom.themeColorMeta) {
+    dom.themeColorMeta.setAttribute('content', t === 'light' ? '#f8fafc' : '#111827');
+  }
   try {
     localStorage.setItem(THEME_KEY, t);
   } catch {}
-  if (dom.themeColorMeta) {
-    dom.themeColorMeta.setAttribute('content', t === 'light' ? '#ffffff' : '#111827');
-  }
+  updateChartTheme();
+}
+
+function initTheme() {
+  let saved = 'dark';
+  try {
+    saved = localStorage.getItem(THEME_KEY) || 'dark';
+  } catch {}
+  applyTheme(saved);
+  dom.themeBtn?.addEventListener('click', () => {
+    const cur = document.documentElement.getAttribute('data-theme') || 'dark';
+    applyTheme(cur === 'dark' ? 'light' : 'dark');
+  });
 }
 
 function syncModalOpenClass() {
-  const open = dom.detailModal?.classList.contains('open') ||
-    document.getElementById('iosInstallModal')?.classList.contains('open') ||
-    isDisclaimerOpen();
-  document.body.classList.toggle('modal-open', Boolean(open));
+  const anyOpen = Boolean(
+    dom.authModal?.classList.contains('open') ||
+    dom.universeModal?.classList.contains('open') ||
+    isDisclaimerOpen()
+  );
+  document.body.classList.toggle('modal-open', anyOpen);
 }
 
-function loadBookmarks() {
+function mergeCandlesWithVolume(candles, volume) {
+  const volMap = new Map();
+  if (Array.isArray(volume)) {
+    for (const v of volume) {
+      if (v && v.time !== undefined) volMap.set(v.time, Number(v.value) || 0);
+    }
+  }
+  return (Array.isArray(candles) ? candles : []).map((c) => ({
+    ...c,
+    volume: volMap.has(c.time) ? volMap.get(c.time) : (Number(c.volume) || 0)
+  }));
+}
+
+function readSnapCache(docId) {
   try {
-    const raw = JSON.parse(localStorage.getItem(BOOKMARKS_KEY) || '[]');
-    state.bookmarks = new Set(Array.isArray(raw) ? raw.filter(Boolean) : []);
+    const raw = localStorage.getItem(`${SNAP_CACHE_PREFIX}${docId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && Array.isArray(parsed.items) ? parsed : null;
   } catch {
-    state.bookmarks = new Set();
+    return null;
   }
 }
 
-function saveBookmarks() {
+function writeSnapCache(docId, data) {
   try {
-    localStorage.setItem(BOOKMARKS_KEY, JSON.stringify([...state.bookmarks]));
+    localStorage.setItem(`${SNAP_CACHE_PREFIX}${docId}`, JSON.stringify(data));
   } catch {}
 }
 
-function toggleBookmark(ticker) {
-  const tk = normalizeIdxTicker(ticker);
-  if (!tk) return;
-  if (state.bookmarks.has(tk)) {
-    state.bookmarks.delete(tk);
-    showToast(`${tk} dihapus dari tersimpan.`);
-  } else {
-    state.bookmarks.add(tk);
-    showToast(`${tk} disimpan ke favorit lokal.`);
-  }
-  saveBookmarks();
-  renderAll();
-  if (state.activeDetailTicker === tk) syncDetailBookmarkBtn(tk);
+function formatRelativeTime(ms) {
+  if (!Number.isFinite(Number(ms)) || Number(ms) <= 0) return 'Belum ada snapshot';
+  const ts = Number(ms);
+  const diffSec = Math.floor((Date.now() - ts) / 1000);
+  if (diffSec < 60) return 'Baru saja';
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)} mnt lalu`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)} jam lalu`;
+  const d = new Date(ts);
+  return d.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' }) + ' ' +
+    d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
 }
 
-function formatIdrCompact(val) {
-  if (!Number.isFinite(val) || val <= 0) return '-';
-  if (val >= 1e12) return `Rp ${(val / 1e12).toFixed(2)} T`;
-  if (val >= 1e9) return `Rp ${(val / 1e9).toFixed(1)} M`;
-  if (val >= 1e6) return `Rp ${(val / 1e6).toFixed(0)} Jt`;
-  return `Rp ${Math.round(val).toLocaleString('id-ID')}`;
-}
-
-function formatWibDateTime(isoStr) {
-  if (!isoStr) return '';
-  const dt = new Date(isoStr);
-  if (Number.isNaN(dt.getTime())) return String(isoStr);
+function updateMarketNotice() {
   try {
-    return new Intl.DateTimeFormat('id-ID', {
-      timeZone: 'Asia/Jakarta',
-      day: '2-digit',
-      month: 'short',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit'
-    }).format(dt) + ' WIB';
+    const ms = getIdxMarketStatus();
+    if (dom.marketBadge) {
+      dom.marketBadge.textContent = ms?.label ? `BEI · ${ms.label}` : 'BEI (WIB)';
+    }
   } catch {
-    return dt.toLocaleString('id-ID');
+    if (dom.marketBadge) dom.marketBadge.textContent = 'BEI (WIB)';
   }
-}
 
-function ratingClass(rating) {
-  switch (rating) {
-    case 'Strong Buy': return 'sbuy';
-    case 'Buy': return 'buy';
-    case 'Sell': return 'sell';
-    case 'Strong Sell': return 'ssell';
-    default: return 'neut';
-  }
-}
+  const proxyOk = isYahooProxyConfigured();
+  const fbOk = isScreenerFirebaseConfigured();
+  if (!dom.notice || !dom.noticeText) return;
+  dom.notice.classList.remove('is-warn', 'is-ok');
 
-function formatChg(pct) {
-  if (!Number.isFinite(pct)) return '-';
-  return `${pct > 0 ? '+' : ''}${pct.toFixed(2)}%`;
-}
-
-function chgClass(pct) {
-  if (!Number.isFinite(pct) || pct === 0) return 'sc-flat';
-  return pct > 0 ? 'sc-up' : 'sc-down';
-}
-
-function buildLogoHtml(ticker) {
-  const safeTk = escapeHtml(ticker);
-  const url = safeUrl(buildStockbitLogoUrl({ Ticker: ticker, Market: 'IDX' }));
-  if (!url) return safeTk.slice(0, 4);
-  return `<img src="${escapeHtml(url)}" alt="${safeTk}" loading="lazy" onerror="const p=this.parentNode;if(p)p.textContent='${safeTk.slice(0, 4)}';" />`;
-}
-
-function getAllRecords() {
-  const map = new Map();
-  for (const r of state.records) {
-    if (r && r.ticker) map.set(r.ticker, r);
-  }
-  for (const [tk, r] of state.customRecords.entries()) {
-    map.set(tk, r);
-  }
-  return [...map.values()];
-}
-
-function getRecord(ticker) {
-  return state.customRecords.get(ticker) || state.records.find((r) => r.ticker === ticker) || null;
-}
-
-function getTfData(rec, tf = state.timeframe) {
-  if (!rec || !rec.timeframes) return null;
-  return rec.timeframes[tf] || rec.timeframes['1d'] || null;
-}
-
-function buildSignalTags(rec, tfData) {
-  const tags = [];
-  if (rec.isCustom) tags.push({ label: 'Bebas', cls: 'custom' });
-  if (rec.flags?.breakout20d) tags.push({ label: 'Breakout 20H', cls: 'bull' });
-  if (rec.flags?.volumeSpike) tags.push({ label: `Vol ${rec.volRatio?.toFixed(1) || ''}x`, cls: 'info' });
-  if (tfData?.flags?.freshGoldenCross) tags.push({ label: 'Fresh GC', cls: 'bull' });
-  else if (tfData?.flags?.goldenCross) tags.push({ label: 'GC', cls: 'bull' });
-  else if (tfData?.flags?.deathCross) tags.push({ label: 'DC', cls: 'bear' });
-  if (tfData?.flags?.macdBullCross) tags.push({ label: 'MACD↑', cls: 'bull' });
-  if (tfData?.flags?.macdBearCross) tags.push({ label: 'MACD↓', cls: 'bear' });
-  if (tfData?.flags?.rsiOversold) tags.push({ label: 'Oversold', cls: 'bull' });
-  if (tfData?.flags?.rsiOverbought) tags.push({ label: 'Overbought', cls: 'bear' });
-  if (rec.flags?.near52wHigh) tags.push({ label: '52W High', cls: 'info' });
-  return tags;
-}
-
-function setStatusUI() {
-  if (!dom.modeBadge || !dom.statusText) return;
-  dom.modeBadge.className = 'sc-mode-badge';
-  const totalCount = getAllRecords().length;
-  const datePart = state.marketDate ? `Data ${state.marketDate}` : '';
-  const updPart = state.generatedAt ? `update ${formatWibDateTime(state.generatedAt)}` : '';
-
-  if (state.sourceMode === 'eod') {
-    dom.modeBadge.classList.add('is-eod');
-    dom.modeBadge.textContent = 'EOD JSON';
-    dom.statusText.textContent = [datePart, updPart, `${totalCount} saham`].filter(Boolean).join(' · ');
-  } else if (state.sourceMode === 'live') {
-    dom.modeBadge.classList.add('is-live');
-    dom.modeBadge.textContent = 'Live Scan';
-    dom.statusText.textContent = [datePart, updPart, `${totalCount} saham`].filter(Boolean).join(' · ');
-  } else if (state.sourceMode === 'cache') {
-    dom.modeBadge.classList.add('is-live');
-    dom.modeBadge.textContent = 'Cache Browser';
-    dom.statusText.textContent = [datePart, updPart, `${totalCount} saham`].filter(Boolean).join(' · ');
+  if (!fbOk && !proxyOk) {
+    dom.notice.classList.add('is-warn');
+    dom.noticeText.textContent = 'Firebase & YAHOO_PROXY_URL belum dikonfigurasi — tampilkan mode offline.';
+  } else if (!proxyOk) {
+    dom.notice.classList.add('is-warn');
+    dom.noticeText.textContent = 'YAHOO_PROXY_URL belum diisi — chart live & scan otomatis dinonaktifkan.';
+  } else if (!fbOk) {
+    dom.notice.classList.add('is-warn');
+    dom.noticeText.textContent = 'Firebase belum terhubung — gunakan kotak Cek kode untuk analisa live satuan.';
   } else {
-    dom.modeBadge.classList.add('is-pending');
-    dom.modeBadge.textContent = 'Menunggu';
-    dom.statusText.textContent = totalCount > 0
-      ? `${totalCount} hasil Cek Bebas · snapshot kurasi belum terisi`
-      : 'Snapshot EOD belum terisi — gunakan Scan Kurasi atau Cek 1 Ticker Bebas';
+    dom.notice.classList.add('is-ok');
+    dom.noticeText.textContent = 'Terhubung ke Cloud Firestore & Yahoo Finance Proxy (chart live real-time).';
   }
 }
 
-function populateSectorFilter() {
-  if (!dom.sectorFilter) return;
-  const prev = dom.sectorFilter.value || 'All';
-  const sectors = new Set();
-  state.universe.forEach((u) => { if (u.sector) sectors.add(u.sector); });
-  getAllRecords().forEach((r) => { if (r.sector) sectors.add(r.sector); });
-  const sorted = [...sectors].sort((a, b) => a.localeCompare(b, 'id'));
-  dom.sectorFilter.innerHTML =
-    '<option value="All">Semua Sektor</option>' +
-    sorted.map((s) => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('');
-  dom.sectorFilter.value = sorted.includes(prev) ? prev : 'All';
+function getSnapshotItems() {
+  return Array.isArray(state.snapshot?.items) ? state.snapshot.items : [];
 }
 
-function saveBrowserCache(mode = 'cache') {
-  try {
-    const payload = {
-      sourceMode: mode,
-      generatedAt: state.generatedAt || new Date().toISOString(),
-      marketDate: state.marketDate || null,
-      items: state.records
-    };
-    localStorage.setItem(CACHE_KEY, JSON.stringify(payload));
-  } catch {}
-}
-
-function loadBrowserCache() {
-  try {
-    const raw = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null');
-    if (raw && Array.isArray(raw.items) && raw.items.length > 0) {
-      return raw;
-    }
-  } catch {}
-  return null;
-}
-
-async function fetchUniverse() {
-  try {
-    const res = await fetch('./data/idx-universe.json', { cache: 'no-cache' });
-    if (!res.ok) return;
-    const json = await res.json();
-    const list = Array.isArray(json.items) ? json.items : [];
-    state.universe = list;
-    state.universeMap = new Map(list.map((u) => [u.ticker, u]));
-    populateSectorFilter();
-  } catch {}
-}
-
-async function loadSnapshotJson({ preferRemote = false } = {}) {
-  try {
-    const res = await fetch(`./data/screener-idx.json?_=${Date.now()}`, { cache: 'no-store' });
-    if (!res.ok) throw new Error('JSON not found');
-    const data = await res.json();
-    if (data && data.status !== 'pending' && Array.isArray(data.items) && data.items.length > 0) {
-      state.records = data.items;
-      state.sourceMode = 'eod';
-      state.marketDate = data.marketDate || data.items[0]?.marketDate || null;
-      state.generatedAt = data.generatedAt || null;
-      populateSectorFilter();
-      renderAll();
-      return true;
-    }
-  } catch {}
-
-  if (!preferRemote) {
-    const cached = loadBrowserCache();
-    if (cached) {
-      state.records = cached.items;
-      state.sourceMode = 'cache';
-      state.marketDate = cached.marketDate || cached.items[0]?.marketDate || null;
-      state.generatedAt = cached.generatedAt || null;
-      populateSectorFilter();
-      renderAll();
-      return true;
-    }
+function updateHeaderMeta() {
+  const items = getSnapshotItems();
+  const entries = resolveUniverseEntries(state.universe, state.universeConfig);
+  const label = UNIVERSE_LABELS[state.universe] || state.universe.toUpperCase();
+  if (dom.countMeta) {
+    dom.countMeta.innerHTML = items.length
+      ? `<strong>${items.length}</strong> / ${entries.length} emiten (${escapeHtml(label)})`
+      : `<strong>${entries.length}</strong> emiten terdaftar (${escapeHtml(label)})`;
   }
-
-  state.sourceMode = 'pending';
-  renderAll();
-  return false;
-}
-
-async function fetchRawYahooJson(yahooSymbol) {
-  if (!isYahooProxyConfigured()) {
-    throw new Error('YAHOO_PROXY_URL belum dikonfigurasi di js/config.js');
-  }
-  const base = String(CONFIG.YAHOO_PROXY_URL).trim().replace(/\/+$/, '');
-  const url = `${base}/?symbol=${encodeURIComponent(yahooSymbol)}&range=1y&interval=1d`;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 14000);
-  try {
-    const res = await fetch(url, { cache: 'no-store', signal: controller.signal });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return await res.json();
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-async function scanSingleTicker(tickerInput, { isCustom = false } = {}) {
-  const tk = normalizeIdxTicker(tickerInput);
-  if (!tk) throw new Error('Format kode saham tidak valid (contoh: BBCA, BRPT).');
-  const metaInfo = state.universeMap.get(tk) || null;
-  const rawJson = await fetchRawYahooJson(buildYahooIdxSymbol(tk));
-  const { candles } = extractCandlesFromYahooJson(rawJson);
-  state.candlesCache.set(tk, candles);
-
-  const info = metaInfo
-    ? { ...metaInfo, isCustom: false }
-    : { ticker: tk, name: null, sector: 'Bebas / Kustom', tier: 'Bebas', isCustom: Boolean(isCustom) };
-  return buildScreenerRecordFromYahoo(rawJson, info);
-}
-
-function setScanButtonsBusy(busy) {
-  state.scanning = busy;
-  [dom.scanTop20Btn, dom.scanCoreBtn, dom.scanAllBtn, dom.emptyScanTop20Btn, dom.emptyScanAllBtn, dom.reloadJsonBtn]
-    .forEach((btn) => { if (btn) btn.disabled = busy; });
-  if (dom.cancelScanBtn) dom.cancelScanBtn.hidden = !busy;
-}
-
-function sleep(ms) {
-  return new Promise((r) => setTimeout(r, ms));
-}
-
-async function runCuratedScan(targetMode = 'all') {
-  if (state.scanning) return;
-  if (!isYahooProxyConfigured()) {
-    showToast('YAHOO_PROXY_URL belum diatur di js/config.js.');
-    return;
-  }
-  if (!state.universe.length) {
-    await fetchUniverse();
-  }
-  let targets = state.universe;
-  if (targetMode === 'top20') targets = state.universe.slice(0, 20);
-  else if (targetMode === 'core') targets = state.universe.filter((u) => u.tier === 'Core');
-
-  if (!targets.length) {
-    showToast('Daftar emiten kurasi kosong.');
-    return;
-  }
-
-  state.cancelScanRequested = false;
-  setScanButtonsBusy(true);
-  if (dom.scanProgressWrap) dom.scanProgressWrap.hidden = false;
-
-  const total = targets.length;
-  const resultsMap = new Map(state.records.map((r) => [r.ticker, r]));
-  let done = 0;
-  let failed = 0;
-  let idx = 0;
-  const CONCURRENCY = 3;
-
-  const updateProgress = (curTicker = '') => {
-    const pct = Math.round((done / total) * 100);
-    if (dom.scanProgressFill) dom.scanProgressFill.style.width = `${pct}%`;
-    if (dom.scanProgressPct) dom.scanProgressPct.textContent = `${pct}%`;
-    if (dom.scanProgressText) {
-      dom.scanProgressText.textContent = curTicker
-        ? `Memindai ${done}/${total} (${curTicker})${failed ? ` · ${failed} gagal` : ''}`
-        : `Selesai ${done}/${total}${failed ? ` · ${failed} gagal` : ''}`;
-    }
-  };
-
-  updateProgress(targets[0].ticker);
-
-  const worker = async () => {
-    while (idx < targets.length && !state.cancelScanRequested) {
-      const item = targets[idx++];
-      try {
-        const rec = await scanSingleTicker(item.ticker, { isCustom: false });
-        resultsMap.set(rec.ticker, rec);
-        state.marketDate = rec.marketDate || state.marketDate;
-      } catch {
-        failed += 1;
-      } finally {
-        done += 1;
-        updateProgress(item.ticker);
-        if (done % 5 === 0 || done === total) {
-          state.records = [...resultsMap.values()];
-          state.sourceMode = 'live';
-          state.generatedAt = new Date().toISOString();
-          renderAll();
-        }
-        await sleep(220);
-      }
-    }
-  };
-
-  await Promise.all(Array.from({ length: CONCURRENCY }, () => worker()));
-
-  state.records = [...resultsMap.values()];
-  state.sourceMode = 'live';
-  state.generatedAt = new Date().toISOString();
-  saveBrowserCache('cache');
-  populateSectorFilter();
-  renderAll();
-  setScanButtonsBusy(false);
-
-  if (state.cancelScanRequested) {
-    showToast(`Pemindaian dihentikan (${done - failed} berhasil disimpan ke cache).`);
-  } else {
-    showToast(`Selesai scan ${done - failed}/${total} emiten${failed ? ` (${failed} gagal)` : ''}.`);
-  }
-  setTimeout(() => {
-    if (!state.scanning && dom.scanProgressWrap) dom.scanProgressWrap.hidden = true;
-  }, 2400);
-}
-
-async function handleLookupSubmit(rawValue) {
-  const tk = normalizeIdxTicker(rawValue);
-  if (!tk) {
-    showToast('Masukkan kode saham IDX yang valid (mis. BRPT, BUMI).');
-    dom.lookupInput?.focus();
-    return;
-  }
-
-  if (dom.lookupSubmitBtn) {
-    dom.lookupSubmitBtn.disabled = true;
-    dom.lookupSubmitBtn.textContent = 'Memuat...';
-  }
-  try {
-    const inUniverse = state.universeMap.has(tk);
-    const rec = await scanSingleTicker(tk, { isCustom: !inUniverse });
-    if (inUniverse) {
-      const rest = state.records.filter((r) => r.ticker !== tk);
-      state.records = [rec, ...rest];
-      saveBrowserCache('cache');
+  if (dom.lastScanText) {
+    if (state.snapshot?.updatedAtMs) {
+      const d = new Date(Number(state.snapshot.updatedAtMs));
+      const clock = d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+      dom.lastScanText.textContent = `Snapshot: ${formatRelativeTime(state.snapshot.updatedAtMs)} (${clock})`;
     } else {
-      state.customRecords.set(tk, rec);
-    }
-    populateSectorFilter();
-    renderAll();
-    openDetailModal(tk);
-    showToast(`Data teknikal ${tk} berhasil diperbarui.`);
-  } catch (err) {
-    showToast(`Gagal cek ${tk}: ${err?.message || 'error'}`);
-  } finally {
-    if (dom.lookupSubmitBtn) {
-      dom.lookupSubmitBtn.disabled = false;
-      dom.lookupSubmitBtn.textContent = 'Cek Teknikal';
+      dom.lastScanText.textContent = 'Belum ada snapshot';
     }
   }
 }
 
-function getFilteredAndSorted() {
-  const q = state.search.trim().toLowerCase();
-  const tf = state.timeframe;
+function syncSegmentedButtons() {
+  document.querySelectorAll('[data-universe]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.universe === state.universe);
+  });
+  document.querySelectorAll('[data-snap-tf]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.snapTf === state.snapTf);
+  });
+  document.querySelectorAll('[data-chart-tf]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.chartTf === state.chartTf);
+  });
+  document.querySelectorAll('[data-view]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.view === state.viewMode);
+  });
+  document.querySelectorAll('[data-ov]').forEach((btn) => {
+    const key = btn.dataset.ov;
+    btn.classList.toggle('active', Boolean(state.overlays[key]));
+  });
+}
 
-  const list = getAllRecords().filter((rec) => {
-    const tfData = getTfData(rec, tf);
-    if (!tfData) return false;
+function renderKpis() {
+  const items = getSnapshotItems();
+  const stats = state.snapshot?.stats || null;
+  let strongBuy = 0, buy = 0, neutral = 0, sell = 0, strongSell = 0, volSpike = 0, breakout = 0;
+  let avgRsi = null;
 
-    if (q) {
-      const hay = `${rec.ticker} ${rec.name || ''} ${rec.sector || ''}`.toLowerCase();
-      if (!hay.includes(q)) return false;
+  if (stats && Number.isFinite(stats.total) && stats.total === items.length) {
+    strongBuy = Number(stats.strongBuy) || 0;
+    buy = Number(stats.buy) || 0;
+    neutral = Number(stats.neutral) || 0;
+    sell = Number(stats.sell) || 0;
+    strongSell = Number(stats.strongSell) || 0;
+    volSpike = Number(stats.volSpike) || 0;
+    breakout = Number(stats.breakout20) || 0;
+    avgRsi = Number.isFinite(stats.avgRsi) ? stats.avgRsi : null;
+  } else {
+    let rsiSum = 0, rsiCnt = 0;
+    for (const it of items) {
+      if (it.rk === 'strong_buy') strongBuy++;
+      else if (it.rk === 'buy') buy++;
+      else if (it.rk === 'sell') sell++;
+      else if (it.rk === 'strong_sell') strongSell++;
+      else neutral++;
+      if (it.vs) volSpike++;
+      if (it.bo20) breakout++;
+      if (Number.isFinite(it.rsi)) { rsiSum += it.rsi; rsiCnt++; }
     }
+    avgRsi = rsiCnt ? rsiSum / rsiCnt : null;
+  }
 
-    if (state.sectorFilter !== 'All' && rec.sector !== state.sectorFilter) return false;
+  if (dom.kpiTotal) dom.kpiTotal.textContent = String(items.length);
+  if (dom.kpiUniverseSub) dom.kpiUniverseSub.textContent = `${UNIVERSE_LABELS[state.universe] || state.universe} · ${TIMEFRAME_CONFIG[state.snapTf]?.label || state.snapTf}`;
+  if (dom.kpiBullish) dom.kpiBullish.textContent = String(strongBuy + buy);
+  if (dom.kpiStrongBuySub) dom.kpiStrongBuySub.textContent = `${strongBuy} Strong Buy`;
+  if (dom.kpiNeutral) dom.kpiNeutral.textContent = String(neutral);
+  if (dom.kpiBearish) dom.kpiBearish.textContent = String(strongSell + sell);
+  if (dom.kpiStrongSellSub) dom.kpiStrongSellSub.textContent = `${strongSell} Strong Sell`;
+  if (dom.kpiVolSpike) dom.kpiVolSpike.textContent = String(volSpike);
+  if (dom.kpiBreakout) dom.kpiBreakout.textContent = String(breakout);
+  if (dom.kpiAvgRsiSub) dom.kpiAvgRsiSub.textContent = `Avg RSI: ${Number.isFinite(avgRsi) ? avgRsi.toFixed(1) : '-'}`;
 
-    if (state.tierFilter === 'Core' && rec.tier !== 'Core') return false;
-    if (state.tierFilter === 'Likuid' && rec.tier !== 'Likuid') return false;
-    if (state.tierFilter === 'Saved' && !state.bookmarks.has(rec.ticker)) return false;
-    if (state.tierFilter === 'Custom' && !rec.isCustom) return false;
-
-    if (state.minValueIdr > 0 && (rec.valueIdr || 0) < state.minValueIdr) return false;
-
-    const r = tfData.summary.rating;
-    if (state.ratingFilter === 'BuyOrStrong' && r !== 'Buy' && r !== 'Strong Buy') return false;
-    else if (state.ratingFilter === 'SellOrStrong' && r !== 'Sell' && r !== 'Strong Sell') return false;
-    else if (
-      state.ratingFilter !== 'All' &&
-      state.ratingFilter !== 'BuyOrStrong' &&
-      state.ratingFilter !== 'SellOrStrong' &&
-      r !== state.ratingFilter
-    ) {
-      return false;
-    }
-
-    switch (state.preset) {
-      case 'StrongBuy': return r === 'Strong Buy';
-      case 'VolSpike': return Boolean(rec.flags?.volumeSpike);
-      case 'RsiOversold': return Boolean(tfData.flags?.rsiOversold);
-      case 'RsiOverbought': return Boolean(tfData.flags?.rsiOverbought);
-      case 'Breakout20': return Boolean(rec.flags?.breakout20d);
-      case 'GoldenCross': return Boolean(tfData.flags?.goldenCross);
-      case 'MacdBullCross': return Boolean(tfData.flags?.macdBullCross);
-      case 'AboveMa200': return Boolean(tfData.flags?.aboveMa200);
-      case 'Near52wHigh': return Boolean(rec.flags?.near52wHigh);
-      default: return true;
-    }
+  // Update rating chip counts
+  const counts = {
+    '': items.length,
+    strong_buy: strongBuy,
+    buy,
+    neutral,
+    sell,
+    strong_sell: strongSell
+  };
+  const labels = {
+    '': 'Semua',
+    strong_buy: 'Strong Buy',
+    buy: 'Buy',
+    neutral: 'Neutral',
+    sell: 'Sell',
+    strong_sell: 'Strong Sell'
+  };
+  dom.ratingChips?.querySelectorAll('.sc-chip').forEach((chip) => {
+    const k = chip.dataset.rating || '';
+    chip.textContent = `${labels[k]} (${counts[k] ?? 0})`;
+    chip.classList.toggle('active', k === state.rating);
   });
 
-  const numOr = (v, fallback) => (Number.isFinite(v) ? v : fallback);
+  // Refresh sector dropdown options without losing selection
+  if (dom.sectorSelect) {
+    const sectors = Array.from(new Set(items.map((it) => it.sec || 'Lainnya'))).sort();
+    const prev = state.sector;
+    dom.sectorSelect.innerHTML = '<option value="">Semua Sektor</option>' +
+      sectors.map((sec) => `<option value="${escapeHtml(sec)}">${escapeHtml(sec)}</option>`).join('');
+    if (prev && sectors.includes(prev)) dom.sectorSelect.value = prev;
+    else {
+      state.sector = '';
+      dom.sectorSelect.value = '';
+    }
+  }
+}
+
+function getFilteredSortedItems() {
+  const items = getSnapshotItems();
+  const q = state.search.trim().toLowerCase();
+
+  let list = items.filter((it) => {
+    if (q) {
+      const hay = `${it.t || ''} ${it.n || ''} ${it.sec || ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    if (state.sector && (it.sec || 'Lainnya') !== state.sector) return false;
+    if (state.rating && it.rk !== state.rating) return false;
+    if (state.signal) {
+      if (state.signal === 'vol_spike' && !it.vs) return false;
+      if (state.signal === 'breakout' && !it.bo20) return false;
+      if (state.signal === 'breakdown' && !it.bd20) return false;
+      if (state.signal === 'rsi_oversold' && !(Number.isFinite(it.rsi) && it.rsi < 30)) return false;
+      if (state.signal === 'rsi_overbought' && !(Number.isFinite(it.rsi) && it.rsi > 70)) return false;
+      if (state.signal === 'golden_cross' && !it.gc) return false;
+    }
+    return true;
+  });
+
+  const sortKey = state.sort || 'score_desc';
   list.sort((a, b) => {
-    const ta = getTfData(a, tf);
-    const tb = getTfData(b, tf);
-    switch (state.sortMode) {
-      case 'score_asc': return (ta?.summary?.score ?? 0) - (tb?.summary?.score ?? 0);
-      case 'chg_desc': return numOr(b.changePct, -999) - numOr(a.changePct, -999);
-      case 'chg_asc': return numOr(a.changePct, 999) - numOr(b.changePct, 999);
-      case 'rsi_asc': return numOr(ta?.metrics?.rsi, 999) - numOr(tb?.metrics?.rsi, 999);
-      case 'rsi_desc': return numOr(tb?.metrics?.rsi, -999) - numOr(ta?.metrics?.rsi, -999);
-      case 'vol_desc': return numOr(b.volRatio, -1) - numOr(a.volRatio, -1);
-      case 'val_desc': return numOr(b.valueIdr, -1) - numOr(a.valueIdr, -1);
-      case 'ticker_asc': return a.ticker.localeCompare(b.ticker);
+    switch (sortKey) {
+      case 'score_asc': return (Number(a.sc) || 0) - (Number(b.sc) || 0);
+      case 'chg_desc': return (Number(b.chg) || -999) - (Number(a.chg) || -999);
+      case 'chg_asc': return (Number(a.chg) || 999) - (Number(b.chg) || 999);
+      case 'vr_desc': return (Number(b.vr) || 0) - (Number(a.vr) || 0);
+      case 'rsi_asc': return (Number.isFinite(a.rsi) ? a.rsi : 999) - (Number.isFinite(b.rsi) ? b.rsi : 999);
+      case 'rsi_desc': return (Number.isFinite(b.rsi) ? b.rsi : -1) - (Number.isFinite(a.rsi) ? a.rsi : -1);
+      case 'ticker_asc': return String(a.t || '').localeCompare(String(b.t || ''));
       case 'score_desc':
       default:
-        return (tb?.summary?.score ?? 0) - (ta?.summary?.score ?? 0) || (b.valueIdr || 0) - (a.valueIdr || 0);
+        return (Number(b.sc) || -999) - (Number(a.sc) || -999);
     }
   });
 
   return list;
 }
 
-function renderSummaryKpis() {
-  const all = getAllRecords();
-  let sbuy = 0, buy = 0, neut = 0, sell = 0, ssell = 0;
-  for (const rec of all) {
-    const r = getTfData(rec)?.summary?.rating;
-    if (r === 'Strong Buy') sbuy += 1;
-    else if (r === 'Buy') buy += 1;
-    else if (r === 'Neutral') neut += 1;
-    else if (r === 'Sell') sell += 1;
-    else if (r === 'Strong Sell') ssell += 1;
+function buildSparklineSvg(points, positive) {
+  if (!Array.isArray(points) || points.length < 2) {
+    return '<span style="color:var(--text-muted);font-size:0.7rem;">-</span>';
   }
-  const total = all.length;
-  if (dom.kpiTotal) dom.kpiTotal.textContent = String(total);
-  if (dom.kpiStrongBuy) dom.kpiStrongBuy.textContent = String(sbuy);
-  if (dom.kpiBuy) dom.kpiBuy.textContent = String(buy);
-  if (dom.kpiNeutral) dom.kpiNeutral.textContent = String(neut);
-  if (dom.kpiSell) dom.kpiSell.textContent = String(sell + ssell);
+  const nums = points.filter((v) => Number.isFinite(Number(v))).map(Number);
+  if (nums.length < 2) return '-';
+  const min = Math.min(...nums);
+  const max = Math.max(...nums);
+  const span = max - min || 1;
+  const w = 72, h = 24, pad = 2;
+  const step = (w - pad * 2) / (nums.length - 1);
+  const d = nums.map((v, i) => {
+    const x = pad + i * step;
+    const y = h - pad - ((v - min) / span) * (h - pad * 2);
+    return `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
+  }).join(' ');
+  const stroke = positive ? 'var(--success)' : 'var(--danger)';
+  return `<svg class="sc-spark" viewBox="0 0 ${w} ${h}" aria-hidden="true"><path d="${d}" fill="none" stroke="${stroke}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+}
 
-  const pct = (n) => (total > 0 ? `${(n / total) * 100}%` : '0%');
-  if (dom.distSbuy) dom.distSbuy.style.width = pct(sbuy);
-  if (dom.distBuy) dom.distBuy.style.width = pct(buy);
-  if (dom.distNeut) dom.distNeut.style.width = pct(neut);
-  if (dom.distSell) dom.distSell.style.width = pct(sell);
-  if (dom.distSsell) dom.distSsell.style.width = pct(ssell);
+function buildLogoHtml(ticker) {
+  const url = buildStockbitLogoUrl({ ticker, category: 'IDX', symbol: `${ticker}.JK` });
+  const safeTicker = escapeHtml(ticker);
+  if (!url) return safeTicker.slice(0, 4);
+  return `<img src="${escapeHtml(url)}" alt="" loading="lazy" onerror="this.remove();this.parentNode.textContent='${safeTicker.slice(0, 4)}';" />`;
+}
 
-  document.querySelectorAll('[data-kpi-rating]').forEach((el) => {
-    el.classList.toggle('is-active', el.dataset.kpiRating === state.ratingFilter);
+function buildFlagsHtml(it) {
+  const out = [];
+  if (it.vs) out.push('<span class="sc-flag sc-flag--vol">Vol Spike</span>');
+  if (it.bo20) out.push('<span class="sc-flag sc-flag--bo">Breakout</span>');
+  if (it.bd20) out.push('<span class="sc-flag sc-flag--bd">Breakdown</span>');
+  if (it.gc) out.push('<span class="sc-flag sc-flag--gc">Golden X</span>');
+  if (it.dc) out.push('<span class="sc-flag sc-flag--dc">Death X</span>');
+  if (!out.length) return '<span style="color:var(--text-muted);font-size:0.7rem;">-</span>';
+  return `<div class="sc-flags">${out.join('')}</div>`;
+}
+
+function renderRatingBadgeClass(rk) {
+  return `sc-badge sc-badge--${['strong_buy', 'buy', 'neutral', 'sell', 'strong_sell'].includes(rk) ? rk : 'neutral'}`;
+}
+
+function renderScoreColor(score) {
+  if (score >= 15) return 'var(--success)';
+  if (score <= -15) return 'var(--danger)';
+  return 'var(--text-muted)';
+}
+
+function renderList() {
+  const allItems = getSnapshotItems();
+  const rows = getFilteredSortedItems();
+
+  const showTable = state.viewMode === 'table';
+  if (dom.tableWrap) dom.tableWrap.hidden = !showTable || rows.length === 0;
+  if (dom.cardsGrid) dom.cardsGrid.hidden = showTable || rows.length === 0;
+  if (dom.emptyState) dom.emptyState.hidden = rows.length > 0;
+
+  if (!rows.length) {
+    if (!allItems.length) {
+      if (dom.emptyTitle) dom.emptyTitle.textContent = `Belum ada snapshot ${UNIVERSE_LABELS[state.universe] || ''} (${TIMEFRAME_CONFIG[state.snapTf]?.label || state.snapTf})`;
+      if (dom.emptyDesc) dom.emptyDesc.innerHTML = 'Klik tombol <strong>Scan &amp; Publish</strong> (login Admin terlebih dahulu) untuk memindai indeks ini, atau gunakan kotak <strong>Cek kode</strong> di atas.';
+    } else {
+      if (dom.emptyTitle) dom.emptyTitle.textContent = 'Tidak ada emiten yang cocok dengan filter';
+      if (dom.emptyDesc) dom.emptyDesc.textContent = 'Coba bersihkan kata kunci pencarian, sektor, atau filter sinyal khusus.';
+    }
+    return;
+  }
+
+  // Update table sort header active indicator
+  document.querySelectorAll('[data-sort-col]').forEach((th) => {
+    th.classList.remove('is-sort-active');
+    const col = th.dataset.sortCol;
+    if (state.sort.startsWith(col + '_') || (col === 'sc' && state.sort.startsWith('score_')) || (col === 't' && state.sort.startsWith('ticker_'))) {
+      th.classList.add('is-sort-active');
+    }
+  });
+
+  if (dom.tableBody) {
+    dom.tableBody.innerHTML = rows.map((it) => {
+      const chg = Number(it.chg);
+      const chgCls = !Number.isFinite(chg) || chg === 0 ? 'is-flat' : chg > 0 ? 'is-up' : 'is-down';
+      const isSel = it.t === state.selectedTicker;
+      const rsiText = Number.isFinite(it.rsi) ? it.rsi.toFixed(1) : '-';
+      const rsiCls = Number.isFinite(it.rsi) ? (it.rsi < 30 ? 'c-buy' : it.rsi > 70 ? 'c-sell' : '') : '';
+      const vrText = Number.isFinite(it.vr) ? `${it.vr.toFixed(2)}×` : '-';
+      const meta = getRatingMeta(it.rk);
+      const invUrl = buildInvestingSearchUrl(it.t);
+      const scNum = Number(it.sc) || 0;
+      const spkPos = Number.isFinite(chg) ? chg >= 0 : scNum >= 0;
+      return `
+        <tr data-select-ticker="${escapeHtml(it.t)}" class="${isSel ? 'is-selected' : ''}">
+          <td>
+            <div class="sc-ticker-cell">
+              <div class="sc-logo-sm">${buildLogoHtml(it.t)}</div>
+              <div class="sc-ticker-stack">
+                <span class="sc-ticker-code">${escapeHtml(it.t)}</span>
+                <span class="sc-ticker-sub">${escapeHtml(it.sec || 'Lainnya')} · ${escapeHtml(it.n || it.t)}</span>
+              </div>
+            </div>
+          </td>
+          <td class="ta-r" style="font-weight:700;">${formatPrice(Number(it.p), '-', 'IDR')}</td>
+          <td class="ta-r"><span class="sc-price-chg ${chgCls}">${Number.isFinite(chg) ? formatSignedPct(chg) : '-'}</span></td>
+          <td class="ta-c"><span class="${renderRatingBadgeClass(meta.key)}">${escapeHtml(meta.label)}</span></td>
+          <td class="ta-r" style="font-weight:700;color:${renderScoreColor(scNum)};">${scNum > 0 ? '+' : ''}${scNum}</td>
+          <td class="ta-r ${rsiCls}" style="font-weight:600;">${rsiText}</td>
+          <td class="ta-r" style="${it.vs ? 'color:var(--warning);font-weight:700;' : ''}">${vrText}</td>
+          <td>${buildFlagsHtml(it)}</td>
+          <td class="ta-c">${buildSparklineSvg(it.spk, spkPos)}</td>
+          <td class="ta-c">
+            <a href="${escapeHtml(invUrl)}" target="_blank" rel="noopener noreferrer" class="sc-btn sc-btn--ghost" style="height:26px;padding:0 8px;font-size:0.68rem;" onclick="event.stopPropagation();" title="Cari di Investing.com">Investing</a>
+          </td>
+        </tr>`;
+    }).join('');
+  }
+
+  if (dom.cardsGrid) {
+    dom.cardsGrid.innerHTML = rows.map((it) => {
+      const chg = Number(it.chg);
+      const chgCls = !Number.isFinite(chg) || chg === 0 ? 'is-flat' : chg > 0 ? 'is-up' : 'is-down';
+      const isSel = it.t === state.selectedTicker;
+      const rsiText = Number.isFinite(it.rsi) ? it.rsi.toFixed(1) : '-';
+      const vrText = Number.isFinite(it.vr) ? `${it.vr.toFixed(2)}×` : '-';
+      const meta = getRatingMeta(it.rk);
+      const scNum = Number(it.sc) || 0;
+      const spkPos = Number.isFinite(chg) ? chg >= 0 : scNum >= 0;
+      return `
+        <article class="sc-item-card ${isSel ? 'is-selected' : ''}" data-select-ticker="${escapeHtml(it.t)}">
+          <div class="sc-card-top">
+            <div class="sc-ticker-cell">
+              <div class="sc-logo-sm">${buildLogoHtml(it.t)}</div>
+              <div class="sc-ticker-stack">
+                <span class="sc-ticker-code">${escapeHtml(it.t)}</span>
+                <span class="sc-ticker-sub">${escapeHtml(it.sec || 'Lainnya')}</span>
+              </div>
+            </div>
+            <span class="${renderRatingBadgeClass(meta.key)}">${escapeHtml(meta.label)}</span>
+          </div>
+          <div class="sc-card-price-row">
+            <div>
+              <span class="sc-card-price">${formatPrice(Number(it.p), '-', 'IDR')}</span>
+              <span class="sc-price-chg ${chgCls}" style="margin-left:6px;">${Number.isFinite(chg) ? formatSignedPct(chg) : '-'}</span>
+            </div>
+            ${buildSparklineSvg(it.spk, spkPos)}
+          </div>
+          <div class="sc-card-metrics">
+            <div class="sc-metric-box"><span>Skor</span><b style="color:${renderScoreColor(scNum)};">${scNum > 0 ? '+' : ''}${scNum}</b></div>
+            <div class="sc-metric-box"><span>RSI(14)</span><b>${rsiText}</b></div>
+            <div class="sc-metric-box"><span>Vol R</span><b style="${it.vs ? 'color:var(--warning);' : ''}">${vrText}</b></div>
+          </div>
+          ${buildFlagsHtml(it)}
+        </article>`;
+    }).join('');
+  }
+}
+
+function renderGaugeSvg(score) {
+  const s = Math.max(-100, Math.min(100, Number(score) || 0));
+  const angleDeg = (s / 100) * 78; // -78° (Strong Sell) to +78° (Strong Buy)
+  return `
+    <svg class="sc-gauge-svg" viewBox="0 0 180 100" aria-hidden="true">
+      <g fill="none" stroke-width="14" stroke-linecap="butt">
+        <path d="M 20 88 A 70 70 0 0 1 39.2 39.8" stroke="#ef4444" />
+        <path d="M 41.2 37.8 A 70 70 0 0 1 73.2 20.1" stroke="#f87171" />
+        <path d="M 76.2 19.3 A 70 70 0 0 1 103.8 19.3" stroke="#94a3b8" />
+        <path d="M 106.8 20.1 A 70 70 0 0 1 138.8 37.8" stroke="#34d399" />
+        <path d="M 140.8 39.8 A 70 70 0 0 1 160 88" stroke="#10b981" />
+      </g>
+      <g transform="translate(90, 88) rotate(${angleDeg.toFixed(1)})">
+        <polygon points="-3.2,0 0,-60 3.2,0" fill="currentColor" opacity="0.92" />
+        <circle cx="0" cy="0" r="6.5" fill="currentColor" />
+        <circle cx="0" cy="0" r="2.6" fill="var(--bg-card)" />
+      </g>
+    </svg>`;
+}
+
+function updateGaugeCard(svgEl, labelEl, countsEl, summary) {
+  const sum = summary || { buy: 0, neutral: 0, sell: 0, score: 0, ratingKey: 'neutral' };
+  const meta = getRatingMeta(sum.ratingKey);
+  if (svgEl) svgEl.innerHTML = renderGaugeSvg(sum.score);
+  if (labelEl) {
+    labelEl.textContent = meta.label;
+    labelEl.className = `sc-gauge-rating sc-rating-text--${meta.key}`;
+  }
+  if (countsEl) {
+    countsEl.innerHTML = `Beli <b class="c-buy">${sum.buy || 0}</b> · Netral <b class="c-neu">${sum.neutral || 0}</b> · Jual <b class="c-sell">${sum.sell || 0}</b>`;
+  }
+}
+
+function signalLabelId(sig) {
+  if (sig === 'buy') return 'Beli';
+  if (sig === 'sell') return 'Jual';
+  return 'Netral';
+}
+
+function renderTechnicalDetails(analysis) {
+  if (!analysis) {
+    updateGaugeCard(dom.gaugeMA, dom.gaugeMALabel, dom.gaugeMACounts, null);
+    updateGaugeCard(dom.gaugeSummary, dom.gaugeSummaryLabel, dom.gaugeSummaryCounts, null);
+    updateGaugeCard(dom.gaugeOsc, dom.gaugeOscLabel, dom.gaugeOscCounts, null);
+    if (dom.quickTechStrip) dom.quickTechStrip.textContent = 'Pivot P: - · Vol Ratio: - · ATR(14): -';
+    if (dom.maTableBody) dom.maTableBody.innerHTML = '<tr><td colspan="3" style="text-align:center;color:var(--text-muted);">Belum ada data</td></tr>';
+    if (dom.oscTableBody) dom.oscTableBody.innerHTML = '<tr><td colspan="3" style="text-align:center;color:var(--text-muted);">Belum ada data</td></tr>';
+    if (dom.pivotTableBody) dom.pivotTableBody.innerHTML = '<tr><td colspan="2" style="text-align:center;color:var(--text-muted);">Belum ada data</td></tr>';
+    return;
+  }
+
+  updateGaugeCard(dom.gaugeMA, dom.gaugeMALabel, dom.gaugeMACounts, analysis.maSummary);
+  updateGaugeCard(dom.gaugeSummary, dom.gaugeSummaryLabel, dom.gaugeSummaryCounts, analysis.overall);
+  updateGaugeCard(dom.gaugeOsc, dom.gaugeOscLabel, dom.gaugeOscCounts, analysis.oscSummary);
+
+  const meta = getRatingMeta(analysis.ratingKey);
+  if (dom.symbolRatingBadge) {
+    dom.symbolRatingBadge.textContent = meta.label;
+    dom.symbolRatingBadge.className = renderRatingBadgeClass(meta.key);
+  }
+
+  const pvP = analysis.pivots ? formatPrice(analysis.pivots.p, '-', 'IDR') : '-';
+  const vr = Number.isFinite(analysis.volRatio) ? `${analysis.volRatio.toFixed(2)}×` : '-';
+  const atr = Number.isFinite(analysis.atr14)
+    ? `${formatPrice(analysis.atr14, '-', 'IDR')}${Number.isFinite(analysis.atrPct) ? ` (${analysis.atrPct.toFixed(1)}%)` : ''}`
+    : '-';
+  const extras = [];
+  if (analysis.goldenCross) extras.push('Golden Cross');
+  if (analysis.deathCross) extras.push('Death Cross');
+  if (analysis.isBreakout20) extras.push('Breakout 20');
+  if (analysis.isBreakdown20) extras.push('Breakdown 20');
+  if (dom.quickTechStrip) {
+    dom.quickTechStrip.textContent = `Pivot P: ${pvP} · Vol Ratio: ${vr} · ATR(14): ${atr}${extras.length ? ' · ' + extras.join(' · ') : ''}`;
+  }
+
+  if (dom.maDetailBadge) {
+    const maM = getRatingMeta(analysis.maSummary.ratingKey);
+    dom.maDetailBadge.textContent = maM.label;
+    dom.maDetailBadge.className = `sc-sig-pill ${analysis.maSummary.score >= 15 ? 'is-buy' : analysis.maSummary.score <= -15 ? 'is-sell' : 'is-neutral'}`;
+  }
+  if (dom.maTableBody) {
+    dom.maTableBody.innerHTML = (analysis.movingAverages || []).map((row) => `
+      <tr>
+        <td>${escapeHtml(row.name)}</td>
+        <td class="ta-r">${formatPrice(Number(row.value), '-', 'IDR')}</td>
+        <td class="ta-r"><span class="sc-sig-pill is-${row.signal || 'neutral'}">${signalLabelId(row.signal)}</span></td>
+      </tr>`).join('') || '<tr><td colspan="3" style="text-align:center;color:var(--text-muted);">Data bar kurang</td></tr>';
+  }
+
+  if (dom.oscDetailBadge) {
+    const osM = getRatingMeta(analysis.oscSummary.ratingKey);
+    dom.oscDetailBadge.textContent = osM.label;
+    dom.oscDetailBadge.className = `sc-sig-pill ${analysis.oscSummary.score >= 15 ? 'is-buy' : analysis.oscSummary.score <= -15 ? 'is-sell' : 'is-neutral'}`;
+  }
+  if (dom.oscTableBody) {
+    dom.oscTableBody.innerHTML = (analysis.oscillators || []).map((row) => `
+      <tr>
+        <td>${escapeHtml(row.name)}</td>
+        <td class="ta-r">${escapeHtml(row.display ?? (Number.isFinite(row.value) ? String(row.value) : '-'))}</td>
+        <td class="ta-r"><span class="sc-sig-pill is-${row.signal || 'neutral'}">${signalLabelId(row.signal)}</span></td>
+      </tr>`).join('') || '<tr><td colspan="3" style="text-align:center;color:var(--text-muted);">Data bar kurang</td></tr>';
+  }
+
+  if (dom.pivotTableBody) {
+    const p = analysis.pivots;
+    if (p) {
+      dom.pivotTableBody.innerHTML = [
+        ['Resistance 2 (R2)', p.r2, 'c-sell'],
+        ['Resistance 1 (R1)', p.r1, 'c-sell'],
+        ['Pivot Point (P)', p.p, ''],
+        ['Support 1 (S1)', p.s1, 'c-buy'],
+        ['Support 2 (S2)', p.s2, 'c-buy']
+      ].map(([lbl, val, cls]) => `<tr><td>${lbl}</td><td class="ta-r ${cls}" style="font-weight:700;">${formatPrice(Number(val), '-', 'IDR')}</td></tr>`).join('');
+    } else {
+      dom.pivotTableBody.innerHTML = '<tr><td colspan="2" style="text-align:center;color:var(--text-muted);">Belum ada data</td></tr>';
+    }
+  }
+}
+
+function renderChartHeader(meta, quoteOrAnalysis) {
+  const ticker = meta?.ticker || state.selectedTicker || 'BBCA';
+  const ySym = toYahooIdxSymbol(ticker);
+  if (dom.symbolLogo) dom.symbolLogo.innerHTML = buildLogoHtml(ticker);
+  if (dom.symbolCode) dom.symbolCode.textContent = ticker;
+  if (dom.symbolSector) dom.symbolSector.textContent = meta?.sector || 'IDX';
+  if (dom.symbolName) dom.symbolName.textContent = meta?.name || ticker;
+  if (dom.investingLink) dom.investingLink.href = buildInvestingSearchUrl(ticker);
+  if (dom.yahooLink) dom.yahooLink.href = buildYahooFinanceUrl(ySym);
+
+  const price = Number(quoteOrAnalysis?.price ?? quoteOrAnalysis?.p);
+  const chg = Number(quoteOrAnalysis?.changePct ?? quoteOrAnalysis?.chg);
+  if (dom.priceNow) dom.priceNow.textContent = Number.isFinite(price) ? `Rp ${formatPrice(price, '-', 'IDR')}` : '-';
+  if (dom.priceChg) {
+    dom.priceChg.textContent = Number.isFinite(chg) ? formatSignedPct(chg) : '-';
+    dom.priceChg.className = `sc-price-chg ${!Number.isFinite(chg) || chg === 0 ? 'is-flat' : chg > 0 ? 'is-up' : 'is-down'}`;
+  }
+}
+
+function getChartThemeColors() {
+  const isLight = document.documentElement.getAttribute('data-theme') === 'light';
+  return isLight
+    ? { bg: '#ffffff', text: '#334155', grid: 'rgba(15, 23, 42, 0.08)', border: 'rgba(15, 23, 42, 0.14)' }
+    : { bg: '#0b1220', text: '#94a3b8', grid: 'rgba(148, 163, 184, 0.10)', border: 'rgba(148, 163, 184, 0.18)' };
+}
+
+function updateChartTheme() {
+  if (!chartInstance) return;
+  const c = getChartThemeColors();
+  chartInstance.applyOptions({
+    layout: { background: { type: chartLwc.ColorType.Solid, color: c.bg }, textColor: c.text },
+    grid: { vertLines: { color: c.grid }, horzLines: { color: c.grid } },
+    rightPriceScale: { borderColor: c.border },
+    timeScale: { borderColor: c.border }
   });
 }
 
-function renderTableAndCards(items) {
-  const totalAll = getAllRecords().length;
-  if (dom.resultCountText) {
-    dom.resultCountText.textContent = `Menampilkan ${items.length} dari ${totalAll} saham (${state.timeframe.toUpperCase()})`;
-  }
-
-  if (totalAll === 0) {
-    if (dom.emptyStateBox) dom.emptyStateBox.hidden = false;
-    if (dom.emptyTitle) dom.emptyTitle.textContent = 'Snapshot EOD Belum Terisi';
-    if (dom.tableWrap) dom.tableWrap.hidden = true;
-    if (dom.cardList) dom.cardList.hidden = true;
-    return;
-  }
-
-  if (items.length === 0) {
-    if (dom.emptyStateBox) dom.emptyStateBox.hidden = false;
-    if (dom.emptyTitle) dom.emptyTitle.textContent = 'Tidak Ada Emiten Cocok dengan Filter';
-    if (dom.emptyDesc) dom.emptyDesc.textContent = 'Coba longgarkan filter sektor, likuiditas, atau reset preset sinyal teknikal.';
-    if (dom.tableWrap) dom.tableWrap.hidden = true;
-    if (dom.cardList) dom.cardList.hidden = true;
-    return;
-  }
-
-  if (dom.emptyStateBox) dom.emptyStateBox.hidden = true;
-  if (dom.tableWrap) dom.tableWrap.hidden = false;
-  if (dom.cardList) dom.cardList.hidden = false;
-
-  // Desktop Table
-  dom.tableBody.innerHTML = items.map((rec) => {
-    const tf = getTfData(rec);
-    const rCls = ratingClass(tf.summary.rating);
-    const tags = buildSignalTags(rec, tf).slice(0, 3);
-    const saved = state.bookmarks.has(rec.ticker);
-    const calcHref = `./kalkulator?ticker=${encodeURIComponent(rec.ticker)}&price=${encodeURIComponent(rec.price || '')}`;
-    return `
-      <tr data-open-ticker="${escapeHtml(rec.ticker)}">
-        <td>
-          <div class="sc-ticker-cell">
-            <button type="button" class="sc-star-btn ${saved ? 'is-saved' : ''}" data-star-ticker="${escapeHtml(rec.ticker)}" title="Simpan favorit">${saved ? '★' : '☆'}</button>
-            <div class="sc-logo-box">${buildLogoHtml(rec.ticker)}</div>
-            <div class="sc-ticker-meta">
-              <div class="sc-ticker-code">${escapeHtml(rec.ticker)}</div>
-              <div class="sc-ticker-name" title="${escapeHtml(rec.name || '')}">${escapeHtml(rec.name || rec.sector)}</div>
-            </div>
-          </div>
-        </td>
-        <td class="num"><strong>${escapeHtml(formatPrice(rec.price, '-', 'IDR'))}</strong></td>
-        <td class="num ${chgClass(rec.changePct)}"><strong>${escapeHtml(formatChg(rec.changePct))}</strong></td>
-        <td class="center">
-          <span class="sc-rating ${rCls}">${escapeHtml(tf.summary.rating)}</span>
-          <div class="sc-mini-bns">
-            <span class="sc-up">${tf.summary.buy}B</span>
-            <span class="sc-flat">${tf.summary.neutral}N</span>
-            <span class="sc-down">${tf.summary.sell}S</span>
-          </div>
-        </td>
-        <td class="center"><span class="sc-rating ${ratingClass(tf.maSummary.rating)}">${tf.maSummary.buy}/${tf.maSummary.neutral}/${tf.maSummary.sell}</span></td>
-        <td class="center"><span class="sc-rating ${ratingClass(tf.oscSummary.rating)}">${tf.oscSummary.buy}/${tf.oscSummary.neutral}/${tf.oscSummary.sell}</span></td>
-        <td class="num ${tf.flags.rsiOversold ? 'sc-up' : tf.flags.rsiOverbought ? 'sc-down' : ''}">${tf.metrics.rsi !== null ? tf.metrics.rsi.toFixed(1) : '-'}</td>
-        <td class="num ${tf.metrics.macd !== null && tf.metrics.macdSignal !== null ? (tf.metrics.macd > tf.metrics.macdSignal ? 'sc-up' : 'sc-down') : ''}">${tf.metrics.macd !== null ? tf.metrics.macd.toFixed(2) : '-'}</td>
-        <td class="num ${rec.flags?.volumeSpike ? 'sc-up' : ''}">${rec.volRatio !== null ? `${rec.volRatio.toFixed(2)}x` : '-'}</td>
-        <td class="num">${escapeHtml(formatIdrCompact(rec.valueIdr))}</td>
-        <td>
-          <div class="sc-tag-list">${tags.map((t) => `<span class="sc-tag ${t.cls}">${escapeHtml(t.label)}</span>`).join('') || '<span class="sc-flat">—</span>'}</div>
-        </td>
-        <td class="center">
-          <div class="sc-row-actions">
-            <button type="button" class="sc-mini-btn" data-open-ticker="${escapeHtml(rec.ticker)}">Detail</button>
-            <a class="sc-mini-btn" href="${calcHref}" data-stop-row>Kalk</a>
-            ${rec.isCustom ? `<button type="button" class="sc-mini-btn del" data-remove-custom="${escapeHtml(rec.ticker)}" title="Hapus dari daftar">✕</button>` : ''}
-          </div>
-        </td>
-      </tr>
-    `;
-  }).join('');
-
-  // Mobile Cards
-  dom.cardList.innerHTML = items.map((rec) => {
-    const tf = getTfData(rec);
-    const rCls = ratingClass(tf.summary.rating);
-    const tags = buildSignalTags(rec, tf).slice(0, 4);
-    const saved = state.bookmarks.has(rec.ticker);
-    return `
-      <article class="sc-card" data-open-ticker="${escapeHtml(rec.ticker)}">
-        <div class="sc-card-top">
-          <div class="sc-ticker-cell" style="min-width:0">
-            <button type="button" class="sc-star-btn ${saved ? 'is-saved' : ''}" data-star-ticker="${escapeHtml(rec.ticker)}" aria-label="Simpan favorit">${saved ? '★' : '☆'}</button>
-            <div class="sc-logo-box">${buildLogoHtml(rec.ticker)}</div>
-            <div class="sc-ticker-meta">
-              <div class="sc-ticker-code">${escapeHtml(rec.ticker)} <span class="sc-rating ${rCls}">${escapeHtml(tf.summary.rating)}</span></div>
-              <div class="sc-ticker-name">${escapeHtml(rec.name || rec.sector)}</div>
-            </div>
-          </div>
-          <div class="sc-card-price-col">
-            <div class="sc-card-price">${escapeHtml(formatPrice(rec.price, '-', 'IDR'))}</div>
-            <div class="sc-card-chg ${chgClass(rec.changePct)}">${escapeHtml(formatChg(rec.changePct))}</div>
-          </div>
-        </div>
-        <div class="sc-card-metrics">
-          <div class="sc-metric-box"><span>MA (B/N/S)</span><strong>${tf.maSummary.buy}/${tf.maSummary.neutral}/${tf.maSummary.sell}</strong></div>
-          <div class="sc-metric-box"><span>Osc (B/N/S)</span><strong>${tf.oscSummary.buy}/${tf.oscSummary.neutral}/${tf.oscSummary.sell}</strong></div>
-          <div class="sc-metric-box"><span>RSI (14)</span><strong class="${tf.flags.rsiOversold ? 'sc-up' : tf.flags.rsiOverbought ? 'sc-down' : ''}">${tf.metrics.rsi !== null ? tf.metrics.rsi.toFixed(1) : '-'}</strong></div>
-          <div class="sc-metric-box"><span>Vol ×</span><strong class="${rec.flags?.volumeSpike ? 'sc-up' : ''}">${rec.volRatio !== null ? `${rec.volRatio.toFixed(2)}x` : '-'}</strong></div>
-        </div>
-        <div class="sc-card-foot">
-          <div class="sc-tag-list" style="max-width:none">${tags.map((t) => `<span class="sc-tag ${t.cls}">${escapeHtml(t.label)}</span>`).join('') || `<span class="sc-tag">${escapeHtml(rec.sector)}</span>`}</div>
-          <span style="font-size:0.68rem;color:var(--text-muted)">${escapeHtml(formatIdrCompact(rec.valueIdr))}</span>
-        </div>
-      </article>
-    `;
-  }).join('');
-}
-
-function renderAll() {
-  setStatusUI();
-  renderSummaryKpis();
-  const filtered = getFilteredAndSorted();
-  renderTableAndCards(filtered);
-}
-
-// ==============================================================================
-// Detail Modal Bottom Sheet
-// ==============================================================================
-
-function syncDetailBookmarkBtn(ticker) {
-  if (!dom.detailBookmarkBtn) return;
-  const saved = state.bookmarks.has(ticker);
-  dom.detailBookmarkBtn.classList.toggle('is-saved', saved);
-  dom.detailBookmarkBtn.textContent = saved ? '★' : '☆';
-}
-
-function renderDetailGauges(tf) {
-  const mk = (title, s) => {
-    const pos = Math.max(4, Math.min(96, ((s.score + 100) / 200) * 100));
-    return `
-      <div class="sc-gauge-card">
-        <div class="sc-gauge-title">${escapeHtml(title)}</div>
-        <span class="sc-rating ${ratingClass(s.rating)}">${escapeHtml(s.rating)}</span>
-        <div class="sc-gauge-meter"><div class="sc-gauge-marker" style="left:${pos}%"></div></div>
-        <div class="sc-gauge-counts">
-          <span class="sc-up">Beli ${s.buy}</span> · <span>Net ${s.neutral}</span> · <span class="sc-down">Jual ${s.sell}</span>
-        </div>
-      </div>
-    `;
-  };
-  dom.detailGaugeGrid.innerHTML =
-    mk('Keseluruhan', tf.summary) +
-    mk('Moving Averages', tf.maSummary) +
-    mk('Oscillators', tf.oscSummary);
-}
-
-function renderDetailTabContent(rec, tf) {
-  const tab = state.detailTab;
-  if (tab === 'ma') {
-    dom.detailTabContent.innerHTML = `
-      <table class="sc-ind-table">
-        <thead><tr><th>Indikator</th><th class="num">Nilai</th><th class="num">vs Harga</th><th class="num">Aksi</th></tr></thead>
-        <tbody>
-          ${tf.maRows.map((row) => {
-            const actCls = row.action === 'N/A' ? 'NA' : row.action;
-            const actLbl = row.action === 'Buy' ? 'Beli' : row.action === 'Sell' ? 'Jual' : row.action === 'Neutral' ? 'Netral' : 'N/A';
-            const diffStr = row.diffPct !== null ? `${row.diffPct > 0 ? '+' : ''}${row.diffPct.toFixed(2)}%` : '-';
-            return `<tr>
-              <td><strong>${escapeHtml(row.label)}</strong></td>
-              <td class="num">${row.value !== null ? escapeHtml(formatPrice(row.value, '-', 'IDR')) : '-'}</td>
-              <td class="num ${row.diffPct !== null ? chgClass(row.diffPct) : ''}">${escapeHtml(diffStr)}</td>
-              <td class="num"><span class="sc-action-label ${actCls}">${actLbl}</span></td>
-            </tr>`;
-          }).join('')}
-        </tbody>
-      </table>
-    `;
-    return;
-  }
-
-  if (tab === 'osc') {
-    dom.detailTabContent.innerHTML = `
-      <table class="sc-ind-table">
-        <thead><tr><th>Indikator</th><th class="num">Nilai</th><th>Keterangan</th><th class="num">Aksi</th></tr></thead>
-        <tbody>
-          ${tf.oscRows.map((row) => {
-            const actCls = row.action === 'N/A' ? 'NA' : row.action;
-            const actLbl = row.action === 'Buy' ? 'Beli' : row.action === 'Sell' ? 'Jual' : row.action === 'Neutral' ? 'Netral' : 'N/A';
-            return `<tr>
-              <td><strong>${escapeHtml(row.label)}</strong></td>
-              <td class="num">${escapeHtml(row.display)}</td>
-              <td style="font-size:0.7rem;color:var(--text-muted)">${escapeHtml(row.note)}</td>
-              <td class="num"><span class="sc-action-label ${actCls}">${actLbl}</span></td>
-            </tr>`;
-          }).join('')}
-        </tbody>
-      </table>
-    `;
-    return;
-  }
-
-  if (tab === 'pivot') {
-    const pv = tf.pivots;
-    if (!pv) {
-      dom.detailTabContent.innerHTML = '<p style="font-size:0.78rem;color:var(--text-muted);padding:10px 0">Data pivot belum mencukupi.</p>';
-      return;
+function clearOverlaysAndPivots() {
+  if (chartInstance) {
+    for (const s of Object.values(overlaySeriesMap)) {
+      try { chartInstance.removeSeries(s); } catch {}
     }
-    const levels = [
-      ['R3', pv.r3], ['R2', pv.r2], ['R1', pv.r1],
-      ['Pivot (P)', pv.p],
-      ['S1', pv.s1], ['S2', pv.s2], ['S3', pv.s3]
+  }
+  overlaySeriesMap = {};
+  if (candleSeries && pivotLines.length) {
+    for (const pl of pivotLines) {
+      try { candleSeries.removePriceLine(pl); } catch {}
+    }
+  }
+  pivotLines = [];
+}
+
+function applyChartOverlays() {
+  if (!chartInstance || !chartLwc || !candleSeries || !state.selectedCandles.length) return;
+  clearOverlaysAndPivots();
+  const candles = state.selectedCandles;
+
+  if (state.overlays.ema20) {
+    const data = calcEMASeries(candles, 20);
+    if (data.length) {
+      const s = chartInstance.addSeries(chartLwc.LineSeries, {
+        color: OVERLAY_COLORS.ema20, lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false
+      });
+      s.setData(data);
+      overlaySeriesMap.ema20 = s;
+    }
+  }
+  if (state.overlays.sma50) {
+    const data = calcSMASeries(candles, 50);
+    if (data.length) {
+      const s = chartInstance.addSeries(chartLwc.LineSeries, {
+        color: OVERLAY_COLORS.sma50, lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false
+      });
+      s.setData(data);
+      overlaySeriesMap.sma50 = s;
+    }
+  }
+  if (state.overlays.sma200) {
+    const data = calcSMASeries(candles, 200);
+    if (data.length) {
+      const s = chartInstance.addSeries(chartLwc.LineSeries, {
+        color: OVERLAY_COLORS.sma200, lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false
+      });
+      s.setData(data);
+      overlaySeriesMap.sma200 = s;
+    }
+  }
+  if (state.overlays.pivot && state.selectedAnalysis?.pivots) {
+    const p = state.selectedAnalysis.pivots;
+    const defs = [
+      ['R1', p.r1, '#f87171', chartLwc.LineStyle.Dashed],
+      ['P', p.p, '#94a3b8', chartLwc.LineStyle.Solid],
+      ['S1', p.s1, '#34d399', chartLwc.LineStyle.Dashed]
     ];
-    dom.detailTabContent.innerHTML = `
-      <table class="sc-ind-table">
-        <thead><tr><th>Level Pivot Klasik</th><th class="num">Harga</th><th class="num">Jarak %</th></tr></thead>
-        <tbody>
-          ${levels.map(([lbl, val]) => {
-            const dist = val && rec.price ? ((val - rec.price) / rec.price) * 100 : null;
-            const cls = lbl.startsWith('R') ? 'sc-down' : lbl.startsWith('S') ? 'sc-up' : '';
-            return `<tr>
-              <td><strong class="${cls}">${escapeHtml(lbl)}</strong></td>
-              <td class="num">${escapeHtml(formatPrice(val, '-', 'IDR'))}</td>
-              <td class="num ${dist !== null ? (dist >= 0 ? 'sc-up' : 'sc-down') : ''}">${dist !== null ? `${dist > 0 ? '+' : ''}${dist.toFixed(2)}%` : '-'}</td>
-            </tr>`;
-          }).join('')}
-        </tbody>
-      </table>
-      <p style="font-size:0.68rem;color:var(--text-muted);margin-top:6px">Dihitung dari H/L/C candle sebelumnya (${state.detailTimeframe === '1w' ? 'mingguan' : 'harian'}).</p>
-    `;
+    for (const [title, price, color, lineStyle] of defs) {
+      if (Number.isFinite(price)) {
+        pivotLines.push(candleSeries.createPriceLine({
+          price, color, lineWidth: 1, lineStyle, axisLabelVisible: true, title
+        }));
+      }
+    }
+  }
+}
+
+function formatOhlcText(bar, vol) {
+  if (!bar) return 'O: - · H: - · L: - · C: - · Vol: -';
+  return `O: ${formatPrice(bar.open, '-', 'IDR')} · H: ${formatPrice(bar.high, '-', 'IDR')} · L: ${formatPrice(bar.low, '-', 'IDR')} · C: ${formatPrice(bar.close, '-', 'IDR')} · Vol: ${formatVolume(Number(vol) || 0)}`;
+}
+
+function showChartOverlayMessage(msg) {
+  if (!dom.chartState) return;
+  if (!msg) {
+    dom.chartState.hidden = true;
     return;
   }
-
-  // Overview tab
-  const r52Low = rec.low52w || 0;
-  const r52High = rec.high52w || 0;
-  const r52Pos = r52High > r52Low ? Math.max(0, Math.min(100, ((rec.price - r52Low) / (r52High - r52Low)) * 100)) : 50;
-  const tags = buildSignalTags(rec, tf);
-
-  dom.detailTabContent.innerHTML = `
-    <div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:10px">
-      ${tags.map((t) => `<span class="sc-tag ${t.cls}">${escapeHtml(t.label)}</span>`).join('') || '<span class="sc-tag">Tidak ada sinyal khusus</span>'}
-    </div>
-    <div class="sc-kv-grid">
-      <div class="sc-kv-item"><span>RSI (14)</span><strong>${tf.metrics.rsi !== null ? tf.metrics.rsi.toFixed(2) : '-'}</strong></div>
-      <div class="sc-kv-item"><span>MACD (12,26,9)</span><strong>${tf.metrics.macd !== null ? tf.metrics.macd.toFixed(2) : '-'}</strong></div>
-      <div class="sc-kv-item"><span>ADX (14)</span><strong>${tf.metrics.adx !== null ? tf.metrics.adx.toFixed(1) : '-'}</strong></div>
-      <div class="sc-kv-item"><span>ATR (14)</span><strong>${tf.metrics.atr !== null ? `${formatPrice(tf.metrics.atr, '-', 'IDR')} (${tf.metrics.atrPct?.toFixed(1)}%)` : '-'}</strong></div>
-      <div class="sc-kv-item"><span>Volume</span><strong>${escapeHtml(formatVolume(rec.volume))}</strong></div>
-      <div class="sc-kv-item"><span>Rasio Vol (vs 20H)</span><strong>${rec.volRatio !== null ? `${rec.volRatio.toFixed(2)}x` : '-'}</strong></div>
-      <div class="sc-kv-item"><span>Nilai Transaksi</span><strong>${escapeHtml(formatIdrCompact(rec.valueIdr))}</strong></div>
-      <div class="sc-kv-item"><span>SMA 50 / 200</span><strong>${tf.metrics.sma50 ? Math.round(tf.metrics.sma50).toLocaleString('id-ID') : '-'} / ${tf.metrics.sma200 ? Math.round(tf.metrics.sma200).toLocaleString('id-ID') : '-'}</strong></div>
-    </div>
-    <div style="margin-top:12px;background:var(--bg-card-inner);border:1px solid var(--border);border-radius:var(--radius-sm);padding:9px 10px">
-      <div style="display:flex;justify-content:space-between;font-size:0.68rem;color:var(--text-muted)">
-        <span>Rentang 52 Minggu</span>
-        <span>${escapeHtml(formatPrice(rec.price, '-', 'IDR'))}</span>
-      </div>
-      <div class="sc-range-bar"><div class="sc-range-dot" style="left:${r52Pos}%"></div></div>
-      <div style="display:flex;justify-content:space-between;font-size:0.69rem;font-variant-numeric:tabular-nums">
-        <span>Low: ${escapeHtml(formatPrice(r52Low, '-', 'IDR'))}</span>
-        <span>High: ${escapeHtml(formatPrice(r52High, '-', 'IDR'))}</span>
-      </div>
-    </div>
-  `;
+  dom.chartState.textContent = msg;
+  dom.chartState.hidden = false;
 }
 
-function destroyDetailChart() {
-  if (state.chartInstance) {
-    try { state.chartInstance.remove(); } catch {}
-    state.chartInstance = null;
-  }
-  state.chartLoadedTicker = null;
-}
+async function renderCandlestickChart(candles, isIntraday) {
+  if (!dom.chartMount) return;
+  const LWC = await ensureLightweightCharts();
+  chartLwc = LWC;
 
-async function renderDetailChart(ticker) {
-  if (!dom.detailChartMount) return;
-  dom.detailChartMount.textContent = 'Memuat candlestick & indikator...';
-  if (dom.loadChartBtn) dom.loadChartBtn.disabled = true;
-
-  try {
-    let dailyCandles = state.candlesCache.get(ticker);
-    if (!dailyCandles) {
-      const rawJson = await fetchRawYahooJson(buildYahooIdxSymbol(ticker));
-      const parsed = extractCandlesFromYahooJson(rawJson);
-      dailyCandles = parsed.candles;
-      state.candlesCache.set(ticker, dailyCandles);
-    }
-
-    const candles = state.detailTimeframe === '1w' ? aggregateWeeklyCandles(dailyCandles) : dailyCandles;
-    if (!candles.length) throw new Error('Data candle kosong');
-
-    const LWC = await ensureLightweightCharts();
-    destroyDetailChart();
-
-    const isLight = document.documentElement.getAttribute('data-theme') === 'light';
-    const bgColor = isLight ? '#ffffff' : '#0b1220';
-    const textColor = isLight ? '#334155' : '#cbd5e1';
-    const gridColor = isLight ? 'rgba(15, 23, 42, 0.08)' : 'rgba(148, 163, 184, 0.1)';
-    const borderColor = isLight ? '#e2e8f0' : '#263248';
-
-    dom.detailChartMount.innerHTML = '';
-    const chart = LWC.createChart(dom.detailChartMount, {
-      autoSize: true,
-      layout: {
-        background: { type: LWC.ColorType.Solid, color: bgColor },
-        textColor,
-        attributionLogo: true,
-        fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, sans-serif"
-      },
-      grid: { vertLines: { color: gridColor }, horzLines: { color: gridColor } },
-      rightPriceScale: { borderColor, scaleMargins: { top: 0.08, bottom: 0.24 } },
-      timeScale: { borderColor, timeVisible: false },
-      crosshair: { mode: LWC.CrosshairMode ? LWC.CrosshairMode.Normal : 0 }
+  if (!chartInstance) {
+    const colors = getChartThemeColors();
+    chartInstance = LWC.createChart(dom.chartMount, {
+      width: dom.chartMount.clientWidth || 640,
+      height: dom.chartMount.clientHeight || 350,
+      layout: { background: { type: LWC.ColorType.Solid, color: colors.bg }, textColor: colors.text },
+      grid: { vertLines: { color: colors.grid }, horzLines: { color: colors.grid } },
+      crosshair: { mode: LWC.CrosshairMode.Normal },
+      rightPriceScale: { borderColor: colors.border },
+      timeScale: { borderColor: colors.border, timeVisible: isIntraday, secondsVisible: false }
     });
 
-    const candleSeries = chart.addSeries(LWC.CandlestickSeries, {
+    candleSeries = chartInstance.addSeries(LWC.CandlestickSeries, {
       upColor: '#10b981',
       downColor: '#ef4444',
       borderVisible: false,
       wickUpColor: '#10b981',
       wickDownColor: '#ef4444'
     });
-    candleSeries.setData(candles.map((c) => ({
-      time: c.time, open: c.open, high: c.high, low: c.low, close: c.close
-    })));
 
-    const volSeries = chart.addSeries(LWC.HistogramSeries, {
+    volumeSeries = chartInstance.addSeries(LWC.HistogramSeries, {
       priceFormat: { type: 'volume' },
       priceScaleId: ''
     });
-    volSeries.priceScale().applyOptions({ scaleMargins: { top: 0.8, bottom: 0 } });
-    volSeries.setData(candles.map((c) => ({
-      time: c.time,
-      value: c.volume || 0,
-      color: c.close >= c.open ? 'rgba(16, 185, 129, 0.4)' : 'rgba(239, 68, 68, 0.4)'
-    })));
+    volumeSeries.priceScale().applyOptions({
+      scaleMargins: { top: 0.78, bottom: 0 }
+    });
 
-    if (state.showMaOverlay) {
-      const addMA = (type, period, color) => {
-        const data = buildLineOverlaySeries(candles, type, period);
-        if (!data.length) return;
-        const ls = chart.addSeries(LWC.LineSeries, {
-          color, lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false
-        });
-        ls.setData(data);
-      };
-      addMA('EMA', 20, '#38bdf8');
-      addMA('SMA', 50, '#f59e0b');
-      addMA('SMA', 200, '#a855f7');
+    chartInstance.subscribeCrosshairMove((param) => {
+      const last = state.selectedCandles[state.selectedCandles.length - 1];
+      if (!param || !param.time) {
+        if (dom.ohlcBar) dom.ohlcBar.textContent = formatOhlcText(last, last?.volume);
+        return;
+      }
+      const bar = param.seriesData.get(candleSeries);
+      const vol = param.seriesData.get(volumeSeries);
+      if (dom.ohlcBar && bar) {
+        dom.ohlcBar.textContent = formatOhlcText(bar, vol?.value ?? 0);
+      }
+    });
+
+    if (typeof ResizeObserver !== 'undefined' && !chartResizeObserver) {
+      chartResizeObserver = new ResizeObserver((entries) => {
+        const cr = entries[0]?.contentRect;
+        if (cr && chartInstance && cr.width > 0 && cr.height > 0) {
+          chartInstance.applyOptions({ width: Math.floor(cr.width), height: Math.floor(cr.height) });
+        }
+      });
+      chartResizeObserver.observe(dom.chartMount);
     }
-
-    chart.timeScale().fitContent();
-    state.chartInstance = chart;
-    state.chartLoadedTicker = ticker;
-    if (dom.toggleMaBtn) {
-      dom.toggleMaBtn.hidden = false;
-      dom.toggleMaBtn.textContent = state.showMaOverlay ? 'Sembunyikan MA' : 'Tampilkan MA';
-    }
-    if (dom.loadChartBtn) dom.loadChartBtn.textContent = 'Muat Ulang Chart';
-  } catch (err) {
-    dom.detailChartMount.textContent = `Gagal memuat chart: ${err?.message || 'error'}`;
-  } finally {
-    if (dom.loadChartBtn) dom.loadChartBtn.disabled = false;
+  } else {
+    chartInstance.timeScale().applyOptions({ timeVisible: isIntraday });
   }
+
+  const candleData = candles.map((c) => ({
+    time: c.time,
+    open: c.open,
+    high: c.high,
+    low: c.low,
+    close: c.close
+  }));
+  const volumeData = candles.map((c) => ({
+    time: c.time,
+    value: Number(c.volume) || 0,
+    color: c.close >= c.open ? 'rgba(16, 185, 129, 0.42)' : 'rgba(239, 68, 68, 0.42)'
+  }));
+
+  candleSeries.setData(candleData);
+  volumeSeries.setData(volumeData);
+  applyChartOverlays();
+  chartInstance.timeScale().fitContent();
+
+  const last = candles[candles.length - 1];
+  if (dom.ohlcBar) dom.ohlcBar.textContent = formatOhlcText(last, last?.volume);
 }
 
-function renderDetailModalBody() {
-  const rec = getRecord(state.activeDetailTicker);
-  if (!rec) return;
-  const tf = getTfData(rec, state.detailTimeframe);
-  if (!tf) return;
+async function loadTickerChart(ticker, { scrollToChart = false } = {}) {
+  const code = normalizeTickerCode(ticker);
+  if (!code) return;
+  const seq = ++state.chartReqSeq;
+  state.selectedTicker = code;
 
-  dom.detailLogoBox.innerHTML = buildLogoHtml(rec.ticker);
-  dom.detailModalTitle.innerHTML = `${escapeHtml(rec.ticker)} ${rec.isCustom ? '<span class="sc-tag custom">Bebas</span>' : ''}`;
-  dom.detailModalSub.textContent = `${rec.name || rec.ticker} · ${rec.sector}`;
-  dom.detailPrice.textContent = formatPrice(rec.price, '-', 'IDR');
-  dom.detailChange.className = chgClass(rec.changePct);
-  dom.detailChange.textContent = formatChg(rec.changePct);
-  dom.detailMetaDate.textContent = `Data ${rec.marketDate || '-'} · ${state.detailTimeframe === '1w' ? 'Agregasi Mingguan (1W)' : 'Candle Harian (1D)'}`;
-  syncDetailBookmarkBtn(rec.ticker);
+  // Prefer snapshot metadata if present
+  const snapItem = getSnapshotItems().find((it) => it.t === code);
+  const meta = snapItem
+    ? { ticker: snapItem.t, name: snapItem.n, sector: snapItem.sec }
+    : getStockMeta(code);
+  state.selectedMeta = meta;
 
-  document.querySelectorAll('[data-detail-tf]').forEach((b) => {
-    b.classList.toggle('is-active', b.dataset.detailTf === state.detailTimeframe);
-  });
-  document.querySelectorAll('[data-detail-tab]').forEach((b) => {
-    b.classList.toggle('is-active', b.dataset.detailTab === state.detailTab);
-  });
+  renderChartHeader(meta, snapItem || null);
+  renderList(); // highlight selected row/card
 
-  renderDetailGauges(tf);
-  renderDetailTabContent(rec, tf);
-
-  if (dom.detailCalcLink) {
-    dom.detailCalcLink.href = `./kalkulator?ticker=${encodeURIComponent(rec.ticker)}&price=${encodeURIComponent(rec.price || '')}`;
+  if (scrollToChart && window.innerWidth < 860 && dom.chartCard) {
+    dom.chartCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
-  if (dom.detailYahooLink) {
-    dom.detailYahooLink.href = safeUrl(buildYahooFinanceUrl(rec.yahooSymbol)) || 'https://finance.yahoo.com';
-  }
-}
 
-function openDetailModal(ticker) {
-  const rec = getRecord(ticker);
-  if (!rec || !dom.detailModal) return;
-  state.activeDetailTicker = ticker;
-  state.detailTimeframe = state.timeframe;
-  state.detailTab = 'overview';
-  destroyDetailChart();
-  if (dom.toggleMaBtn) dom.toggleMaBtn.hidden = true;
-  if (dom.loadChartBtn) dom.loadChartBtn.textContent = 'Tampilkan Chart';
-  dom.detailChartMount.innerHTML = 'Klik <strong>Tampilkan Chart</strong> untuk memuat grafik candlestick interaktif.';
-
-  renderDetailModalBody();
-  dom.detailModal.classList.add('open');
-  syncModalOpenClass();
-
-  if (state.candlesCache.has(ticker)) {
-    renderDetailChart(ticker);
-  }
-}
-
-function closeDetailModal() {
-  if (!dom.detailModal) return;
-  dom.detailModal.classList.remove('open');
-  destroyDetailChart();
-  state.activeDetailTicker = null;
-  syncModalOpenClass();
-}
-
-function buildCopySummary(rec) {
-  const tf1d = getTfData(rec, '1d');
-  const tf1w = getTfData(rec, '1w');
-  const lines = [
-    `[Folk Trader — Screener Teknikal IDX]`,
-    `Emiten: ${rec.ticker} (${rec.name || '-'})`,
-    `Harga: ${formatPrice(rec.price, '-', 'IDR')} (${formatChg(rec.changePct)}) · Data ${rec.marketDate || '-'}`,
-    `Rating 1D: ${tf1d?.summary?.rating || '-'} (MA ${tf1d?.maSummary?.buy}/${tf1d?.maSummary?.neutral}/${tf1d?.maSummary?.sell} | Osc ${tf1d?.oscSummary?.buy}/${tf1d?.oscSummary?.neutral}/${tf1d?.oscSummary?.sell})`,
-    `Rating 1W: ${tf1w?.summary?.rating || '-'} (Skor ${tf1w?.summary?.score ?? '-'})`,
-    `RSI(14): ${tf1d?.metrics?.rsi ?? '-'} | MACD: ${tf1d?.metrics?.macd ?? '-'} | ADX: ${tf1d?.metrics?.adx ?? '-'}`,
-    `Vol Ratio: ${rec.volRatio !== null ? `${rec.volRatio}x` : '-'} | Nilai Trx: ${formatIdrCompact(rec.valueIdr)}`
-  ];
-  if (tf1d?.pivots) {
-    lines.push(`Pivot 1D: S1 ${formatPrice(tf1d.pivots.s1, '-', 'IDR')} | P ${formatPrice(tf1d.pivots.p, '-', 'IDR')} | R1 ${formatPrice(tf1d.pivots.r1, '-', 'IDR')}`);
-  }
-  lines.push(`*Indikatif rule-based dari Yahoo Finance, bukan rekomendasi beli/jual.`);
-  return lines.join('\n');
-}
-
-function exportSnapshotJson() {
-  if (!state.records.length) {
-    showToast('Belum ada data kurasi untuk diekspor. Jalankan Scan terlebih dahulu.');
+  if (!isYahooProxyConfigured()) {
+    showChartOverlayMessage('YAHOO_PROXY_URL belum diisi — chart live tidak tersedia.');
+    renderTechnicalDetails(null);
     return;
   }
-  const payload = {
-    schemaVersion: '1.0',
-    source: 'yahoo-finance-eod',
-    status: 'ready',
-    generatedAt: state.generatedAt || new Date().toISOString(),
-    marketDate: state.marketDate || state.records[0]?.marketDate || null,
-    timeframe: '1d',
-    totalUniverse: state.universe.length || state.records.length,
-    processedCount: state.records.length,
-    failedTickers: [],
-    items: state.records
-  };
-  const blob = new Blob([JSON.stringify(payload, null, 2) + '\n'], { type: 'application/json' });
+
+  const tfCfg = TIMEFRAME_CONFIG[state.chartTf] || TIMEFRAME_CONFIG['1d'];
+  showChartOverlayMessage(`Memuat chart ${code}.JK (${tfCfg.label})...`);
+  if (dom.chartMeta) dom.chartMeta.textContent = `Memuat Yahoo Finance (${tfCfg.label})...`;
+
+  try {
+    const res = await fetchYahooChart(toYahooIdxSymbol(code), {
+      range: tfCfg.chartRange,
+      interval: tfCfg.yahooInterval
+    });
+    if (seq !== state.chartReqSeq) return; // stale request
+    const candles = mergeCandlesWithVolume(res?.candles, res?.volume);
+    if (!candles.length) {
+      showChartOverlayMessage(`Data chart kosong untuk ${code}.JK.`);
+      renderTechnicalDetails(null);
+      return;
+    }
+
+    state.selectedCandles = candles;
+    state.selectedQuote = res?.quote || null;
+    state.selectedAnalysis = analyzeCandlesTechnical(candles, res?.quote || {});
+
+    if (res?.quote?.shortName && (!snapItem || snapItem.n === code)) {
+      meta.name = res.quote.shortName;
+      state.selectedMeta = meta;
+    }
+
+    renderChartHeader(meta, state.selectedAnalysis || res?.quote || snapItem);
+    renderTechnicalDetails(state.selectedAnalysis);
+    await renderCandlestickChart(candles, tfCfg.isIntraday);
+    if (seq !== state.chartReqSeq) return;
+    showChartOverlayMessage('');
+    if (dom.chartMeta) {
+      dom.chartMeta.textContent = `${code}.JK · ${tfCfg.label} · ${candles.length} bar · Yahoo Finance`;
+    }
+  } catch (err) {
+    if (seq !== state.chartReqSeq) return;
+    console.warn('loadTickerChart error:', err);
+    showChartOverlayMessage(`Gagal memuat chart ${code}.JK (${err?.message || 'cek koneksi proxy'}).`);
+    if (dom.chartMeta) dom.chartMeta.textContent = 'Gagal memuat chart';
+    renderTechnicalDetails(null);
+  }
+}
+
+function selectTicker(ticker, { loadChart = true, scrollToChart = false } = {}) {
+  const code = normalizeTickerCode(ticker);
+  if (!code) return;
+  state.selectedTicker = code;
+  if (loadChart) {
+    loadTickerChart(code, { scrollToChart });
+  } else {
+    renderList();
+  }
+}
+
+function renderAll() {
+  syncSegmentedButtons();
+  updateHeaderMeta();
+  renderKpis();
+  renderList();
+}
+
+function csvCell(val) {
+  const s = String(val ?? '');
+  return `"${s.replace(/"/g, '""')}"`;
+}
+
+function exportFilteredCsv() {
+  const rows = getFilteredSortedItems();
+  if (!rows.length) {
+    showToast('Tidak ada data untuk diekspor.');
+    return;
+  }
+  const header = ['Ticker', 'Nama', 'Sektor', 'Timeframe', 'Harga', 'Change_%', 'Rating', 'Skor', 'RSI_14', 'Vol_Ratio', 'Vol_Spike', 'Breakout_20', 'Breakdown_20', 'Golden_Cross', 'Pivot_P', 'Pivot_R1', 'Pivot_S1'];
+  const lines = [header.map(csvCell).join(',')];
+  for (const it of rows) {
+    lines.push([
+      it.t, it.n, it.sec, it.tf || state.snapTf,
+      it.p, it.chg, it.rl || getRatingMeta(it.rk).label, it.sc,
+      it.rsi ?? '', it.vr ?? '',
+      it.vs ? 'Ya' : 'Tidak', it.bo20 ? 'Ya' : 'Tidak', it.bd20 ? 'Ya' : 'Tidak', it.gc ? 'Ya' : 'Tidak',
+      it.pv?.p ?? '', it.pv?.r1 ?? '', it.pv?.s1 ?? ''
+    ].map(csvCell).join(','));
+  }
+  const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = 'screener-idx.json';
+  a.href = url;
+  a.download = `screener-${state.universe}-${state.snapTf}.csv`;
   document.body.appendChild(a);
   a.click();
-  setTimeout(() => {
-    URL.revokeObjectURL(a.href);
-    a.remove();
-  }, 500);
-  showToast('File screener-idx.json diunduh.');
+  a.remove();
+  URL.revokeObjectURL(url);
+  showToast(`CSV diunduh (${rows.length} emiten).`);
+}
+
+async function subscribeCurrentSnapshot() {
+  const docId = `${state.universe}_${state.snapTf}`;
+  const cached = readSnapCache(docId);
+  state.snapshot = cached || null;
+  renderAll();
+
+  if (cached?.items?.length && !state.selectedTicker) {
+    selectTicker(cached.items[0].t, { loadChart: true });
+  }
+
+  if (!isScreenerFirebaseConfigured()) {
+    setStatus('Mode langsung (tanpa Firestore).');
+    if (!state.selectedTicker) selectTicker('BBCA', { loadChart: true });
+    return;
+  }
+
+  setStatus(`Sinkronisasi snapshot ${UNIVERSE_LABELS[state.universe]} (${TIMEFRAME_CONFIG[state.snapTf]?.label})...`);
+  try {
+    await subscribeScreenerSnapshot(
+      docId,
+      (data) => {
+        if (docId !== `${state.universe}_${state.snapTf}`) return;
+        state.snapshot = data && Array.isArray(data.items) ? data : null;
+        if (state.snapshot) writeSnapCache(docId, state.snapshot);
+        renderAll();
+        if (state.snapshot?.items?.length) {
+          setStatus(`Snapshot ${UNIVERSE_LABELS[state.universe]} · ${TIMEFRAME_CONFIG[state.snapTf]?.label} aktif (${state.snapshot.items.length} emiten).`);
+          if (!state.selectedTicker) {
+            selectTicker(state.snapshot.items[0].t, { loadChart: true });
+          }
+        } else {
+          setStatus(`Snapshot ${UNIVERSE_LABELS[state.universe]} · ${TIMEFRAME_CONFIG[state.snapTf]?.label} belum tersedia.`);
+          if (!state.selectedTicker) {
+            selectTicker('BBCA', { loadChart: true });
+          }
+        }
+      },
+      (err) => {
+        console.warn('subscribeScreenerSnapshot error:', err);
+        setStatus('Gagal membaca snapshot Firestore.');
+      }
+    );
+  } catch (err) {
+    console.warn('subscribeScreenerSnapshot init error:', err);
+    setStatus('Gagal terhubung ke Firestore.');
+    if (!state.selectedTicker) selectTicker('BBCA', { loadChart: true });
+  }
 }
 
 function bindEvents() {
-  dom.lookupForm?.addEventListener('submit', (e) => {
+  document.querySelectorAll('[data-universe]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = btn.dataset.universe;
+      if (!next || next === state.universe) return;
+      state.universe = next;
+      state.selectedTicker = '';
+      subscribeCurrentSnapshot();
+    });
+  });
+
+  document.querySelectorAll('[data-snap-tf]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = btn.dataset.snapTf;
+      if (!next || next === state.snapTf) return;
+      state.snapTf = next;
+      state.chartTf = next;
+      syncSegmentedButtons();
+      subscribeCurrentSnapshot();
+      if (state.selectedTicker) loadTickerChart(state.selectedTicker);
+    });
+  });
+
+  document.querySelectorAll('[data-chart-tf]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = btn.dataset.chartTf;
+      if (!next || next === state.chartTf) return;
+      state.chartTf = next;
+      syncSegmentedButtons();
+      if (state.selectedTicker) loadTickerChart(state.selectedTicker);
+    });
+  });
+
+  document.querySelectorAll('[data-ov]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const key = btn.dataset.ov;
+      if (!key) return;
+      state.overlays[key] = !state.overlays[key];
+      syncSegmentedButtons();
+      applyChartOverlays();
+    });
+  });
+
+  dom.refreshChartBtn?.addEventListener('click', () => {
+    if (state.selectedTicker) {
+      loadTickerChart(state.selectedTicker);
+      showToast(`Memuat ulang ${state.selectedTicker}.JK...`);
+    }
+  });
+
+  dom.quickForm?.addEventListener('submit', (e) => {
     e.preventDefault();
-    handleLookupSubmit(dom.lookupInput?.value || '');
-  });
-
-  document.querySelectorAll('[data-quick-ticker]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const tk = btn.dataset.quickTicker;
-      if (dom.lookupInput) dom.lookupInput.value = tk;
-      handleLookupSubmit(tk);
-    });
-  });
-
-  dom.scanTop20Btn?.addEventListener('click', () => runCuratedScan('top20'));
-  dom.emptyScanTop20Btn?.addEventListener('click', () => runCuratedScan('top20'));
-  dom.scanCoreBtn?.addEventListener('click', () => runCuratedScan('core'));
-  dom.scanAllBtn?.addEventListener('click', () => runCuratedScan('all'));
-  dom.emptyScanAllBtn?.addEventListener('click', () => runCuratedScan('all'));
-  dom.cancelScanBtn?.addEventListener('click', () => {
-    state.cancelScanRequested = true;
-    showToast('Menghentikan pemindaian...');
-  });
-  dom.reloadJsonBtn?.addEventListener('click', async () => {
-    const ok = await loadSnapshotJson({ preferRemote: true });
-    showToast(ok ? 'Snapshot JSON diperbarui.' : 'Snapshot ./data/screener-idx.json masih kosong.');
-  });
-  dom.exportJsonBtn?.addEventListener('click', exportSnapshotJson);
-
-  dom.searchInput?.addEventListener('input', (e) => {
-    state.search = e.target.value || '';
-    renderAll();
-  });
-
-  document.querySelectorAll('[data-tf]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.timeframe = btn.dataset.tf === '1w' ? '1w' : '1d';
-      document.querySelectorAll('[data-tf]').forEach((b) => b.classList.toggle('is-active', b === btn));
-      renderAll();
-    });
-  });
-
-  dom.ratingFilter?.addEventListener('change', (e) => {
-    state.ratingFilter = e.target.value;
-    renderAll();
-  });
-  dom.sectorFilter?.addEventListener('change', (e) => {
-    state.sectorFilter = e.target.value;
-    renderAll();
-  });
-  dom.tierFilter?.addEventListener('change', (e) => {
-    state.tierFilter = e.target.value;
-    renderAll();
-  });
-  dom.liqFilter?.addEventListener('change', (e) => {
-    state.minValueIdr = Number(e.target.value) || 0;
-    renderAll();
-  });
-  dom.sortSelect?.addEventListener('change', (e) => {
-    state.sortMode = e.target.value;
-    renderAll();
-  });
-
-  document.querySelectorAll('[data-kpi-rating]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.ratingFilter = btn.dataset.kpiRating || 'All';
-      if (dom.ratingFilter) dom.ratingFilter.value = state.ratingFilter;
-      renderAll();
-    });
-  });
-
-  document.querySelectorAll('[data-preset]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.preset = btn.dataset.preset || 'All';
-      document.querySelectorAll('[data-preset]').forEach((b) => b.classList.toggle('is-active', b === btn));
-      renderAll();
-    });
-  });
-
-  dom.resetFilterBtn?.addEventListener('click', () => {
-    state.search = '';
-    state.ratingFilter = 'All';
-    state.sectorFilter = 'All';
-    state.tierFilter = 'All';
-    state.minValueIdr = 0;
-    state.preset = 'All';
-    state.sortMode = 'score_desc';
-    if (dom.searchInput) dom.searchInput.value = '';
-    if (dom.ratingFilter) dom.ratingFilter.value = 'All';
-    if (dom.sectorFilter) dom.sectorFilter.value = 'All';
-    if (dom.tierFilter) dom.tierFilter.value = 'All';
-    if (dom.liqFilter) dom.liqFilter.value = '0';
-    if (dom.sortSelect) dom.sortSelect.value = 'score_desc';
-    document.querySelectorAll('[data-preset]').forEach((b) => b.classList.toggle('is-active', b.dataset.preset === 'All'));
-    renderAll();
-  });
-
-  const handleRowClick = (e) => {
-    if (e.target.closest('[data-stop-row]')) return;
-    const starBtn = e.target.closest('[data-star-ticker]');
-    if (starBtn) {
-      e.stopPropagation();
-      toggleBookmark(starBtn.dataset.starTicker);
+    const raw = dom.quickInput?.value || '';
+    const code = normalizeTickerCode(raw);
+    if (!code) {
+      showToast('Masukkan kode saham IDX yang valid (contoh: ADRO).');
       return;
     }
-    const delBtn = e.target.closest('[data-remove-custom]');
-    if (delBtn) {
-      e.stopPropagation();
-      state.customRecords.delete(delBtn.dataset.removeCustom);
-      renderAll();
-      showToast(`${delBtn.dataset.removeCustom} dihapus.`);
-      return;
-    }
-    const trigger = e.target.closest('[data-open-ticker]');
-    if (trigger) {
-      openDetailModal(trigger.dataset.openTicker);
-    }
+    if (dom.quickInput) dom.quickInput.value = code;
+    selectTicker(code, { loadChart: true, scrollToChart: true });
+  });
+
+  dom.toggleDetailBtn?.addEventListener('click', () => {
+    state.detailOpen = !state.detailOpen;
+    if (dom.detailPanel) dom.detailPanel.hidden = !state.detailOpen;
+    dom.toggleDetailBtn.setAttribute('aria-expanded', String(state.detailOpen));
+    dom.toggleDetailBtn.textContent = state.detailOpen ? 'Sembunyikan Rincian Indikator' : 'Tampilkan Rincian Indikator';
+  });
+
+  dom.searchInput?.addEventListener('input', () => {
+    state.search = dom.searchInput.value || '';
+    renderList();
+  });
+
+  dom.sectorSelect?.addEventListener('change', () => {
+    state.sector = dom.sectorSelect.value || '';
+    renderList();
+  });
+
+  dom.signalFilter?.addEventListener('change', () => {
+    state.signal = dom.signalFilter.value || '';
+    renderList();
+  });
+
+  dom.sortSelect?.addEventListener('change', () => {
+    state.sort = dom.sortSelect.value || 'score_desc';
+    renderList();
+  });
+
+  dom.ratingChips?.addEventListener('click', (e) => {
+    const chip = e.target.closest('.sc-chip');
+    if (!chip) return;
+    state.rating = chip.dataset.rating || '';
+    renderKpis();
+    renderList();
+  });
+
+  document.querySelectorAll('[data-view]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const v = btn.dataset.view === 'cards' ? 'cards' : 'table';
+      state.viewMode = v;
+      syncSegmentedButtons();
+      renderList();
+    });
+  });
+
+  document.querySelectorAll('[data-sort-col]').forEach((th) => {
+    th.addEventListener('click', () => {
+      const col = th.dataset.sortCol;
+      if (col === 't') state.sort = 'ticker_asc';
+      else if (col === 'p' || col === 'chg') state.sort = state.sort === 'chg_desc' ? 'chg_asc' : 'chg_desc';
+      else if (col === 'sc') state.sort = state.sort === 'score_desc' ? 'score_asc' : 'score_desc';
+      else if (col === 'rsi') state.sort = state.sort === 'rsi_asc' ? 'rsi_desc' : 'rsi_asc';
+      else if (col === 'vr') state.sort = 'vr_desc';
+      if (dom.sortSelect) dom.sortSelect.value = state.sort;
+      renderList();
+    });
+  });
+
+  const onRowClick = (e) => {
+    if (e.target.closest('a')) return;
+    const row = e.target.closest('[data-select-ticker]');
+    if (!row) return;
+    selectTicker(row.dataset.selectTicker, { loadChart: true, scrollToChart: true });
   };
-  dom.tableBody?.addEventListener('click', handleRowClick);
-  dom.cardList?.addEventListener('click', handleRowClick);
+  dom.tableBody?.addEventListener('click', onRowClick);
+  dom.cardsGrid?.addEventListener('click', onRowClick);
 
-  // Detail modal events
-  dom.closeDetailBtn?.addEventListener('click', closeDetailModal);
-  dom.detailModal?.addEventListener('click', (e) => {
-    if (e.target === dom.detailModal) closeDetailModal();
-  });
-  dom.detailBookmarkBtn?.addEventListener('click', () => {
-    if (state.activeDetailTicker) toggleBookmark(state.activeDetailTicker);
-  });
-
-  document.querySelectorAll('[data-detail-tf]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.detailTimeframe = btn.dataset.detailTf === '1w' ? '1w' : '1d';
-      renderDetailModalBody();
-      if (state.activeDetailTicker && state.chartLoadedTicker === state.activeDetailTicker) {
-        renderDetailChart(state.activeDetailTicker);
-      }
-    });
-  });
-
-  document.querySelectorAll('[data-detail-tab]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.detailTab = btn.dataset.detailTab || 'overview';
-      renderDetailModalBody();
-    });
-  });
-
-  dom.loadChartBtn?.addEventListener('click', () => {
-    if (state.activeDetailTicker) renderDetailChart(state.activeDetailTicker);
-  });
-
-  dom.toggleMaBtn?.addEventListener('click', () => {
-    state.showMaOverlay = !state.showMaOverlay;
-    if (state.activeDetailTicker) renderDetailChart(state.activeDetailTicker);
-  });
-
-  dom.detailRefreshBtn?.addEventListener('click', async () => {
-    if (!state.activeDetailTicker) return;
-    await handleLookupSubmit(state.activeDetailTicker);
-  });
-
-  dom.detailCopyBtn?.addEventListener('click', async () => {
-    const rec = getRecord(state.activeDetailTicker);
-    if (!rec) return;
-    const text = buildCopySummary(rec);
-    try {
-      await navigator.clipboard.writeText(text);
-      showToast('Ringkasan teknikal disalin ke clipboard.');
-    } catch {
-      showToast('Gagal menyalin otomatis. Coba izinkan clipboard browser.');
-    }
-  });
+  dom.exportCsvBtn?.addEventListener('click', exportFilteredCsv);
 
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       if (isDisclaimerOpen()) {
         closeDisclaimerModal();
-      } else if (dom.detailModal?.classList.contains('open')) {
-        closeDetailModal();
+        return;
+      }
+      if (dom.authModal?.classList.contains('open')) {
+        closeAuthModal();
+        return;
+      }
+      if (dom.universeModal?.classList.contains('open')) {
+        closeUniverseModal();
+        return;
       }
     }
   });
 }
 
-function applyAppVersion() {
-  const raw = String(CONFIG.APP_VERSION || '1.4.0').trim().replace(/^v/i, '');
-  const label = `v${raw || '1.4.0'}`;
-  document.querySelectorAll('[data-app-version]').forEach((el) => {
-    el.textContent = label;
+function applyAdminMode() {
+  document.body.classList.add('role-admin');
+  dom.adminAuthBtn?.removeAttribute('hidden');
+  dom.manageUniverseBtn?.removeAttribute('hidden');
+  dom.runScanBtn?.removeAttribute('hidden');
+}
+
+function syncAdminAuthUI() {
+  const authed = Boolean(state.user);
+  dom.adminAuthBtn?.classList.toggle('is-authed', authed);
+  if (dom.adminAuthBtn) {
+    dom.adminAuthBtn.title = authed
+      ? `Admin aktif: ${state.user.email || state.user.uid}`
+      : 'Login Admin Firebase';
+  }
+  if (dom.authStateText) {
+    dom.authStateText.textContent = authed
+      ? `Aktif sebagai ${state.user.email || 'Admin'}`
+      : 'Panel Admin • Stock Screener';
+  }
+  if (authed) {
+    const email = String(state.user.email || '-');
+    if (dom.authAvatar) dom.authAvatar.textContent = (email[0] || 'A').toUpperCase();
+    if (dom.authUserEmail) dom.authUserEmail.textContent = email;
+    if (dom.authUserUid) dom.authUserUid.textContent = String(state.user.uid || '-');
+  }
+  setAuthView(authed ? 'session' : state.authView === 'reset' ? 'reset' : 'login');
+}
+
+function setAuthView(view) {
+  state.authView = view;
+  const isLogin = view === 'login';
+  const isReset = view === 'reset';
+  const isSession = view === 'session';
+  if (dom.authLoginView) dom.authLoginView.hidden = !isLogin;
+  if (dom.authResetView) dom.authResetView.hidden = !isReset;
+  if (dom.authSessionView) dom.authSessionView.hidden = !isSession;
+  if (dom.authBackBtn) dom.authBackBtn.hidden = !isReset;
+}
+
+function showAuthAlert(el, msg, isSuccess = false) {
+  if (!el) return;
+  if (!msg) {
+    el.hidden = true;
+    el.textContent = '';
+    el.classList.remove('is-success');
+    return;
+  }
+  el.textContent = msg;
+  el.classList.toggle('is-success', Boolean(isSuccess));
+  el.hidden = false;
+}
+
+function openAuthModal() {
+  if (!dom.authModal) return;
+  showAuthAlert(dom.authAlert, '');
+  showAuthAlert(dom.authResetAlert, '');
+  setAuthView(state.user ? 'session' : 'login');
+  dom.authModal.hidden = false;
+  dom.authModal.classList.add('open');
+  syncModalOpenClass();
+  if (!state.user) {
+    setTimeout(() => dom.authEmail?.focus(), 60);
+  }
+}
+
+function closeAuthModal() {
+  if (!dom.authModal) return;
+  dom.authModal.classList.remove('open');
+  dom.authModal.hidden = true;
+  syncModalOpenClass();
+}
+
+function getDefaultTickerCodes(key) {
+  if (key === 'idx80') return DEFAULT_IDX80.map((x) => x.ticker);
+  if (key === 'custom') return DEFAULT_CUSTOM_TICKERS.slice();
+  return DEFAULT_LQ45.map((x) => x.ticker);
+}
+
+function loadEditUniverseTextarea(key) {
+  state.editUniverseKey = ['lq45', 'idx80', 'custom'].includes(key) ? key : 'lq45';
+  document.querySelectorAll('[data-edit-universe]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.editUniverse === state.editUniverseKey);
+  });
+  const cfgList = state.universeConfig && Array.isArray(state.universeConfig[state.editUniverseKey]) && state.universeConfig[state.editUniverseKey].length
+    ? state.universeConfig[state.editUniverseKey]
+    : getDefaultTickerCodes(state.editUniverseKey);
+  if (dom.universeTextarea) {
+    dom.universeTextarea.value = cfgList.join(', ');
+  }
+  updateUniverseEditCount();
+  if (dom.universeModalMsg) {
+    dom.universeModalMsg.hidden = true;
+    dom.universeModalMsg.textContent = '';
+  }
+}
+
+function updateUniverseEditCount() {
+  const list = parseCustomTickerList(dom.universeTextarea?.value || '', MAX_UNIVERSE_TICKERS);
+  if (dom.universeEditCount) dom.universeEditCount.textContent = String(list.length);
+  return list;
+}
+
+function openUniverseModal() {
+  if (!state.user) {
+    showToast('Login Admin terlebih dahulu untuk mengelola daftar emiten.');
+    openAuthModal();
+    return;
+  }
+  loadEditUniverseTextarea(state.universe);
+  if (dom.universeModal) {
+    dom.universeModal.hidden = false;
+    dom.universeModal.classList.add('open');
+    syncModalOpenClass();
+  }
+}
+
+function closeUniverseModal() {
+  if (!dom.universeModal) return;
+  dom.universeModal.classList.remove('open');
+  dom.universeModal.hidden = true;
+  syncModalOpenClass();
+}
+
+async function handleSaveUniverse() {
+  if (!state.user) {
+    openAuthModal();
+    return;
+  }
+  const key = state.editUniverseKey;
+  const parsed = parseCustomTickerList(dom.universeTextarea?.value || '', MAX_UNIVERSE_TICKERS);
+  if (!parsed.length) {
+    if (dom.universeModalMsg) {
+      dom.universeModalMsg.textContent = 'Masukkan minimal 1 kode emiten IDX yang valid.';
+      dom.universeModalMsg.hidden = false;
+    }
+    return;
+  }
+  const cur = state.universeConfig || {};
+  const payload = {
+    lq45: Array.isArray(cur.lq45) && cur.lq45.length ? cur.lq45 : getDefaultTickerCodes('lq45'),
+    idx80: Array.isArray(cur.idx80) && cur.idx80.length ? cur.idx80 : getDefaultTickerCodes('idx80'),
+    custom: Array.isArray(cur.custom) && cur.custom.length ? cur.custom : getDefaultTickerCodes('custom')
+  };
+  payload[key] = parsed;
+
+  if (dom.saveUniverseBtn) dom.saveUniverseBtn.disabled = true;
+  try {
+    const saved = await saveUniverseConfig(payload);
+    state.universeConfig = saved;
+    showToast(`Daftar ${UNIVERSE_LABELS[key]} disimpan (${parsed.length} emiten).`);
+    closeUniverseModal();
+    updateHeaderMeta();
+  } catch (err) {
+    console.error('saveUniverseConfig error:', err);
+    if (dom.universeModalMsg) {
+      dom.universeModalMsg.textContent = `Gagal menyimpan: ${err?.message || 'periksa izin Firestore.'}`;
+      dom.universeModalMsg.hidden = false;
+    }
+  } finally {
+    if (dom.saveUniverseBtn) dom.saveUniverseBtn.disabled = false;
+  }
+}
+
+function setScanProgress(visible, label = '', pct = 0) {
+  if (!dom.progressCard) return;
+  dom.progressCard.hidden = !visible;
+  if (dom.progressLabel) dom.progressLabel.textContent = label;
+  const safePct = Math.max(0, Math.min(100, Math.round(pct)));
+  if (dom.progressPct) dom.progressPct.textContent = `${safePct}%`;
+  if (dom.progressFill) dom.progressFill.style.width = `${safePct}%`;
+}
+
+function delay(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+async function fetchTickerSummaryWithRetry(entry, timeframe) {
+  const tfCfg = TIMEFRAME_CONFIG[timeframe] || TIMEFRAME_CONFIG['1d'];
+  const symbol = toYahooIdxSymbol(entry.ticker);
+  if (!symbol) return null;
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetchYahooChart(symbol, { range: tfCfg.scanRange, interval: tfCfg.yahooInterval });
+      const candles = mergeCandlesWithVolume(res?.candles, res?.volume);
+      if (!candles.length) return null;
+      const summary = summarizeForSnapshot(entry, res?.quote || {}, candles, timeframe);
+      if (summary) return summary;
+    } catch (err) {
+      if (attempt === 0) await delay(280);
+    }
+  }
+  return null;
+}
+
+async function runBatchScanAndPublish() {
+  if (state.isScanning) return;
+  if (!isScreenerFirebaseConfigured()) {
+    showToast('Firebase belum dikonfigurasi.');
+    return;
+  }
+  if (!isYahooProxyConfigured()) {
+    showToast('YAHOO_PROXY_URL belum diisi di config.js.');
+    return;
+  }
+  if (!state.user) {
+    showToast('Silakan login Admin terlebih dahulu untuk Scan & Publish.');
+    openAuthModal();
+    return;
+  }
+
+  const universe = state.universe;
+  const tf = state.snapTf;
+  const docId = `${universe}_${tf}`;
+  const entries = resolveUniverseEntries(universe, state.universeConfig);
+  if (!entries.length) {
+    showToast('Daftar emiten kosong.');
+    return;
+  }
+
+  state.isScanning = true;
+  state.scanAbort = false;
+  if (dom.runScanBtn) dom.runScanBtn.disabled = true;
+  if (dom.manageUniverseBtn) dom.manageUniverseBtn.disabled = true;
+  if (dom.cancelScanBtn) dom.cancelScanBtn.hidden = false;
+
+  const total = entries.length;
+  const results = [];
+  let done = 0;
+  let failed = 0;
+  const CONCURRENCY = 4;
+
+  setScanProgress(true, `Memindai ${UNIVERSE_LABELS[universe]} · ${tf.toUpperCase()} (0/${total})...`, 0);
+  setStatus(`Memindai ${total} emiten ${UNIVERSE_LABELS[universe]} (${tf.toUpperCase()})...`);
+
+  try {
+    for (let i = 0; i < total; i += CONCURRENCY) {
+      if (state.scanAbort) break;
+      const chunk = entries.slice(i, i + CONCURRENCY);
+      const batchOut = await Promise.all(chunk.map((entry) => fetchTickerSummaryWithRetry(entry, tf)));
+      for (const item of batchOut) {
+        done++;
+        if (item) results.push(item);
+        else failed++;
+      }
+      const pct = (done / total) * 100;
+      setScanProgress(
+        true,
+        `Memindai ${UNIVERSE_LABELS[universe]} · ${tf.toUpperCase()} (${done}/${total} · gagal ${failed})...`,
+        pct
+      );
+      if (i + CONCURRENCY < total && !state.scanAbort) {
+        await delay(150);
+      }
+    }
+
+    if (state.scanAbort) {
+      showToast(`Pemindaian dibatalkan (${results.length} berhasil).`);
+      setStatus(`Pemindaian dibatalkan.`);
+      return;
+    }
+
+    if (!results.length) {
+      showToast('Tidak ada data emiten yang berhasil diambil dari Yahoo Proxy.');
+      setStatus('Scan gagal: 0 hasil.');
+      return;
+    }
+
+    // Sort default by technical score descending
+    results.sort((a, b) => (b.sc ?? -999) - (a.sc ?? -999));
+
+    const payload = {
+      universe,
+      timeframe: tf,
+      updatedAtMs: Date.now(),
+      updatedAtIso: new Date().toISOString(),
+      updatedBy: state.user.email || state.user.uid,
+      totalRequested: total,
+      totalSuccess: results.length,
+      totalFailed: failed,
+      stats: computeSnapshotStats(results),
+      items: results
+    };
+
+    setScanProgress(true, `Menyimpan snapshot ${docId} ke Firestore (${results.length} emiten)...`, 99);
+    await saveScreenerSnapshot(docId, payload);
+    writeSnapCache(docId, payload);
+    state.snapshot = payload;
+    renderAll();
+
+    if (results.length && !state.selectedTicker) {
+      selectTicker(results[0].t, { loadChart: true });
+    }
+
+    const msg = `Snapshot ${UNIVERSE_LABELS[universe]} (${tf.toUpperCase()}) dipublikasikan: ${results.length}/${total} emiten${failed ? `, ${failed} gagal` : ''}.`;
+    showToast(msg);
+    setStatus(msg);
+  } catch (err) {
+    console.error('Batch scan error:', err);
+    showToast(`Gagal publish snapshot: ${err?.message || 'error tidak dikenal'}`);
+    setStatus('Gagal mempublikasikan snapshot.');
+  } finally {
+    state.isScanning = false;
+    state.scanAbort = false;
+    if (dom.runScanBtn) dom.runScanBtn.disabled = false;
+    if (dom.manageUniverseBtn) dom.manageUniverseBtn.disabled = false;
+    if (dom.cancelScanBtn) dom.cancelScanBtn.hidden = true;
+    setTimeout(() => {
+      if (!state.isScanning) setScanProgress(false);
+    }, 1200);
+  }
+}
+
+function bindAdminEvents() {
+  dom.adminAuthBtn?.addEventListener('click', openAuthModal);
+  dom.closeAuthBtn?.addEventListener('click', closeAuthModal);
+  dom.authModal?.addEventListener('click', (e) => {
+    if (e.target === dom.authModal) closeAuthModal();
+  });
+
+  dom.authTogglePwdBtn?.addEventListener('click', () => {
+    if (!dom.authPassword) return;
+    const isPwd = dom.authPassword.type === 'password';
+    dom.authPassword.type = isPwd ? 'text' : 'password';
+    dom.authTogglePwdBtn.setAttribute('aria-checked', String(isPwd));
+  });
+
+  dom.authForgotBtn?.addEventListener('click', () => {
+    if (dom.authResetEmail && dom.authEmail?.value) {
+      dom.authResetEmail.value = dom.authEmail.value.trim();
+    }
+    showAuthAlert(dom.authResetAlert, '');
+    setAuthView('reset');
+  });
+
+  dom.authBackBtn?.addEventListener('click', () => {
+    showAuthAlert(dom.authAlert, '');
+    setAuthView('login');
+  });
+
+  dom.authForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const email = dom.authEmail?.value.trim() || '';
+    const pwd = dom.authPassword?.value || '';
+    const remember = Boolean(dom.authRemember?.checked);
+    if (!email || !pwd) {
+      showAuthAlert(dom.authAlert, 'Email dan password wajib diisi.');
+      return;
+    }
+    showAuthAlert(dom.authAlert, '');
+    if (dom.authSubmitBtn) {
+      dom.authSubmitBtn.disabled = true;
+      dom.authSubmitBtn.classList.add('is-loading');
+    }
+    try {
+      await signInScreenerAdmin(email, pwd, remember);
+      if (dom.authPassword) dom.authPassword.value = '';
+      showToast('Login Admin berhasil.');
+      closeAuthModal();
+    } catch (err) {
+      showAuthAlert(dom.authAlert, formatScreenerAuthError(err, 'Login gagal.'));
+    } finally {
+      if (dom.authSubmitBtn) {
+        dom.authSubmitBtn.disabled = false;
+        dom.authSubmitBtn.classList.remove('is-loading');
+      }
+    }
+  });
+
+  dom.authResetForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const email = dom.authResetEmail?.value.trim() || '';
+    if (!email) {
+      showAuthAlert(dom.authResetAlert, 'Masukkan email Admin.');
+      return;
+    }
+    showAuthAlert(dom.authResetAlert, '');
+    if (dom.authResetSubmitBtn) {
+      dom.authResetSubmitBtn.disabled = true;
+      dom.authResetSubmitBtn.classList.add('is-loading');
+    }
+    try {
+      await sendScreenerPasswordReset(email);
+      showAuthAlert(dom.authResetAlert, 'Tautan reset password telah dikirim jika email terdaftar.', true);
+    } catch (err) {
+      showAuthAlert(dom.authResetAlert, formatScreenerAuthError(err, 'Gagal mengirim reset password.'));
+    } finally {
+      if (dom.authResetSubmitBtn) {
+        dom.authResetSubmitBtn.disabled = false;
+        dom.authResetSubmitBtn.classList.remove('is-loading');
+      }
+    }
+  });
+
+  dom.authCopyUidBtn?.addEventListener('click', async () => {
+    const uid = String(state.user?.uid || '');
+    if (!uid) return;
+    try {
+      await navigator.clipboard.writeText(uid);
+      showToast('UID Admin disalin.');
+    } catch {
+      showToast('Tidak dapat menyalin UID.');
+    }
+  });
+
+  dom.authLogoutBtn?.addEventListener('click', async () => {
+    try {
+      await signOutScreenerAdmin();
+      showToast('Logout Admin berhasil.');
+      closeAuthModal();
+    } catch (err) {
+      showToast(`Gagal logout: ${err?.message || ''}`);
+    }
+  });
+
+  dom.manageUniverseBtn?.addEventListener('click', openUniverseModal);
+  dom.closeUniverseBtn?.addEventListener('click', closeUniverseModal);
+  dom.cancelUniverseBtn?.addEventListener('click', closeUniverseModal);
+  dom.universeModal?.addEventListener('click', (e) => {
+    if (e.target === dom.universeModal) closeUniverseModal();
+  });
+
+  document.querySelectorAll('[data-edit-universe]').forEach((btn) => {
+    btn.addEventListener('click', () => loadEditUniverseTextarea(btn.dataset.editUniverse));
+  });
+
+  dom.universeTextarea?.addEventListener('input', updateUniverseEditCount);
+
+  dom.resetUniverseBtn?.addEventListener('click', () => {
+    const defaults = getDefaultTickerCodes(state.editUniverseKey);
+    if (dom.universeTextarea) dom.universeTextarea.value = defaults.join(', ');
+    updateUniverseEditCount();
+    if (dom.universeModalMsg) {
+      dom.universeModalMsg.textContent = `Diisi ulang ke bawaan (${defaults.length} emiten). Klik "Simpan Daftar" untuk menyimpan ke Firestore.`;
+      dom.universeModalMsg.hidden = false;
+    }
+  });
+
+  dom.saveUniverseBtn?.addEventListener('click', handleSaveUniverse);
+
+  dom.runScanBtn?.addEventListener('click', runBatchScanAndPublish);
+  dom.cancelScanBtn?.addEventListener('click', () => {
+    state.scanAbort = true;
+    showToast('Menghentikan pemindaian...');
   });
 }
 
+
 async function init() {
-  cacheDom();
   initTheme();
   applyAppVersion();
-  loadBookmarks();
-  if (CONFIG.ADMIN_MODE) document.body.classList.add('role-admin');
+  applyAdminMode();
+  bindAdminEvents();
+  updateMarketNotice();
+  syncSegmentedButtons();
   bindEvents();
   initDisclaimer({ onModalChange: syncModalOpenClass, bindEscape: false });
-  initPWA({
-    showToast,
-    onModalChange: syncModalOpenClass
-  });
-  await fetchUniverse();
-  await loadSnapshotJson();
+  initPWA({ showToast, onModalChange: syncModalOpenClass });
+
+  if (isScreenerFirebaseConfigured()) {
+    try {
+      await initScreenerAuth((user) => {
+        state.user = user || null;
+        state.authReady = true;
+        syncAdminAuthUI();
+      });
+      state.user = getScreenerUser();
+      state.authReady = true;
+      syncAdminAuthUI();
+    } catch (err) {
+      console.warn('Screener auth init error:', err);
+      state.authReady = true;
+      syncAdminAuthUI();
+    }
+  }
+
+  if (isScreenerFirebaseConfigured()) {
+    subscribeUniverseConfig((cfg) => {
+      state.universeConfig = cfg || null;
+      updateHeaderMeta();
+    }).catch((err) => console.warn('subscribeUniverseConfig error:', err));
+  }
+
+  await subscribeCurrentSnapshot();
 }
 
 init();

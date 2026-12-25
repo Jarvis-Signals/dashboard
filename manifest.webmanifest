@@ -48,9 +48,9 @@
       ]
     },
     {
-      "name": "Screener Teknikal IDX",
-      "short_name": "Screener IDX",
-      "description": "Filter teknikal saham likuid IDX (MA, Oscillator, Pivot) & cek ticker bebas",
+      "name": "Stock Screener IDX",
+      "short_name": "Screener",
+      "description": "Buka Stock Screener Teknikal IDX (Moving Averages, Oscillators, Pivot, Chart)",
       "url": "./screener",
       "icons": [
         {

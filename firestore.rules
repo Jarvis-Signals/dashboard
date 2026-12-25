@@ -23,6 +23,12 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
+    // Koleksi Stock Screener Teknikal IDX (snapshot & universe_config): publik read-only, Admin write
+    match /screener_snapshot/{docId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
     // Tutup semua koleksi/path lainnya
     match /{document=**} {
       allow read, write: if false;
