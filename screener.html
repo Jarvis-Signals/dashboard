@@ -335,7 +335,7 @@
             <div class="sc-detail-sub" id="detailModalSub">-</div>
           </div>
         </div>
-        <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
+        <div class="sc-detail-head-actions">
           <button id="detailBookmarkBtn" type="button" class="sc-star-btn" title="Simpan ke favorit lokal" aria-label="Simpan favorit">☆</button>
           <button id="closeDetailBtn" type="button" class="icon-btn" aria-label="Tutup detail">✕</button>
         </div>
@@ -344,11 +344,11 @@
       <div class="sc-detail-body">
         <div class="sc-detail-price-strip">
           <div>
-            <div style="display:flex;align-items:baseline;gap:8px">
+            <div class="sc-detail-price-row">
               <span class="sc-detail-price-big" id="detailPrice">-</span>
-              <span id="detailChange" style="font-size:0.84rem;font-weight:700">-</span>
+              <span id="detailChange" class="sc-detail-change-pill">-</span>
             </div>
-            <div id="detailMetaDate" style="font-size:0.69rem;color:var(--text-muted);margin-top:2px">-</div>
+            <div id="detailMetaDate" class="sc-detail-meta-date">-</div>
           </div>
           <div class="sc-tf-switch" role="group" aria-label="Timeframe Detail">
             <button type="button" class="sc-tf-btn is-active" data-detail-tf="1d">1D Harian</button>
