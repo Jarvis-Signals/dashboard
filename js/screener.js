@@ -8,7 +8,6 @@ import {
   formatVolume,
   formatSignedPct,
   buildStockbitLogoUrl,
-  buildYahooFinanceUrl,
   getIdxMarketStatus
 } from './utils.js';
 import {
@@ -21,8 +20,7 @@ import {
   normalizeTickerCode,
   toYahooIdxSymbol,
   getStockMeta,
-  resolveUniverseEntries,
-  buildInvestingSearchUrl
+  resolveUniverseEntries
 } from './idx-universe.js';
 import {
   getRatingMeta,
@@ -92,8 +90,6 @@ const dom = {
   symbolName: $('scSymbolName'),
   priceNow: $('scPriceNow'),
   priceChg: $('scPriceChg'),
-  investingLink: $('scInvestingLink'),
-  yahooLink: $('scYahooLink'),
   refreshChartBtn: $('scRefreshChartBtn'),
   quickForm: $('scQuickForm'),
   quickInput: $('scQuickInput'),
@@ -324,20 +320,20 @@ function updateMarketNotice() {
   const proxyOk = isYahooProxyConfigured();
   const fbOk = isScreenerFirebaseConfigured();
   if (!dom.notice || !dom.noticeText) return;
-  dom.notice.classList.remove('is-warn', 'is-ok');
+  dom.notice.classList.remove('is-warn', 'is-ok', 'is-success');
 
   if (!fbOk && !proxyOk) {
     dom.notice.classList.add('is-warn');
-    dom.noticeText.textContent = 'Firebase & YAHOO_PROXY_URL belum dikonfigurasi — tampilkan mode offline.';
+    dom.noticeText.textContent = 'Database & server data harga belum dikonfigurasi — menampilkan mode offline.';
   } else if (!proxyOk) {
     dom.notice.classList.add('is-warn');
-    dom.noticeText.textContent = 'YAHOO_PROXY_URL belum diisi — chart live & scan otomatis dinonaktifkan.';
+    dom.noticeText.textContent = 'Server data harga belum aktif — chart live & scan otomatis dinonaktifkan.';
   } else if (!fbOk) {
     dom.notice.classList.add('is-warn');
-    dom.noticeText.textContent = 'Firebase belum terhubung — gunakan kotak Cek kode untuk analisa live satuan.';
+    dom.noticeText.textContent = 'Snapshot belum terhubung — gunakan kotak Cek kode untuk analisa live satuan.';
   } else {
-    dom.notice.classList.add('is-ok');
-    dom.noticeText.textContent = 'Terhubung ke Cloud Firestore & Yahoo Finance Proxy (chart live real-time).';
+    dom.notice.classList.add('is-success');
+    dom.noticeText.textContent = 'Terhubung ke Cloud Firestore — data & chart live siap digunakan.';
   }
 }
 
@@ -503,31 +499,87 @@ function getFilteredSortedItems() {
   return list;
 }
 
+let sparkGradSeq = 0;
+
 function buildSparklineSvg(points, positive) {
   if (!Array.isArray(points) || points.length < 2) {
-    return '<span style="color:var(--text-muted);font-size:0.7rem;">-</span>';
+    return '<span class="sc-spark-empty" aria-hidden="true"></span>';
   }
   const nums = points.filter((v) => Number.isFinite(Number(v))).map(Number);
-  if (nums.length < 2) return '-';
+  if (nums.length < 2) {
+    return '<span class="sc-spark-empty" aria-hidden="true"></span>';
+  }
   const min = Math.min(...nums);
   const max = Math.max(...nums);
-  const span = max - min || 1;
-  const w = 72, h = 24, pad = 2;
-  const step = (w - pad * 2) / (nums.length - 1);
-  const d = nums.map((v, i) => {
-    const x = pad + i * step;
-    const y = h - pad - ((v - min) / span) * (h - pad * 2);
-    return `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
-  }).join(' ');
+  const span = max - min;
+  const w = 92;
+  const h = 32;
+  const padX = 3;
+  const padY = 4;
+  const step = (w - padX * 2) / (nums.length - 1);
+
+  const coords = nums.map((v, i) => {
+    const x = padX + i * step;
+    const y = span === 0
+      ? h / 2
+      : h - padY - ((v - min) / span) * (h - padY * 2);
+    return [x, y];
+  });
+
+  const lineD = coords
+    .map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`)
+    .join(' ');
+  const [lastX, lastY] = coords[coords.length - 1];
+  const areaD = `${lineD} L${lastX.toFixed(1)},${h} L${coords[0][0].toFixed(1)},${h} Z`;
   const stroke = positive ? 'var(--success)' : 'var(--danger)';
-  return `<svg class="sc-spark" viewBox="0 0 ${w} ${h}" aria-hidden="true"><path d="${d}" fill="none" stroke="${stroke}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  const gid = `sc-spk-${++sparkGradSeq}`;
+
+  return `
+    <svg class="sc-spark" viewBox="0 0 ${w} ${h}" aria-hidden="true">
+      <defs>
+        <linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="${stroke}" stop-opacity="0.22"></stop>
+          <stop offset="100%" stop-color="${stroke}" stop-opacity="0"></stop>
+        </linearGradient>
+      </defs>
+      <path d="${areaD}" fill="url(#${gid})"></path>
+      <path d="${lineD}" fill="none" stroke="${stroke}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></path>
+      <circle cx="${lastX.toFixed(1)}" cy="${lastY.toFixed(1)}" r="2.4" fill="${stroke}"></circle>
+    </svg>`;
 }
 
 function buildLogoHtml(ticker) {
-  const url = buildStockbitLogoUrl({ ticker, category: 'IDX', symbol: `${ticker}.JK` });
-  const safeTicker = escapeHtml(ticker);
-  if (!url) return safeTicker.slice(0, 4);
-  return `<img src="${escapeHtml(url)}" alt="" loading="lazy" onerror="this.remove();this.parentNode.textContent='${safeTicker.slice(0, 4)}';" />`;
+  const code = normalizeTickerCode(ticker);
+  const fallbackRaw = code || String(ticker || '').replace(/\.JK$/i, '').trim().slice(0, 4);
+  const safeCode = escapeHtml(fallbackRaw);
+  const safeFallback = escapeHtml(fallbackRaw.slice(0, 4));
+  const url = buildStockbitLogoUrl({ Ticker: code, Market: 'IDX' });
+  if (!url) return safeFallback;
+  return `<img src="${escapeHtml(url)}" alt="Logo ${safeCode}" loading="lazy" data-logo-fallback="${safeFallback}" />`;
+}
+
+function buildCardFooterHtml(it) {
+  const flags = [];
+  if (it.vs) flags.push('<span class="sc-flag sc-flag--vol">Vol Spike</span>');
+  if (it.bo20) flags.push('<span class="sc-flag sc-flag--bo">Breakout</span>');
+  if (it.bd20) flags.push('<span class="sc-flag sc-flag--bd">Breakdown</span>');
+  if (it.gc) flags.push('<span class="sc-flag sc-flag--gc">Golden X</span>');
+  if (it.dc) flags.push('<span class="sc-flag sc-flag--dc">Death X</span>');
+
+  let leftHtml;
+  if (flags.length) {
+    leftHtml = `<div class="sc-flags">${flags.join('')}</div>`;
+  } else if (Number.isFinite(it.mb) && Number.isFinite(it.ms)) {
+    leftHtml = `<span class="sc-card-foot-note">MA ${it.mb}B · ${it.ms}S</span>`;
+  } else {
+    leftHtml = '<span class="sc-card-foot-note">Tanpa flag khusus</span>';
+  }
+
+  return `
+    <div class="sc-card-foot">
+      ${leftHtml}
+      <span class="sc-card-cta" aria-hidden="true">Chart →</span>
+    </div>`;
 }
 
 function buildFlagsHtml(it) {
@@ -589,7 +641,6 @@ function renderList() {
       const rsiCls = Number.isFinite(it.rsi) ? (it.rsi < 30 ? 'c-buy' : it.rsi > 70 ? 'c-sell' : '') : '';
       const vrText = Number.isFinite(it.vr) ? `${it.vr.toFixed(2)}×` : '-';
       const meta = getRatingMeta(it.rk);
-      const invUrl = buildInvestingSearchUrl(it.t);
       const scNum = Number(it.sc) || 0;
       const spkPos = Number.isFinite(chg) ? chg >= 0 : scNum >= 0;
       return `
@@ -611,9 +662,6 @@ function renderList() {
           <td class="ta-r" style="${it.vs ? 'color:var(--warning);font-weight:700;' : ''}">${vrText}</td>
           <td>${buildFlagsHtml(it)}</td>
           <td class="ta-c">${buildSparklineSvg(it.spk, spkPos)}</td>
-          <td class="ta-c">
-            <a href="${escapeHtml(invUrl)}" target="_blank" rel="noopener noreferrer" class="sc-btn sc-btn--ghost" style="height:26px;padding:0 8px;font-size:0.68rem;" onclick="event.stopPropagation();" title="Cari di Investing.com">Investing</a>
-          </td>
         </tr>`;
     }).join('');
   }
@@ -623,13 +671,24 @@ function renderList() {
       const chg = Number(it.chg);
       const chgCls = !Number.isFinite(chg) || chg === 0 ? 'is-flat' : chg > 0 ? 'is-up' : 'is-down';
       const isSel = it.t === state.selectedTicker;
-      const rsiText = Number.isFinite(it.rsi) ? it.rsi.toFixed(1) : '-';
+      const rsiNum = Number(it.rsi);
+      const rsiText = Number.isFinite(rsiNum) ? rsiNum.toFixed(1) : '-';
+      const rsiCls = Number.isFinite(rsiNum) ? (rsiNum < 30 ? 'is-pos' : rsiNum > 70 ? 'is-neg' : '') : '';
       const vrText = Number.isFinite(it.vr) ? `${it.vr.toFixed(2)}×` : '-';
       const meta = getRatingMeta(it.rk);
       const scNum = Number(it.sc) || 0;
+      const scCls = scNum >= 15 ? 'is-pos' : scNum <= -15 ? 'is-neg' : '';
       const spkPos = Number.isFinite(chg) ? chg >= 0 : scNum >= 0;
+
       return `
-        <article class="sc-item-card ${isSel ? 'is-selected' : ''}" data-select-ticker="${escapeHtml(it.t)}">
+        <article
+          class="sc-item-card${isSel ? ' is-selected' : ''}"
+          data-select-ticker="${escapeHtml(it.t)}"
+          data-rating="${escapeHtml(meta.key)}"
+          role="button"
+          tabindex="0"
+          aria-pressed="${isSel ? 'true' : 'false'}"
+        >
           <div class="sc-card-top">
             <div class="sc-ticker-cell">
               <div class="sc-logo-sm">${buildLogoHtml(it.t)}</div>
@@ -641,18 +700,27 @@ function renderList() {
             <span class="${renderRatingBadgeClass(meta.key)}">${escapeHtml(meta.label)}</span>
           </div>
           <div class="sc-card-price-row">
-            <div>
+            <div class="sc-card-price-group">
               <span class="sc-card-price">${formatPrice(Number(it.p), '-', 'IDR')}</span>
-              <span class="sc-price-chg ${chgCls}" style="margin-left:6px;">${Number.isFinite(chg) ? formatSignedPct(chg) : '-'}</span>
+              <span class="sc-price-chg ${chgCls}">${Number.isFinite(chg) ? formatSignedPct(chg) : '-'}</span>
             </div>
             ${buildSparklineSvg(it.spk, spkPos)}
           </div>
           <div class="sc-card-metrics">
-            <div class="sc-metric-box"><span>Skor</span><b style="color:${renderScoreColor(scNum)};">${scNum > 0 ? '+' : ''}${scNum}</b></div>
-            <div class="sc-metric-box"><span>RSI(14)</span><b>${rsiText}</b></div>
-            <div class="sc-metric-box"><span>Vol R</span><b style="${it.vs ? 'color:var(--warning);' : ''}">${vrText}</b></div>
+            <div class="sc-metric-box">
+              <span>Skor</span>
+              <b class="${scCls}">${scNum > 0 ? '+' : ''}${scNum}</b>
+            </div>
+            <div class="sc-metric-box">
+              <span>RSI(14)</span>
+              <b class="${rsiCls}">${rsiText}</b>
+            </div>
+            <div class="sc-metric-box">
+              <span>Vol R</span>
+              <b class="${it.vs ? 'is-warn' : ''}">${vrText}</b>
+            </div>
           </div>
-          ${buildFlagsHtml(it)}
+          ${buildCardFooterHtml(it)}
         </article>`;
     }).join('');
   }
@@ -778,14 +846,11 @@ function renderTechnicalDetails(analysis) {
 }
 
 function renderChartHeader(meta, quoteOrAnalysis) {
-  const ticker = meta?.ticker || state.selectedTicker || 'BBCA';
-  const ySym = toYahooIdxSymbol(ticker);
+  const ticker = normalizeTickerCode(meta?.ticker || state.selectedTicker || 'BBCA') || 'BBCA';
   if (dom.symbolLogo) dom.symbolLogo.innerHTML = buildLogoHtml(ticker);
   if (dom.symbolCode) dom.symbolCode.textContent = ticker;
   if (dom.symbolSector) dom.symbolSector.textContent = meta?.sector || 'IDX';
   if (dom.symbolName) dom.symbolName.textContent = meta?.name || ticker;
-  if (dom.investingLink) dom.investingLink.href = buildInvestingSearchUrl(ticker);
-  if (dom.yahooLink) dom.yahooLink.href = buildYahooFinanceUrl(ySym);
 
   const price = Number(quoteOrAnalysis?.price ?? quoteOrAnalysis?.p);
   const chg = Number(quoteOrAnalysis?.changePct ?? quoteOrAnalysis?.chg);
@@ -998,14 +1063,14 @@ async function loadTickerChart(ticker, { scrollToChart = false } = {}) {
   }
 
   if (!isYahooProxyConfigured()) {
-    showChartOverlayMessage('YAHOO_PROXY_URL belum diisi — chart live tidak tersedia.');
+    showChartOverlayMessage('Koneksi data harga belum aktif — chart live tidak tersedia.');
     renderTechnicalDetails(null);
     return;
   }
 
   const tfCfg = TIMEFRAME_CONFIG[state.chartTf] || TIMEFRAME_CONFIG['1d'];
-  showChartOverlayMessage(`Memuat chart ${code}.JK (${tfCfg.label})...`);
-  if (dom.chartMeta) dom.chartMeta.textContent = `Memuat Yahoo Finance (${tfCfg.label})...`;
+  showChartOverlayMessage(`Memuat chart ${code} (${tfCfg.label})...`);
+  if (dom.chartMeta) dom.chartMeta.textContent = `Memuat data (${tfCfg.label})...`;
 
   try {
     const res = await fetchYahooChart(toYahooIdxSymbol(code), {
@@ -1015,7 +1080,7 @@ async function loadTickerChart(ticker, { scrollToChart = false } = {}) {
     if (seq !== state.chartReqSeq) return; // stale request
     const candles = mergeCandlesWithVolume(res?.candles, res?.volume);
     if (!candles.length) {
-      showChartOverlayMessage(`Data chart kosong untuk ${code}.JK.`);
+      showChartOverlayMessage(`Data chart kosong untuk ${code}.`);
       renderTechnicalDetails(null);
       return;
     }
@@ -1035,12 +1100,12 @@ async function loadTickerChart(ticker, { scrollToChart = false } = {}) {
     if (seq !== state.chartReqSeq) return;
     showChartOverlayMessage('');
     if (dom.chartMeta) {
-      dom.chartMeta.textContent = `${code}.JK · ${tfCfg.label} · ${candles.length} bar · Yahoo Finance`;
+      dom.chartMeta.textContent = `${code} · ${tfCfg.label} · ${candles.length} bar`;
     }
   } catch (err) {
     if (seq !== state.chartReqSeq) return;
     console.warn('loadTickerChart error:', err);
-    showChartOverlayMessage(`Gagal memuat chart ${code}.JK (${err?.message || 'cek koneksi proxy'}).`);
+    showChartOverlayMessage(`Gagal memuat chart ${code} (${err?.message || 'cek koneksi proxy'}).`);
     if (dom.chartMeta) dom.chartMeta.textContent = 'Gagal memuat chart';
     renderTechnicalDetails(null);
   }
@@ -1193,7 +1258,7 @@ function bindEvents() {
   dom.refreshChartBtn?.addEventListener('click', () => {
     if (state.selectedTicker) {
       loadTickerChart(state.selectedTicker);
-      showToast(`Memuat ulang ${state.selectedTicker}.JK...`);
+      showToast(`Memuat ulang ${state.selectedTicker}...`);
     }
   });
 
@@ -1274,6 +1339,21 @@ function bindEvents() {
   };
   dom.tableBody?.addEventListener('click', onRowClick);
   dom.cardsGrid?.addEventListener('click', onRowClick);
+  dom.cardsGrid?.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const card = e.target.closest('[data-select-ticker]');
+    if (!card) return;
+    e.preventDefault();
+    selectTicker(card.dataset.selectTicker, { loadChart: true, scrollToChart: true });
+  });
+
+  // Fallback logo emiten jika CDN Stockbit gagal dimuat (capture phase karena event error tidak bubble)
+  document.addEventListener('error', (e) => {
+    const img = e.target;
+    if (!(img instanceof HTMLImageElement) || !img.dataset.logoFallback) return;
+    const parent = img.parentNode;
+    if (parent) parent.textContent = img.dataset.logoFallback;
+  }, true);
 
   dom.exportCsvBtn?.addEventListener('click', exportFilteredCsv);
 
@@ -1559,7 +1639,7 @@ async function runBatchScanAndPublish() {
     }
 
     if (!results.length) {
-      showToast('Tidak ada data emiten yang berhasil diambil dari Yahoo Proxy.');
+      showToast('Tidak ada data emiten yang berhasil diambil dari server data harga.');
       setStatus('Scan gagal: 0 hasil.');
       return;
     }
