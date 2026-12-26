@@ -1299,6 +1299,22 @@
       .catch(() => {});
   }
 
+  function initTourGuide() {
+    import('./tour.js')
+      .then((mod) => {
+        if (mod && typeof mod.initTour === 'function') {
+          mod.initTour({
+            mode: 'user',
+            page: 'kalkulator',
+            auto: false,
+            bindEscape: true,
+            onModalChange: syncDisclaimerBodyLock
+          });
+        }
+      })
+      .catch(() => {});
+  }
+
   function init() {
     Storage.setTheme(Storage.getTheme());
     syncAppVersion();
@@ -1316,6 +1332,7 @@
     updateDividend(false);
 
     initDisclaimerPopup();
+    initTourGuide();
     registerServiceWorker();
   }
 

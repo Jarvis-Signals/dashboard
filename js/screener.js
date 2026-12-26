@@ -6,6 +6,7 @@ import {
 } from './config.js';
 import { isYahooProxyConfigured, fetchYahooChart, ensureLightweightCharts } from './api.js';
 import { initDisclaimer, isDisclaimerOpen, closeDisclaimerModal } from './disclaimer.js';
+import { initTour, isTourOpen, closeTour } from './tour.js';
 import { initPWA } from './pwa.js';
 import {
   escapeHtml,
@@ -1209,6 +1210,7 @@ async function renderCandlestickChart(candles, isIntraday) {
 }
 
 let scDisclaimerStarted = false;
+let scTourStarted = false;
 let scDataStarted = false;
 let scLastGateNotice = '';
 
@@ -1261,6 +1263,7 @@ function lockAdminGate(initialMsg = '', isSuccess = false) {
   state.scanAbort = true;
   clearScreenerChartData();
   if (isDisclaimerOpen()) closeDisclaimerModal();
+  if (isTourOpen()) closeTour({ markDone: false, restoreFocus: false });
   if (dom.universeModal?.classList.contains('open')) closeUniverseModal();
   renderAll();
   syncAdminAuthUI();
@@ -1275,6 +1278,10 @@ function unlockAdminGateAndStart() {
   if (!scDisclaimerStarted) {
     scDisclaimerStarted = true;
     initDisclaimer({ onModalChange: syncModalOpenClass, bindEscape: false });
+  }
+  if (!scTourStarted) {
+    scTourStarted = true;
+    initTour({ mode: 'admin', page: 'screener', auto: false, onModalChange: syncModalOpenClass });
   }
   if (!scDataStarted) {
     scDataStarted = true;
@@ -1621,6 +1628,10 @@ function bindEvents() {
       if (isAdminGateLocked()) return;
       if (isDisclaimerOpen()) {
         closeDisclaimerModal();
+        return;
+      }
+      if (isTourOpen()) {
+        closeTour({ markDone: false });
         return;
       }
       if (dom.authModal?.classList.contains('open')) {

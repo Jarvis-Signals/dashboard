@@ -65,6 +65,7 @@ import {
 } from './api.js';
 import { initPWA } from './pwa.js';
 import { initDisclaimer, isDisclaimerOpen, closeDisclaimerModal } from './disclaimer.js';
+import { initTour, isTourOpen, closeTour } from './tour.js';
 import {
   isFirebaseBackendActive,
   getSignalsCollectionName,
@@ -2981,6 +2982,9 @@ function lockAdminGate(initialMsg = '', tone = 'err') {
   if (isDisclaimerOpen()) {
     closeDisclaimerModal({ persistChoice: false, acknowledgeSession: true });
   }
+  if (isTourOpen()) {
+    closeTour({ markDone: false, restoreFocus: false });
+  }
   if (dom.shareChartModal?.classList.contains('open')) {
     closeShareChartModal({ returnFocus: false });
   }
@@ -3000,6 +3004,10 @@ function unlockAdminGateAndStart() {
     initDisclaimer({
       onModalChange: syncBodyScrollLock,
       bindEscape: false
+    });
+    initTour({
+      mode: 'admin',
+      onModalChange: syncBodyScrollLock
     });
   }
   startAdminAutoRefresh();
@@ -8988,6 +8996,10 @@ function bindEvents() {
       if (isAdminGateLocked()) return;
       if (isDisclaimerOpen()) {
         closeDisclaimerModal({ persistChoice: false, acknowledgeSession: true });
+        return;
+      }
+      if (isTourOpen()) {
+        closeTour({ markDone: false });
         return;
       }
       if (copyPopoverEl && !copyPopoverEl.hidden) {

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dti-shell-v1.4.0-patch6';
+const CACHE_NAME = 'dti-shell-v1.4.0-patch8';
 
 const CORE_ASSETS = [
   './',
@@ -10,12 +10,14 @@ const CORE_ASSETS = [
   './css/calculator.css',
   './css/mapping-idea.css',
   './css/screener.css',
+  './css/tour.css',
   './js/config.js',
   './js/utils.js',
   './js/api.js',
   './js/firebase-client.js',
   './js/pwa.js',
   './js/disclaimer.js',
+  './js/tour.js',
   './js/perf-chart.js',
   './js/app.js',
   './js/calculator.js',

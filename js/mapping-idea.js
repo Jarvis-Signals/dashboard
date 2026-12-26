@@ -6,6 +6,7 @@ import {
 } from './config.js';
 import { isYahooProxyConfigured, fetchYahooChart } from './api.js';
 import { initDisclaimer, isDisclaimerOpen, closeDisclaimerModal } from './disclaimer.js';
+import { initTour, isTourOpen, closeTour } from './tour.js';
 import { initPWA } from './pwa.js';
 import {
   escapeHtml,
@@ -813,6 +814,7 @@ function getRelatedIdeas(current, limit = 4) {
 // Admin Helpers: Auth, Composer, Image Compression & Modals
 // ========================================================
 let miDisclaimerStarted = false;
+let miTourStarted = false;
 let miIdeasSubscribed = false;
 let miLastGateNotice = '';
 
@@ -885,6 +887,9 @@ function lockAdminGate(initialMsg = '', tone = 'error') {
   if (isDisclaimerOpen()) {
     closeDisclaimerModal({ persistChoice: false, acknowledgeSession: true });
   }
+  if (isTourOpen()) {
+    closeTour({ markDone: false, restoreFocus: false });
+  }
   if (dom.lightboxModal?.classList.contains('open')) closeLightbox();
   if (dom.outcomeModal?.classList.contains('open')) closeOutcomeModal();
   if (dom.composerModal?.classList.contains('open')) closeComposer();
@@ -902,6 +907,10 @@ function unlockAdminGateAndStart() {
   if (!miDisclaimerStarted) {
     miDisclaimerStarted = true;
     initDisclaimer({ onModalChange: syncModalOpenClass, bindEscape: false });
+  }
+  if (!miTourStarted) {
+    miTourStarted = true;
+    initTour({ mode: 'admin', page: 'mappingidea', auto: false, onModalChange: syncModalOpenClass });
   }
   if (!miIdeasSubscribed) {
     miIdeasSubscribed = true;
@@ -3146,6 +3155,8 @@ function bindEvents() {
       if (isAdminGateLocked()) return;
       if (isDisclaimerOpen()) {
         closeDisclaimerModal({ persistChoice: false, acknowledgeSession: true });
+      } else if (isTourOpen()) {
+        closeTour({ markDone: false });
       } else if (dom.lightboxModal?.classList.contains('open')) {
         closeLightbox();
       } else if (dom.outcomeModal?.classList.contains('open')) {
@@ -3208,6 +3219,10 @@ async function init() {
     if (!miDisclaimerStarted) {
       miDisclaimerStarted = true;
       initDisclaimer({ onModalChange: syncModalOpenClass, bindEscape: false });
+    }
+    if (!miTourStarted) {
+      miTourStarted = true;
+      initTour({ mode: 'admin', page: 'mappingidea', auto: false, onModalChange: syncModalOpenClass });
     }
     state.loadError = true;
     dom.statusStrip?.classList.add('demo');
