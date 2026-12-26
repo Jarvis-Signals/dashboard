@@ -598,6 +598,79 @@
   background: rgba(16, 185, 129, 0.12);
 }
 
+.sc-osc-btn {
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  color: var(--text-muted);
+  font-size: 0.7rem;
+  font-weight: 600;
+  padding: 4px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: all 0.16s ease;
+}
+
+.sc-osc-btn:hover {
+  color: var(--text-main);
+  border-color: var(--border-strong, #363e4d);
+}
+
+.sc-osc-btn .sc-ov-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: currentColor;
+  opacity: 0.65;
+}
+
+.sc-osc-btn.active[data-osc="stoch"] {
+  border-color: #22d3ee;
+  color: #22d3ee;
+  background: rgba(34, 211, 238, 0.12);
+}
+
+.sc-osc-btn.active[data-osc="rsi"] {
+  border-color: #a855f7;
+  color: #a855f7;
+  background: rgba(168, 85, 247, 0.12);
+}
+
+.sc-osc-btn.active[data-osc="fisher"] {
+  border-color: #00c875;
+  color: #00c875;
+  background: rgba(0, 200, 117, 0.12);
+}
+
+.sc-osc-btn.active[data-osc="macd"] {
+  border-color: #3b82f6;
+  color: #3b82f6;
+  background: rgba(59, 130, 246, 0.12);
+}
+
+.sc-chart-mount.has-1-pane { height: 420px; }
+.sc-chart-mount.has-2-panes { height: 530px; }
+.sc-chart-mount.has-3-panes { height: 640px; }
+.sc-chart-mount.has-4-panes { height: 750px; }
+
+@media (min-width: 640px) {
+  .sc-chart-mount.has-1-pane { height: 470px; }
+  .sc-chart-mount.has-2-panes { height: 590px; }
+  .sc-chart-mount.has-3-panes { height: 710px; }
+  .sc-chart-mount.has-4-panes { height: 830px; }
+}
+
+@media (min-width: 1024px) {
+  .sc-chart-mount.has-1-pane { height: 520px; }
+  .sc-chart-mount.has-2-panes { height: 645px; }
+  .sc-chart-mount.has-3-panes { height: 770px; }
+  .sc-chart-mount.has-4-panes { height: 895px; }
+}
+
+
 .sc-quick-form {
   display: flex;
   align-items: center;

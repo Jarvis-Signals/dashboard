@@ -32,6 +32,10 @@ import {
   analyzeCandlesTechnical,
   calcSMASeries,
   calcEMASeries,
+  calcRSISeries,
+  calcStochasticSeries,
+  calcMACDSeries,
+  calcFisherSeries,
   summarizeForSnapshot,
   computeSnapshotStats,
 } from './technicals.js';
@@ -199,6 +203,12 @@ const state = {
     sma200: false,
     pivot: true
   },
+  oscillators: {
+    stoch: true,
+    rsi: false,
+    fisher: false,
+    macd: false
+  },
   detailOpen: false,
   chartReqSeq: 0,
   user: null,
@@ -215,6 +225,7 @@ let candleSeries = null;
 let volumeSeries = null;
 let overlaySeriesMap = {};
 let pivotLines = [];
+let oscSeriesList = [];
 let chartResizeObserver = null;
 let toastTimer = null;
 
@@ -385,6 +396,10 @@ function syncSegmentedButtons() {
   document.querySelectorAll('[data-ov]').forEach((btn) => {
     const key = btn.dataset.ov;
     btn.classList.toggle('active', Boolean(state.overlays[key]));
+  });
+  document.querySelectorAll('[data-osc]').forEach((btn) => {
+    const key = btn.dataset.osc;
+    btn.classList.toggle('active', Boolean(state.oscillators[key]));
   });
 }
 
@@ -954,6 +969,148 @@ function applyChartOverlays() {
   }
 }
 
+function clearOscillatorPanes() {
+  if (chartInstance) {
+    for (const s of oscSeriesList) {
+      try { chartInstance.removeSeries(s); } catch {}
+    }
+  }
+  oscSeriesList = [];
+}
+
+function getActiveOscCount() {
+  if (!state.oscillators) return 0;
+  return ['stoch', 'rsi', 'fisher', 'macd'].filter((k) => Boolean(state.oscillators[k])).length;
+}
+
+function syncChartMountHeight() {
+  if (!dom.chartMount) return;
+  const count = getActiveOscCount();
+  dom.chartMount.classList.remove('has-1-pane', 'has-2-panes', 'has-3-panes', 'has-4-panes');
+  if (count >= 1) dom.chartMount.classList.add(`has-${Math.min(count, 4)}-pane${count === 1 ? '' : 's'}`);
+  if (chartInstance) {
+    chartInstance.applyOptions({
+      width: dom.chartMount.clientWidth || 640,
+      height: dom.chartMount.clientHeight || 390
+    });
+  }
+}
+
+function applyOscillatorPanes() {
+  if (!chartInstance || !chartLwc || !state.selectedCandles.length) return;
+  clearOscillatorPanes();
+  syncChartMountHeight();
+
+  const candles = state.selectedCandles;
+  const osc = state.oscillators || {};
+  let paneIdx = 1;
+
+  if (osc.stoch) {
+    const data = calcStochasticSeries(candles, 14, 3, 3);
+    if (data.length) {
+      const kSeries = chartInstance.addSeries(chartLwc.LineSeries, {
+        color: '#22d3ee',
+        lineWidth: 1.5,
+        priceLineVisible: false,
+        title: '%K(14,3)'
+      }, paneIdx);
+      kSeries.setData(data.map((d) => ({ time: d.time, value: d.k })));
+      kSeries.createPriceLine({ price: 80, color: 'rgba(240, 68, 68, 0.55)', lineWidth: 1, lineStyle: chartLwc.LineStyle.Dashed, axisLabelVisible: false, title: '80' });
+      kSeries.createPriceLine({ price: 20, color: 'rgba(0, 200, 117, 0.55)', lineWidth: 1, lineStyle: chartLwc.LineStyle.Dashed, axisLabelVisible: false, title: '20' });
+      oscSeriesList.push(kSeries);
+
+      const dSeries = chartInstance.addSeries(chartLwc.LineSeries, {
+        color: '#f59e0b',
+        lineWidth: 1.3,
+        priceLineVisible: false,
+        title: '%D(3)'
+      }, paneIdx);
+      dSeries.setData(data.map((d) => ({ time: d.time, value: d.d })));
+      oscSeriesList.push(dSeries);
+      paneIdx += 1;
+    }
+  }
+
+  if (osc.rsi) {
+    const data = calcRSISeries(candles, 14);
+    if (data.length) {
+      const s = chartInstance.addSeries(chartLwc.LineSeries, {
+        color: '#a855f7',
+        lineWidth: 1.6,
+        priceLineVisible: false,
+        title: 'RSI(14)'
+      }, paneIdx);
+      s.setData(data);
+      s.createPriceLine({ price: 70, color: 'rgba(240, 68, 68, 0.55)', lineWidth: 1, lineStyle: chartLwc.LineStyle.Dashed, axisLabelVisible: false, title: '70' });
+      s.createPriceLine({ price: 50, color: 'rgba(138, 147, 162, 0.45)', lineWidth: 1, lineStyle: chartLwc.LineStyle.Dotted, axisLabelVisible: false });
+      s.createPriceLine({ price: 30, color: 'rgba(0, 200, 117, 0.55)', lineWidth: 1, lineStyle: chartLwc.LineStyle.Dashed, axisLabelVisible: false, title: '30' });
+      oscSeriesList.push(s);
+      paneIdx += 1;
+    }
+  }
+
+  if (osc.fisher) {
+    const data = calcFisherSeries(candles, 9);
+    if (data.length) {
+      const fSeries = chartInstance.addSeries(chartLwc.LineSeries, {
+        color: '#00c875',
+        lineWidth: 1.6,
+        priceLineVisible: false,
+        title: 'Fisher(9)'
+      }, paneIdx);
+      fSeries.setData(data.map((d) => ({ time: d.time, value: d.fisher })));
+      fSeries.createPriceLine({ price: 0, color: 'rgba(138, 147, 162, 0.45)', lineWidth: 1, lineStyle: chartLwc.LineStyle.Dotted, axisLabelVisible: false });
+      oscSeriesList.push(fSeries);
+
+      const tSeries = chartInstance.addSeries(chartLwc.LineSeries, {
+        color: '#f59e0b',
+        lineWidth: 1.3,
+        priceLineVisible: false,
+        title: 'Trigger'
+      }, paneIdx);
+      tSeries.setData(data.map((d) => ({ time: d.time, value: d.trigger })));
+      oscSeriesList.push(tSeries);
+      paneIdx += 1;
+    }
+  }
+
+  if (osc.macd) {
+    const data = calcMACDSeries(candles, 12, 26, 9);
+    if (data.length) {
+      const hSeries = chartInstance.addSeries(chartLwc.HistogramSeries, {
+        priceLineVisible: false,
+        lastValueVisible: false,
+        title: 'Hist'
+      }, paneIdx);
+      hSeries.setData(data.map((d) => ({
+        time: d.time,
+        value: d.hist,
+        color: d.hist >= 0 ? 'rgba(0, 200, 117, 0.55)' : 'rgba(240, 68, 68, 0.55)'
+      })));
+      oscSeriesList.push(hSeries);
+
+      const mSeries = chartInstance.addSeries(chartLwc.LineSeries, {
+        color: '#3b82f6',
+        lineWidth: 1.5,
+        priceLineVisible: false,
+        title: 'MACD'
+      }, paneIdx);
+      mSeries.setData(data.map((d) => ({ time: d.time, value: d.macd })));
+      oscSeriesList.push(mSeries);
+
+      const sSeries = chartInstance.addSeries(chartLwc.LineSeries, {
+        color: '#f59e0b',
+        lineWidth: 1.3,
+        priceLineVisible: false,
+        title: 'Signal'
+      }, paneIdx);
+      sSeries.setData(data.map((d) => ({ time: d.time, value: d.signal })));
+      oscSeriesList.push(sSeries);
+      paneIdx += 1;
+    }
+  }
+}
+
 function formatOhlcText(bar, vol) {
   if (!bar) return 'O: - · H: - · L: - · C: - · Vol: -';
   return `O: ${formatPrice(bar.open, '-', 'IDR')} · H: ${formatPrice(bar.high, '-', 'IDR')} · L: ${formatPrice(bar.low, '-', 'IDR')} · C: ${formatPrice(bar.close, '-', 'IDR')} · Vol: ${formatVolume(Number(vol) || 0)}`;
@@ -1044,6 +1201,7 @@ async function renderCandlestickChart(candles, isIntraday) {
   candleSeries.setData(candleData);
   volumeSeries.setData(volumeData);
   applyChartOverlays();
+  applyOscillatorPanes();
   chartInstance.timeScale().fitContent();
 
   const last = candles[candles.length - 1];
@@ -1343,6 +1501,16 @@ function bindEvents() {
       state.overlays[key] = !state.overlays[key];
       syncSegmentedButtons();
       applyChartOverlays();
+    });
+  });
+
+  document.querySelectorAll('[data-osc]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const key = btn.dataset.osc;
+      if (!key) return;
+      state.oscillators[key] = !state.oscillators[key];
+      syncSegmentedButtons();
+      applyOscillatorPanes();
     });
   });
 

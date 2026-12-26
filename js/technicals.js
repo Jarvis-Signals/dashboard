@@ -135,6 +135,123 @@ export function calcRSI(closes, period = 14) {
   return 100 - 100 / (1 + rs);
 }
 
+export function calcRSISeries(candles, period = 14) {
+  if (!Array.isArray(candles) || candles.length <= period) return [];
+  let gainSum = 0;
+  let lossSum = 0;
+  for (let i = 1; i <= period; i++) {
+    const diff = candles[i].close - candles[i - 1].close;
+    if (diff >= 0) gainSum += diff;
+    else lossSum += -diff;
+  }
+  let avgGain = gainSum / period;
+  let avgLoss = lossSum / period;
+  const out = [];
+  const firstRsi = avgLoss === 0 ? 100 : 100 - 100 / (1 + avgGain / avgLoss);
+  out.push({ time: candles[period].time, value: roundNum(firstRsi, 2) });
+
+  for (let i = period + 1; i < candles.length; i++) {
+    const diff = candles[i].close - candles[i - 1].close;
+    const gain = diff > 0 ? diff : 0;
+    const loss = diff < 0 ? -diff : 0;
+    avgGain = (avgGain * (period - 1) + gain) / period;
+    avgLoss = (avgLoss * (period - 1) + loss) / period;
+    const rsi = avgLoss === 0 ? 100 : 100 - 100 / (1 + avgGain / avgLoss);
+    out.push({ time: candles[i].time, value: roundNum(rsi, 2) });
+  }
+  return out;
+}
+
+export function calcStochasticSeries(candles, kPeriod = 14, kSmooth = 3, dPeriod = 3) {
+  if (!Array.isArray(candles) || candles.length < kPeriod + kSmooth + dPeriod) return [];
+  const rawK = [];
+  for (let i = kPeriod - 1; i < candles.length; i++) {
+    let hh = -Infinity;
+    let ll = Infinity;
+    for (let j = i - kPeriod + 1; j <= i; j++) {
+      if (candles[j].high > hh) hh = candles[j].high;
+      if (candles[j].low < ll) ll = candles[j].low;
+    }
+    const val = hh === ll ? 50 : ((candles[i].close - ll) / (hh - ll)) * 100;
+    rawK.push({ time: candles[i].time, value: val });
+  }
+  const smoothK = [];
+  for (let i = kSmooth - 1; i < rawK.length; i++) {
+    let sum = 0;
+    for (let j = i - kSmooth + 1; j <= i; j++) sum += rawK[j].value;
+    smoothK.push({ time: rawK[i].time, k: sum / kSmooth });
+  }
+  const out = [];
+  for (let i = dPeriod - 1; i < smoothK.length; i++) {
+    let sum = 0;
+    for (let j = i - dPeriod + 1; j <= i; j++) sum += smoothK[j].k;
+    out.push({
+      time: smoothK[i].time,
+      k: roundNum(smoothK[i].k, 2),
+      d: roundNum(sum / dPeriod, 2)
+    });
+  }
+  return out;
+}
+
+export function calcMACDSeries(candles, fast = 12, slow = 26, signalPeriod = 9) {
+  if (!Array.isArray(candles) || candles.length < slow + signalPeriod) return [];
+  const closes = candles.map((c) => c.close);
+  const emaFast = calcEMAArray(closes, fast);
+  const emaSlow = calcEMAArray(closes, slow);
+  const macdLine = [];
+  const times = [];
+  for (let i = 0; i < candles.length; i++) {
+    if (Number.isFinite(emaFast[i]) && Number.isFinite(emaSlow[i])) {
+      macdLine.push(emaFast[i] - emaSlow[i]);
+      times.push(candles[i].time);
+    }
+  }
+  if (macdLine.length < signalPeriod) return [];
+  const sigArr = calcEMAArray(macdLine, signalPeriod);
+  const out = [];
+  for (let i = 0; i < macdLine.length; i++) {
+    if (Number.isFinite(sigArr[i])) {
+      const m = macdLine[i];
+      const s = sigArr[i];
+      out.push({
+        time: times[i],
+        macd: roundNum(m, 2),
+        signal: roundNum(s, 2),
+        hist: roundNum(m - s, 2)
+      });
+    }
+  }
+  return out;
+}
+
+export function calcFisherSeries(candles, period = 9) {
+  if (!Array.isArray(candles) || candles.length < period) return [];
+  const out = [];
+  let value = 0;
+  let fisher = 0;
+  for (let i = period - 1; i < candles.length; i++) {
+    let hi = -Infinity;
+    let lo = Infinity;
+    for (let j = i - period + 1; j <= i; j++) {
+      const mid = (candles[j].high + candles[j].low) / 2;
+      if (mid > hi) hi = mid;
+      if (mid < lo) lo = mid;
+    }
+    const mid = (candles[i].high + candles[i].low) / 2;
+    const raw = hi === lo ? 0 : 2 * ((mid - lo) / (hi - lo) - 0.5);
+    value = Math.max(-0.999, Math.min(0.999, 0.33 * raw + 0.67 * value));
+    const prevFisher = fisher;
+    fisher = 0.5 * Math.log((1 + value) / (1 - value)) + 0.5 * prevFisher;
+    out.push({
+      time: candles[i].time,
+      fisher: roundNum(fisher, 2),
+      trigger: roundNum(prevFisher, 2)
+    });
+  }
+  return out;
+}
+
 export function calcMACD(closes, fast = 12, slow = 26, signalPeriod = 9) {
   if (!Array.isArray(closes) || closes.length < slow + signalPeriod) return null;
   const emaFast = calcEMAArray(closes, fast);
@@ -505,6 +622,21 @@ export function analyzeCandlesTechnical(candles, quote = null) {
       value: roundNum(mom.pct, 2),
       display: `${mom.pct >= 0 ? '+' : ''}${roundNum(mom.pct, 2).toFixed(2)}%`,
       note: '',
+      signal: sig
+    });
+  }
+
+  const fishSeries = calcFisherSeries(candles, 9);
+  if (fishSeries.length) {
+    const fLast = fishSeries[fishSeries.length - 1];
+    const sig = fLast.fisher > fLast.trigger ? 'buy' : fLast.fisher < fLast.trigger ? 'sell' : 'neutral';
+    oscillators.push({
+      id: 'FISHER9',
+      name: 'Fisher (9)',
+      value: roundNum(fLast.fisher, 2),
+      trigger: roundNum(fLast.trigger, 2),
+      display: `${roundNum(fLast.fisher, 2).toFixed(2)} / ${roundNum(fLast.trigger, 2).toFixed(2)}`,
+      note: fLast.fisher > fLast.trigger ? 'Bullish cross' : fLast.fisher < fLast.trigger ? 'Bearish cross' : '',
       signal: sig
     });
   }
