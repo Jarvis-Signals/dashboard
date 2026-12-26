@@ -584,6 +584,36 @@ let shareChartRenderSeq = 0;
 // ========================================================
 // Theme, Scroll Lock & Helpers
 // ========================================================
+const THEME_ICONS = {
+  system: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"></rect><path d="M8 21h8M12 17v4"></path></svg>',
+  light: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path></svg>',
+  dark: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>'
+};
+
+const THEME_MODES = ['system', 'light', 'dark'];
+let themeMediaQuery = null;
+let themeListenersBound = false;
+
+function normalizeThemeMode(raw) {
+  return raw === 'light' || raw === 'dark' || raw === 'system' ? raw : 'system';
+}
+
+function getSystemTheme() {
+  try {
+    return window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+  } catch {
+    return 'dark';
+  }
+}
+
+function getSavedThemeMode() {
+  try {
+    return normalizeThemeMode(localStorage.getItem(STORAGE_KEYS.theme));
+  } catch {
+    return 'system';
+  }
+}
+
 function getCurrentTheme() {
   return document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
 }
@@ -593,16 +623,89 @@ function syncThemeColor(theme) {
   document.querySelector('meta[name="color-scheme"]')?.setAttribute('content', theme === 'light' ? 'light' : 'dark');
 }
 
-function initTheme() {
-  let saved = '';
-  try {
-    saved = localStorage.getItem(STORAGE_KEYS.theme) || '';
-  } catch {
-    saved = '';
+function syncThemeButtonUI(mode, resolved) {
+  if (!dom.themeBtn) return;
+  dom.themeBtn.setAttribute('data-theme-mode', mode);
+  dom.themeBtn.innerHTML = THEME_ICONS[mode] || THEME_ICONS.system;
+  const resolvedLabel = resolved === 'light' ? 'Terang' : 'Gelap';
+  const meta = {
+    system: {
+      title: `Tema: Ikuti Perangkat (${resolvedLabel}) — klik untuk Terang`,
+      aria: `Tema: Ikuti Perangkat (${resolvedLabel}), klik untuk ganti ke Terang`
+    },
+    light: {
+      title: 'Tema: Terang — klik untuk Gelap',
+      aria: 'Tema: Terang, klik untuk ganti ke Gelap'
+    },
+    dark: {
+      title: 'Tema: Gelap — klik untuk Ikuti Perangkat',
+      aria: 'Tema: Gelap, klik untuk ganti ke Ikuti Perangkat'
+    }
+  }[mode];
+  dom.themeBtn.setAttribute('title', meta.title);
+  dom.themeBtn.setAttribute('aria-label', meta.aria);
+}
+
+function refreshThemeDependents() {
+  if (dom.chartModal?.classList.contains('open') && state.activeChartSignal) {
+    renderYahooChart();
   }
-  const active = saved === 'light' || saved === 'dark' ? saved : getCurrentTheme();
-  document.documentElement.setAttribute('data-theme', active);
-  syncThemeColor(active);
+}
+
+function applyThemeMode(mode, { persist = false, notify = false, repaint = false } = {}) {
+  const pref = normalizeThemeMode(mode);
+  const resolved = pref === 'system' ? getSystemTheme() : pref;
+  document.documentElement.setAttribute('data-theme', resolved);
+  document.documentElement.setAttribute('data-theme-mode', pref);
+  syncThemeColor(resolved);
+  syncThemeButtonUI(pref, resolved);
+  if (persist) {
+    try {
+      localStorage.setItem(STORAGE_KEYS.theme, pref);
+    } catch {
+      // Abaikan
+    }
+  }
+  if (repaint) {
+    refreshThemeDependents();
+  }
+  if (notify) {
+    const label = pref === 'system'
+      ? `Tema: Ikuti perangkat (${resolved === 'light' ? 'Terang' : 'Gelap'})`
+      : `Tema: ${pref === 'light' ? 'Terang' : 'Gelap'}`;
+    showToast(label, 1800);
+  }
+  return resolved;
+}
+
+function initTheme() {
+  const saved = getSavedThemeMode();
+  applyThemeMode(saved, { persist: false, notify: false, repaint: false });
+  if (!themeListenersBound) {
+    themeListenersBound = true;
+    try {
+      if (window.matchMedia) {
+        themeMediaQuery = window.matchMedia('(prefers-color-scheme: light)');
+        const onSystemChange = () => {
+          if (getSavedThemeMode() === 'system') {
+            applyThemeMode('system', { persist: false, notify: false, repaint: true });
+          }
+        };
+        if (typeof themeMediaQuery.addEventListener === 'function') {
+          themeMediaQuery.addEventListener('change', onSystemChange);
+        } else if (typeof themeMediaQuery.addListener === 'function') {
+          themeMediaQuery.addListener(onSystemChange);
+        }
+      }
+    } catch {
+      // Abaikan
+    }
+    window.addEventListener('storage', (e) => {
+      if (e.key === STORAGE_KEYS.theme || e.key === null) {
+        applyThemeMode(getSavedThemeMode(), { persist: false, notify: false, repaint: true });
+      }
+    });
+  }
 }
 
 function syncBodyScrollLock() {
@@ -8926,19 +9029,11 @@ function bindEvents() {
     );
   });
 
-  // Toggle Tema
+  // Toggle Tema (Ikuti Perangkat -> Terang -> Gelap)
   dom.themeBtn.addEventListener('click', () => {
-    const next = getCurrentTheme() === 'light' ? 'dark' : 'light';
-    document.documentElement.setAttribute('data-theme', next);
-    try {
-      localStorage.setItem(STORAGE_KEYS.theme, next);
-    } catch {
-      // Abaikan
-    }
-    syncThemeColor(next);
-    if (dom.chartModal.classList.contains('open') && state.activeChartSignal) {
-      renderYahooChart();
-    }
+    const cur = getSavedThemeMode();
+    const next = THEME_MODES[(THEME_MODES.indexOf(cur) + 1) % THEME_MODES.length];
+    applyThemeMode(next, { persist: true, notify: true, repaint: true });
   });
 
   // Timeframe chart Yahoo Finance

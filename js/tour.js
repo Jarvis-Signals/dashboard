@@ -306,8 +306,8 @@ function getAllSteps(page, mode) {
       },
       {
         selector: '#themeBtn',
-        title: 'Tema Gelap / Terang',
-        desc: 'Sesuaikan tampilan kalkulator dengan kenyamanan layar Anda kapan saja.'
+        title: 'Tema Perangkat / Terang / Gelap',
+        desc: 'Ganti mode antara Ikuti Perangkat (default), Terang, atau Gelap — otomatis tersinkron di semua halaman.'
       },
       {
         selector: '.calc-header-back',

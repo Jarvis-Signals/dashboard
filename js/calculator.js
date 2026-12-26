@@ -152,27 +152,45 @@
       }
     },
 
-    getTheme() {
+    getSystemTheme() {
       try {
-        const saved = global.localStorage?.getItem(THEME_KEY);
-        return saved === 'light' ? 'light' : 'dark';
+        return global.matchMedia && global.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
       } catch {
         return 'dark';
       }
     },
 
-    setTheme(theme) {
-      const next = theme === 'light' ? 'light' : 'dark';
+    getThemeMode() {
       try {
-        global.localStorage?.setItem(THEME_KEY, next);
+        const saved = global.localStorage?.getItem(THEME_KEY);
+        return saved === 'light' || saved === 'dark' || saved === 'system' ? saved : 'system';
       } catch {
-        // Abaikan
+        return 'system';
       }
-      document.documentElement.setAttribute('data-theme', next);
+    },
+
+    getTheme() {
+      const mode = Storage.getThemeMode();
+      return mode === 'system' ? Storage.getSystemTheme() : mode;
+    },
+
+    setTheme(theme, { persist = true } = {}) {
+      const mode = theme === 'light' || theme === 'dark' || theme === 'system' ? theme : 'system';
+      const resolved = mode === 'system' ? Storage.getSystemTheme() : mode;
+      if (persist) {
+        try {
+          global.localStorage?.setItem(THEME_KEY, mode);
+        } catch {
+          // Abaikan
+        }
+      }
+      document.documentElement.setAttribute('data-theme', resolved);
+      document.documentElement.setAttribute('data-theme-mode', mode);
       const meta = document.getElementById('themeColorMeta');
-      if (meta) meta.setAttribute('content', next === 'light' ? '#ffffff' : '#12151b');
-      document.querySelector('meta[name="color-scheme"]')?.setAttribute('content', next);
-      return next;
+      if (meta) meta.setAttribute('content', resolved === 'light' ? '#ffffff' : '#12151b');
+      document.querySelector('meta[name="color-scheme"]')?.setAttribute('content', resolved);
+      syncThemeButtonUI(mode, resolved);
+      return resolved;
     }
   };
 
@@ -479,6 +497,66 @@
     { price: '', lots: '', label: '' }
   ];
   let prefilledTab = '';
+  const THEME_ICONS = {
+    system: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"></rect><path d="M8 21h8M12 17v4"></path></svg>',
+    light: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path></svg>',
+    dark: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>'
+  };
+
+  const THEME_MODES = ['system', 'light', 'dark'];
+  let themeListenersBound = false;
+
+  function syncThemeButtonUI(mode, resolved) {
+    const btn = $('themeBtn');
+    if (!btn) return;
+    btn.setAttribute('data-theme-mode', mode);
+    btn.innerHTML = THEME_ICONS[mode] || THEME_ICONS.system;
+    const resolvedLabel = resolved === 'light' ? 'Terang' : 'Gelap';
+    const meta = {
+      system: {
+        title: `Tema: Ikuti Perangkat (${resolvedLabel}) — klik untuk Terang`,
+        aria: `Tema: Ikuti Perangkat (${resolvedLabel}), klik untuk ganti ke Terang`
+      },
+      light: {
+        title: 'Tema: Terang — klik untuk Gelap',
+        aria: 'Tema: Terang, klik untuk ganti ke Gelap'
+      },
+      dark: {
+        title: 'Tema: Gelap — klik untuk Ikuti Perangkat',
+        aria: 'Tema: Gelap, klik untuk ganti ke Ikuti Perangkat'
+      }
+    }[mode];
+    btn.setAttribute('title', meta.title);
+    btn.setAttribute('aria-label', meta.aria);
+  }
+
+  function bindThemeListeners() {
+    if (themeListenersBound) return;
+    themeListenersBound = true;
+    try {
+      if (global.matchMedia) {
+        const mq = global.matchMedia('(prefers-color-scheme: light)');
+        const onSystemChange = () => {
+          if (Storage.getThemeMode() === 'system') {
+            Storage.setTheme('system', { persist: false });
+          }
+        };
+        if (typeof mq.addEventListener === 'function') {
+          mq.addEventListener('change', onSystemChange);
+        } else if (typeof mq.addListener === 'function') {
+          mq.addListener(onSystemChange);
+        }
+      }
+    } catch {
+      // Abaikan
+    }
+    global.addEventListener('storage', (e) => {
+      if (e.key === THEME_KEY || e.key === null) {
+        Storage.setTheme(Storage.getThemeMode(), { persist: false });
+      }
+    });
+  }
+
   let toastTimer = null;
   const lastSummary = {};
 
@@ -1096,10 +1174,15 @@
   }
 
   function bindEvents() {
-    // Theme toggle (sinkron dengan index.html via localStorage 'dti_theme')
+    // Theme toggle (sinkron dengan index.html via localStorage 'dti_theme': Ikuti Perangkat -> Terang -> Gelap)
     $('themeBtn')?.addEventListener('click', () => {
-      const next = Storage.getTheme() === 'light' ? 'dark' : 'light';
-      Storage.setTheme(next);
+      const cur = Storage.getThemeMode();
+      const next = THEME_MODES[(THEME_MODES.indexOf(cur) + 1) % THEME_MODES.length];
+      const resolved = Storage.setTheme(next, { persist: true });
+      const label = next === 'system'
+        ? `Tema: Ikuti perangkat (${resolved === 'light' ? 'Terang' : 'Gelap'})`
+        : `Tema: ${next === 'light' ? 'Terang' : 'Gelap'}`;
+      showToast(label, 1800);
     });
 
     $('prefillCloseBtn')?.addEventListener('click', () => setHidden('prefillBanner', true));
@@ -1316,7 +1399,8 @@
   }
 
   function init() {
-    Storage.setTheme(Storage.getTheme());
+    Storage.setTheme(Storage.getThemeMode(), { persist: false });
+    bindThemeListeners();
     syncAppVersion();
     applySavedPrefs();
     applyQueryPrefill();

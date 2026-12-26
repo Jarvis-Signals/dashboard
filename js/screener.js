@@ -251,28 +251,110 @@ function applyAppVersion() {
   });
 }
 
-function applyTheme(theme) {
-  const t = theme === 'light' ? 'light' : 'dark';
+const THEME_ICONS = {
+  system: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"></rect><path d="M8 21h8M12 17v4"></path></svg>',
+  light: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path></svg>',
+  dark: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>'
+};
+
+const THEME_MODES = ['system', 'light', 'dark'];
+let themeListenersBound = false;
+
+function normalizeThemeMode(raw) {
+  return raw === 'light' || raw === 'dark' || raw === 'system' ? raw : 'system';
+}
+
+function getSystemTheme() {
+  try {
+    return window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+  } catch {
+    return 'dark';
+  }
+}
+
+function getSavedThemeMode() {
+  try {
+    return normalizeThemeMode(localStorage.getItem(THEME_KEY));
+  } catch {
+    return 'system';
+  }
+}
+
+function syncThemeButtonUI(mode, resolved) {
+  if (!dom.themeBtn) return;
+  dom.themeBtn.setAttribute('data-theme-mode', mode);
+  dom.themeBtn.innerHTML = THEME_ICONS[mode] || THEME_ICONS.system;
+  const resolvedLabel = resolved === 'light' ? 'Terang' : 'Gelap';
+  const meta = {
+    system: {
+      title: `Tema: Ikuti Perangkat (${resolvedLabel}) — klik untuk Terang`,
+      aria: `Tema: Ikuti Perangkat (${resolvedLabel}), klik untuk ganti ke Terang`
+    },
+    light: {
+      title: 'Tema: Terang — klik untuk Gelap',
+      aria: 'Tema: Terang, klik untuk ganti ke Gelap'
+    },
+    dark: {
+      title: 'Tema: Gelap — klik untuk Ikuti Perangkat',
+      aria: 'Tema: Gelap, klik untuk ganti ke Ikuti Perangkat'
+    }
+  }[mode];
+  dom.themeBtn.setAttribute('title', meta.title);
+  dom.themeBtn.setAttribute('aria-label', meta.aria);
+}
+
+function applyTheme(theme, { persist = true, notify = false } = {}) {
+  const mode = normalizeThemeMode(theme);
+  const t = mode === 'system' ? getSystemTheme() : mode;
   document.documentElement.setAttribute('data-theme', t);
+  document.documentElement.setAttribute('data-theme-mode', mode);
   if (dom.themeColorMeta) {
     dom.themeColorMeta.setAttribute('content', t === 'light' ? '#ffffff' : '#12151b');
   }
   document.querySelector('meta[name="color-scheme"]')?.setAttribute('content', t);
-  try {
-    localStorage.setItem(THEME_KEY, t);
-  } catch {}
+  if (persist) {
+    try {
+      localStorage.setItem(THEME_KEY, mode);
+    } catch {}
+  }
+  syncThemeButtonUI(mode, t);
   updateChartTheme();
+  if (notify) {
+    const label = mode === 'system'
+      ? `Tema: Ikuti perangkat (${t === 'light' ? 'Terang' : 'Gelap'})`
+      : `Tema: ${mode === 'light' ? 'Terang' : 'Gelap'}`;
+    showToast(label, 1800);
+  }
 }
 
 function initTheme() {
-  let saved = 'dark';
-  try {
-    saved = localStorage.getItem(THEME_KEY) || 'dark';
-  } catch {}
-  applyTheme(saved);
+  applyTheme(getSavedThemeMode(), { persist: false, notify: false });
+  if (themeListenersBound) return;
+  themeListenersBound = true;
   dom.themeBtn?.addEventListener('click', () => {
-    const cur = document.documentElement.getAttribute('data-theme') || 'dark';
-    applyTheme(cur === 'dark' ? 'light' : 'dark');
+    const cur = getSavedThemeMode();
+    const next = THEME_MODES[(THEME_MODES.indexOf(cur) + 1) % THEME_MODES.length];
+    applyTheme(next, { persist: true, notify: true });
+  });
+  try {
+    if (window.matchMedia) {
+      const mq = window.matchMedia('(prefers-color-scheme: light)');
+      const onSystemChange = () => {
+        if (getSavedThemeMode() === 'system') {
+          applyTheme('system', { persist: false, notify: false });
+        }
+      };
+      if (typeof mq.addEventListener === 'function') {
+        mq.addEventListener('change', onSystemChange);
+      } else if (typeof mq.addListener === 'function') {
+        mq.addListener(onSystemChange);
+      }
+    }
+  } catch {}
+  window.addEventListener('storage', (e) => {
+    if (e.key === THEME_KEY || e.key === null) {
+      applyTheme(getSavedThemeMode(), { persist: false, notify: false });
+    }
   });
 }
 

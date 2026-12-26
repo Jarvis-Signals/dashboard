@@ -236,6 +236,23 @@ textarea:focus-visible {
   background: var(--primary-soft);
 }
 
+#themeBtn {
+  position: relative;
+}
+
+#themeBtn[data-theme-mode="system"]::after {
+  content: '';
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--primary);
+  box-shadow: 0 0 0 1.5px var(--bg-widget);
+  pointer-events: none;
+}
+
 .icon-btn.spinning svg {
   animation: spin 0.8s linear infinite;
 }

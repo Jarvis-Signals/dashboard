@@ -8,12 +8,19 @@
   <meta name="color-scheme" content="dark light" />
   <script>
     (function () {
-      var theme = 'dark';
+      var pref = 'system';
       try {
-        if (localStorage.getItem('dti_theme') === 'light') theme = 'light';
+        var saved = localStorage.getItem('dti_theme');
+        if (saved === 'light' || saved === 'dark' || saved === 'system') pref = saved;
       } catch (e) {}
+      var prefersLight = false;
+      try {
+        prefersLight = Boolean(window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches);
+      } catch (e) {}
+      var theme = pref === 'system' ? (prefersLight ? 'light' : 'dark') : pref;
       var root = document.documentElement;
       root.setAttribute('data-theme', theme);
+      root.setAttribute('data-theme-mode', pref);
       var themeMeta = document.getElementById('themeColorMeta');
       if (themeMeta) {
         themeMeta.setAttribute('content', theme === 'light' ? '#ffffff' : '#12151b');
@@ -74,10 +81,10 @@
               <path d="M13 14h-2V9h2m0 9h-2v-2h2M1 21h22L12 2z" />
             </svg>
           </button>
-          <button id="themeBtn" type="button" class="icon-btn" title="Ganti Tema Gelap/Terang" aria-label="Ganti Tema">
+          <button id="themeBtn" type="button" class="icon-btn" data-theme-mode="system" title="Tema: Ikuti Perangkat — klik untuk Terang" aria-label="Tema: Ikuti Perangkat, klik untuk ganti ke Terang">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <circle cx="12" cy="12" r="4"></circle>
-              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+              <rect x="2" y="3" width="20" height="14" rx="2"></rect>
+              <path d="M8 21h8M12 17v4"></path>
             </svg>
           </button>
         </div>
