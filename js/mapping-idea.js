@@ -200,7 +200,11 @@ function formatPriceInputClean(num) {
 }
 const isAdminMode = Boolean(CONFIG.ADMIN_MODE);
 const MAX_WIDTH = 1200;
-const MAX_BASE64_BYTES = 720 * 1024; // Aman di bawah batas 1 MiB dokumen Firestore
+const MAX_HEIGHT = 1200;
+const MIN_LONG_EDGE = 480;
+const MAX_BASE64_BYTES = 720 * 1024; // Target aman panjang string Base64
+const HARD_MAX_BASE64_BYTES = 850 * 1024; // Batas keras sebelum limit 1 MiB Firestore
+const JPEG_BG_COLOR = '#ffffff';
 
 const initialParams = new URLSearchParams(window.location.search);
 const initialCatRaw = initialParams.get('cat') || 'All';
@@ -224,6 +228,8 @@ const state = {
   editingId: null,
   imageDataUrl: '',
   imageMeta: null,
+  imageDirty: false,
+  imageRemoved: false,
   user: null,
   omIdeaId: null,
   omStatus: 'Active',
@@ -1037,46 +1043,87 @@ async function compressImageToDataUrl(file) {
     el.src = url;
   });
 
-  const scale = img.width > MAX_WIDTH ? MAX_WIDTH / img.width : 1;
-  let w = Math.max(1, Math.round(img.width * scale));
-  let h = Math.max(1, Math.round(img.height * scale));
+  const origW = img.naturalWidth || img.width;
+  const origH = img.naturalHeight || img.height;
+  if (!origW || !origH) {
+    throw new Error('Dimensi gambar tidak valid.');
+  }
+
+  // Cek lebar & tinggi sekaligus agar gambar portrait tinggi langsung diperkecil
+  const initScale = Math.min(1, MAX_WIDTH / origW, MAX_HEIGHT / origH);
+  // Gunakan satu skala seragam agar rasio aspek tidak pernah terdistorsi
+  const minScale = Math.min(initScale, MIN_LONG_EDGE / Math.max(origW, origH));
 
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d');
-  let quality = 0.72;
-  let dataUrl = '';
+  if (!ctx) throw new Error('Browser tidak mendukung Canvas 2D.');
 
   const supportsWebp = canvas.toDataURL('image/webp').startsWith('data:image/webp');
   const mime = supportsWebp ? 'image/webp' : 'image/jpeg';
 
-  for (let attempt = 0; attempt < 5; attempt++) {
-    canvas.width = w;
-    canvas.height = h;
-    ctx.clearRect(0, 0, w, h);
-    ctx.drawImage(img, 0, 0, w, h);
-    dataUrl = canvas.toDataURL(mime, quality);
-    if (dataUrl.length <= MAX_BASE64_BYTES) break;
-    quality = Math.max(0.42, quality - 0.1);
-    if (attempt >= 2) {
-      w = Math.max(480, Math.round(w * 0.8));
-      h = Math.max(270, Math.round(h * 0.8));
+  let best = null;
+  let prevScale = -1;
+  let prevQuality = -1;
+
+  try {
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const shrinkSteps = attempt >= 2 ? attempt - 1 : 0;
+      const scale = Math.max(minScale, initScale * Math.pow(0.82, shrinkSteps));
+      const quality = Math.max(0.42, 0.78 - attempt * 0.09);
+
+      if (scale === prevScale && quality === prevQuality) break;
+      prevScale = scale;
+      prevQuality = quality;
+
+      const w = Math.max(1, Math.round(origW * scale));
+      const h = Math.max(1, Math.round(origH * scale));
+
+      canvas.width = w;
+      canvas.height = h;
+      if (mime === 'image/jpeg') {
+        ctx.fillStyle = JPEG_BG_COLOR;
+        ctx.fillRect(0, 0, w, h);
+      } else {
+        ctx.clearRect(0, 0, w, h);
+      }
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(img, 0, 0, w, h);
+
+      const dataUrl = canvas.toDataURL(mime, quality);
+      const commaIdx = dataUrl.indexOf(',');
+      const base64Part = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : '';
+      const padding = base64Part.endsWith('==') ? 2 : (base64Part.endsWith('=') ? 1 : 0);
+      const binaryBytes = Math.max(0, Math.floor((base64Part.length * 3) / 4) - padding);
+
+      const candidate = {
+        dataUrl,
+        meta: {
+          origBytes: origSize,
+          compressedBytes: binaryBytes,
+          storedBytes: dataUrl.length,
+          width: w,
+          height: h,
+          format: mime === 'image/webp' ? 'WebP' : 'JPEG'
+        }
+      };
+
+      if (!best || dataUrl.length < best.dataUrl.length) {
+        best = candidate;
+      }
+      if (dataUrl.length <= MAX_BASE64_BYTES) break;
     }
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
   }
 
-  if (dataUrl.length > 900 * 1024) {
-    throw new Error('Ukuran gambar masih terlalu besar untuk Firestore (maks ~900 KB).');
+  if (!best || best.dataUrl.length > HARD_MAX_BASE64_BYTES) {
+    const kb = best ? Math.round(best.dataUrl.length / 1024) : 0;
+    throw new Error(`Ukuran gambar masih terlalu besar (~${kb} KB Base64, maks ~850 KB). Crop area chart lalu unggah ulang.`);
   }
 
-  return {
-    dataUrl,
-    meta: {
-      origBytes: origSize,
-      compressedBytes: Math.round((dataUrl.length * 3) / 4),
-      width: w,
-      height: h,
-      format: mime === 'image/webp' ? 'WebP' : 'JPEG'
-    }
-  };
+  return best;
 }
 
 function setComposerImage(dataUrl, meta = null) {
@@ -1088,7 +1135,7 @@ function setComposerImage(dataUrl, meta = null) {
     dom.previewWrap.hidden = false;
     dom.dropzone.hidden = true;
     dom.previewMeta.textContent = meta
-      ? `${formatBytes(meta.origBytes)} → ${formatBytes(meta.compressedBytes)} (${meta.format}, ${meta.width}×${meta.height})`
+      ? `${formatBytes(meta.origBytes)} → ${formatBytes(meta.storedBytes || meta.compressedBytes)} Base64 (${meta.format}, ${meta.width}×${meta.height})`
       : 'Gambar terlampir';
   } else {
     dom.previewImg.removeAttribute('src');
@@ -3128,7 +3175,10 @@ function bindEvents() {
     if (dom.publishBtn) dom.publishBtn.disabled = true;
     try {
       if (state.editingId) {
-        await updateGlobalIdea(state.editingId, payload);
+        await updateGlobalIdea(state.editingId, payload, {
+          imageChanged: Boolean(state.imageDirty && state.imageDataUrl),
+          removeImage: Boolean(state.imageRemoved)
+        });
         showToast('Ide berhasil diperbarui.');
       } else {
         await createGlobalIdea(payload);

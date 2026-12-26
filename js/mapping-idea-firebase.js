@@ -194,6 +194,96 @@ export async function signOutGlobalIdeasAdmin() {
   cachedUser = null;
 }
 
+
+export const IMAGE_CONFIG = {
+  MAX_WIDTH: 1200,
+  MAX_HEIGHT: 1200,
+  MIN_LONG_EDGE: 480,
+  TARGET_DATA_URL_BYTES: 720 * 1024,
+  HARD_MAX_DATA_URL_BYTES: 850 * 1024,
+  LEGACY_MAX_DATA_URL_BYTES: 960 * 1024,
+  MAX_DOC_BYTES: 980 * 1024,
+  INITIAL_QUALITY: 0.78,
+  MIN_QUALITY: 0.42,
+  QUALITY_STEP: 0.09,
+  MAX_ATTEMPTS: 6,
+  SCALE_FACTOR: 0.82,
+  JPEG_BG_COLOR: '#ffffff'
+};
+
+const DATA_URL_PREFIX_RE = /^data:image\/(webp|jpeg|png);base64,/;
+const INVALID_BASE64_CHAR_RE = /[^A-Za-z0-9+/=]/;
+const utf8Encoder = new TextEncoder();
+
+export function sanitizeIdeaImageUrl(raw, { isWrite = false } = {}) {
+  if (typeof raw !== 'string') return '';
+  const value = raw.trim();
+  if (!value) return '';
+
+  if (value.startsWith('https://')) {
+    if (value.length > 2048) return '';
+    try {
+      const parsed = new URL(value);
+      return parsed.protocol === 'https:' ? parsed.toString() : '';
+    } catch {
+      return '';
+    }
+  }
+
+  const maxLen = isWrite
+    ? IMAGE_CONFIG.HARD_MAX_DATA_URL_BYTES
+    : IMAGE_CONFIG.LEGACY_MAX_DATA_URL_BYTES;
+
+  if (value.length > maxLen) return '';
+  if (!DATA_URL_PREFIX_RE.test(value)) return '';
+
+  const commaIdx = value.indexOf(',');
+  const payload = value.slice(commaIdx + 1);
+  if (!payload) return '';
+  if (isWrite && payload.length % 4 !== 0) return '';
+  if (INVALID_BASE64_CHAR_RE.test(payload)) return '';
+
+  const eqIdx = payload.indexOf('=');
+  if (eqIdx !== -1) {
+    const pad = payload.slice(eqIdx);
+    if (pad !== '=' && pad !== '==') return '';
+  }
+
+  return value;
+}
+
+export function estimateUtf8Bytes(value) {
+  const seen = new WeakSet();
+  const measure = (v) => {
+    if (v === null || v === undefined) return 1;
+    const t = typeof v;
+    if (t === 'string') return utf8Encoder.encode(v).length + 1;
+    if (t === 'number' || t === 'boolean') return 8;
+    if (v instanceof Date) return 8;
+    if (Array.isArray(v)) return v.reduce((sum, item) => sum + measure(item), 0);
+    if (t === 'object') {
+      if (seen.has(v)) return 0;
+      seen.add(v);
+      return Object.entries(v).reduce(
+        (sum, [k, val]) => sum + utf8Encoder.encode(k).length + 1 + measure(val),
+        0
+      );
+    }
+    return 0;
+  };
+  return measure(value);
+}
+
+function assertDocWithinLimit(docData) {
+  const approxBytes = estimateUtf8Bytes(docData);
+  if (approxBytes > IMAGE_CONFIG.MAX_DOC_BYTES) {
+    const kb = Math.round(approxBytes / 1024);
+    throw new Error(
+      `Ukuran total ide (~${kb} KB) mendekati batas 1 MiB Firestore. Kurangi panjang teks atau pakai gambar yang lebih ringan.`
+    );
+  }
+}
+
 const VALID_IDEA_STATUSES = new Set(['Active', 'Target Hit', 'Stoploss Hit', 'BE', 'Invalid']);
 
 export function normalizeIdeaStatus(raw) {
@@ -228,7 +318,7 @@ function mapDocToIdea(docSnap) {
     autoTrack: Boolean(d.autoTrack),
     yahooSymbol: String(d.yahooSymbol || '').trim().toUpperCase(),
     autoCheckFromMs: normalizeNullableMs(d.autoCheckFromMs),
-    imageDataUrl: typeof d.imageDataUrl === 'string' ? d.imageDataUrl : '',
+    imageDataUrl: sanitizeIdeaImageUrl(d.imageDataUrl, { isWrite: false }),
     imageMeta: d.imageMeta || null,
     createdAtMs: Number.isFinite(Number(d.createdAtMs)) ? Number(d.createdAtMs) : Date.now(),
     updatedAtMs: Number.isFinite(Number(d.updatedAtMs)) ? Number(d.updatedAtMs) : Number(d.createdAtMs) || Date.now(),
@@ -296,17 +386,21 @@ export async function createGlobalIdea(payload) {
     autoTrack,
     yahooSymbol,
     autoCheckFromMs: autoTrack ? (normalizeNullableMs(payload.autoCheckFromMs) || now) : null,
-    imageDataUrl: typeof payload.imageDataUrl === 'string' ? payload.imageDataUrl : '',
-    imageMeta: payload.imageMeta || null,
+    imageDataUrl: payload.imageDataUrl ? sanitizeIdeaImageUrl(payload.imageDataUrl, { isWrite: true }) : '',
+    imageMeta: payload.imageDataUrl ? (payload.imageMeta || null) : null,
     createdAtMs: now,
     updatedAtMs: now,
     authorEmail: cachedUser?.email || ''
   };
+  if (payload.imageDataUrl && !docData.imageDataUrl) {
+    throw new Error('Format gambar tidak valid (hanya WebP/JPEG/PNG Base64 atau HTTPS, maks ~850 KB).');
+  }
+  assertDocWithinLimit(docData);
   const ref = await sdk.addDoc(colRef, docData);
   return { id: ref.id, ...docData };
 }
 
-export async function updateGlobalIdea(id, payload) {
+export async function updateGlobalIdea(id, payload, options = {}) {
   const { sdk, db } = await ensureFirestore();
   const ref = sdk.doc(db, getGlobalIdeasCollectionName(), String(id));
   const now = Date.now();
@@ -333,10 +427,22 @@ export async function updateGlobalIdea(id, payload) {
     autoTrack,
     yahooSymbol,
     autoCheckFromMs: autoTrack ? (normalizeNullableMs(payload.autoCheckFromMs) || now) : null,
-    imageDataUrl: typeof payload.imageDataUrl === 'string' ? payload.imageDataUrl : '',
-    imageMeta: payload.imageMeta || null,
     updatedAtMs: now
   };
+  const imageChanged = Boolean(options.imageChanged);
+  const removeImage = Boolean(options.removeImage);
+  if (removeImage) {
+    docData.imageDataUrl = typeof sdk.deleteField === 'function' ? sdk.deleteField() : '';
+    docData.imageMeta = typeof sdk.deleteField === 'function' ? sdk.deleteField() : null;
+  } else if (imageChanged || options.forceImageWrite) {
+    const safeUrl = payload.imageDataUrl ? sanitizeIdeaImageUrl(payload.imageDataUrl, { isWrite: true }) : '';
+    if (payload.imageDataUrl && !safeUrl) {
+      throw new Error('Format gambar tidak valid (hanya WebP/JPEG/PNG Base64 atau HTTPS, maks ~850 KB).');
+    }
+    docData.imageDataUrl = safeUrl;
+    docData.imageMeta = safeUrl ? (payload.imageMeta || null) : null;
+  }
+  assertDocWithinLimit(docData);
   await sdk.updateDoc(ref, docData);
   return { id: String(id), ...docData };
 }
