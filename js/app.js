@@ -1512,7 +1512,6 @@ function renderWinratePanel(evaluatedScope) {
               <circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none" />
             </svg>
           </span>
-          <span class="winrate-title-divider" aria-hidden="true"></span>
           <div class="winrate-title-group">
             <div class="winrate-title-row">
               <span class="winrate-title">Winrate Performance</span>

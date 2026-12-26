@@ -13,8 +13,8 @@ const RANGES = [
 ];
 
 const SERIES_META = [
-  { key: 'signal', label: 'Signal', color: 'var(--perf-signal, #ff7a00)' },
-  { key: 'ihsg', label: 'IHSG', color: 'var(--perf-ihsg, #0f2c64)' },
+  { key: 'signal', label: 'Signal', color: 'var(--perf-signal, #f59e0b)' },
+  { key: 'ihsg', label: 'IHSG', color: 'var(--perf-ihsg, #94a3b8)' },
 ];
 
 const IHSG_SYMBOL = '^JKSE';
@@ -648,64 +648,6 @@ function buildSmoothSvgPath(pts) {
   return path;
 }
 
-function buildSparklineSvg(values, key) {
-  const raw = Array.isArray(values) ? values.filter(Number.isFinite) : [];
-  const n = raw.length;
-  const gradId = `perfSparkGrad-${key}`;
-  const W = 140;
-  const H = 48;
-  const padTop = 7;
-  const padBot = 5;
-
-  let pts = [];
-  if (n >= 2) {
-    const step = Math.max(1, (n - 1) / 39);
-    const sampled = [];
-    for (let idx = 0; idx < 40; idx++) {
-      const i = Math.min(n - 1, Math.round(idx * step));
-      if (!sampled.length || i !== sampled[sampled.length - 1].i) {
-        sampled.push({ i, v: raw[i] });
-      }
-    }
-    if (sampled[sampled.length - 1].i !== n - 1) {
-      sampled.push({ i: n - 1, v: raw[n - 1] });
-    }
-    const vals = sampled.map((p) => p.v);
-    const lo = Math.min(...vals);
-    const hi = Math.max(...vals);
-    const span = hi - lo;
-    pts = sampled.map((p, idx) => {
-      const x = sampled.length > 1 ? (idx / (sampled.length - 1)) * W : W;
-      const y = span < 0.005
-        ? H * 0.54
-        : padTop + (1 - (p.v - lo) / span) * (H - padTop - padBot);
-      return { x, y };
-    });
-  } else {
-    pts = [
-      { x: 0, y: H * 0.56 },
-      { x: W, y: H * 0.56 },
-    ];
-  }
-
-  const lineD = key === 'signal'
-    ? pts.map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ')
-    : buildSmoothSvgPath(pts);
-  const areaD = `${lineD} L ${W} ${H} L 0 ${H} Z`;
-  return `
-    <svg class="perf-kpi-spark perf-kpi-spark--${key}" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">
-      <defs>
-        <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="${H}" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" class="perf-spark-top" />
-          <stop offset="100%" class="perf-spark-bot" />
-        </linearGradient>
-      </defs>
-      <path d="${areaD}" class="perf-spark-area" fill="url(#${gradId})" />
-      <path d="${lineD}" class="perf-spark-line" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
-    </svg>
-  `;
-}
-
 function buildSvgMarkup(timeline, series, geom) {
   const { minV, maxV, yTicks, tickDigits, xAt, yAt } = geom;
   const n = timeline.length;
@@ -761,7 +703,7 @@ function buildSvgMarkup(timeline, series, geom) {
       const d = m.key === 'ihsg'
         ? buildSmoothSvgPath(pts)
         : pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
-      const width = m.key === 'signal' ? '2.6' : '2.2';
+      const width = m.key === 'signal' ? '2.5' : '2';
       return `<path d="${d}" class="perf-series-line perf-series-line--${m.key}" fill="none" stroke="${m.color}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" />`;
     })
     .join('');
@@ -772,10 +714,10 @@ function buildSvgMarkup(timeline, series, geom) {
     .map((m) => {
       const ex = xAt(lastIdx).toFixed(1);
       const ey = yAt(series[m.key][lastIdx] ?? 0).toFixed(1);
-      const rCore = m.key === 'signal' ? '4.2' : '3.9';
+      const rCore = m.key === 'signal' ? '3.5' : '3';
       return `
-        <circle cx="${ex}" cy="${ey}" r="8.5" class="perf-end-halo perf-end-halo--${m.key}" />
-        <circle cx="${ex}" cy="${ey}" r="${rCore}" fill="${m.color}" class="perf-dot perf-dot--end" stroke-width="2.1" />
+        <circle cx="${ex}" cy="${ey}" r="7" class="perf-end-halo perf-end-halo--${m.key}" />
+        <circle cx="${ex}" cy="${ey}" r="${rCore}" fill="${m.color}" class="perf-dot" stroke-width="1.8" />
       `;
     })
     .join('');
@@ -800,8 +742,6 @@ function buildSvgMarkup(timeline, series, geom) {
           <stop offset="100%" class="perf-grad-ihsg-bot" />
         </linearGradient>
       </defs>
-      <line x1="${PAD_L}" y1="${PAD_T}" x2="${PAD_L}" y2="${SVG_H - PAD_B}" class="perf-axis-frame" />
-      <line x1="${PAD_L}" y1="${SVG_H - PAD_B}" x2="${SVG_W - PAD_R}" y2="${SVG_H - PAD_B}" class="perf-axis-frame" />
       ${gridLines}
       ${zeroLine}
       ${ihsgAreaMarkup}
@@ -812,8 +752,8 @@ function buildSvgMarkup(timeline, series, geom) {
       </g>
       <g data-perf-hover hidden>
         <line data-perf-crosshair x1="0" y1="${PAD_T}" x2="0" y2="${SVG_H - PAD_B}" class="perf-crosshair" />
-        <circle data-perf-dot="signal" r="4.5" fill="var(--perf-signal, #ff7a00)" class="perf-dot" stroke-width="2" />
-        <circle data-perf-dot="ihsg" r="4" fill="var(--perf-ihsg, #0f2c64)" class="perf-dot" stroke-width="2" />
+        <circle data-perf-dot="signal" r="4.5" fill="var(--perf-signal, #f59e0b)" class="perf-dot" stroke-width="2" />
+        <circle data-perf-dot="ihsg" r="4" fill="var(--perf-ihsg, #94a3b8)" class="perf-dot" stroke-width="2" />
       </g>
       ${xLabels.join('')}
     </svg>
@@ -980,26 +920,20 @@ function paintPerfChart(container) {
       `<button type="button" role="tab" aria-selected="${state.range === r.id}" class="perf-range-btn ${state.range === r.id ? 'is-active' : ''}" data-perf-range="${r.id}">${r.label}</button>`
   ).join('');
 
-  const alphaSeries = (series.signal || []).map((v, i) => v - (series.ihsg[i] ?? 0));
-
   const legendItems = SERIES_META.map((m) => {
     const val = m.key === 'signal' ? sigVal : ihsgVal;
     const active = state.visible[m.key];
     const activeTag = m.key === 'signal' && state.includeActive
       ? '<span class="perf-series-tag">+Floating</span>'
       : '';
-    const sparkSvg = buildSparklineSvg(series[m.key], m.key);
     return `
       <button type="button" class="perf-legend-btn perf-kpi-card is-${m.key} ${active ? 'is-on' : 'is-off'}" data-perf-series="${m.key}" aria-pressed="${active}">
-        ${sparkSvg}
-        <span class="perf-kpi-body">
-          <span class="perf-kpi-label">
-            <span class="perf-legend-swatch" style="background:${m.color}"></span>
-            <span>${m.label}</span>
-            ${activeTag}
-          </span>
-          <strong class="perf-kpi-val ${getSignedValTone(val)}" data-perf-val="${m.key}">${formatSignedPct(val, 1)}</strong>
+        <span class="perf-kpi-label">
+          <span class="perf-legend-swatch" style="background:${m.color}"></span>
+          <span>${m.label}</span>
+          ${activeTag}
         </span>
+        <strong class="perf-kpi-val ${getSignedValTone(val)}" data-perf-val="${m.key}">${formatSignedPct(val, 1)}</strong>
       </button>
     `;
   }).join('');
@@ -1029,11 +963,11 @@ function paintPerfChart(container) {
     <div class="perf-tooltip" data-perf-tooltip hidden>
       <div class="perf-tooltip-date" data-perf-tip-date></div>
       <div class="perf-tooltip-row" data-perf-tip-row="signal">
-        <span class="perf-tooltip-label"><span class="perf-tip-dot" style="background:var(--perf-signal, #ff7a00)"></span>Signal</span>
+        <span class="perf-tooltip-label"><span class="perf-tip-dot" style="background:var(--perf-signal, #f59e0b)"></span>Signal</span>
         <strong data-perf-tip-val="signal">${formatSignedPct(sigVal, 1)}</strong>
       </div>
       <div class="perf-tooltip-row" data-perf-tip-row="ihsg">
-        <span class="perf-tooltip-label"><span class="perf-tip-dot" style="background:var(--perf-ihsg, #0f2c64)"></span>IHSG</span>
+        <span class="perf-tooltip-label"><span class="perf-tip-dot" style="background:var(--perf-ihsg, #94a3b8)"></span>IHSG</span>
         <strong data-perf-tip-val="ihsg">${formatSignedPct(ihsgVal, 1)}</strong>
       </div>
       <div class="perf-tooltip-row is-alpha">
@@ -1049,13 +983,11 @@ function paintPerfChart(container) {
       <div class="perf-head">
         <div class="perf-title-wrap">
           <span class="perf-title-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="21" height="21" fill="currentColor" aria-hidden="true">
-              <rect x="2.5" y="13" width="4.8" height="8.5" rx="1.6" />
-              <rect x="9.6" y="8.5" width="4.8" height="13" rx="1.6" />
-              <rect x="16.7" y="3.5" width="4.8" height="18" rx="1.6" />
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 17l6-6 4 4 8-8" />
+              <path d="M14 7h7v7" />
             </svg>
           </span>
-          <span class="perf-title-divider" aria-hidden="true"></span>
           <div class="perf-title-meta">
             <div class="perf-title-line">
               <span class="perf-title">Cumulative Signal vs IHSG</span>
@@ -1086,14 +1018,11 @@ function paintPerfChart(container) {
         <div class="perf-legend-row">
           ${legendItems}
           <div class="perf-alpha ${alpha >= 0 ? 'is-positive' : 'is-negative'}" data-perf-alpha-card title="Selisih performa kumulatif Signal dibanding IHSG (Alpha)">
-            ${buildSparklineSvg(alphaSeries, 'alpha')}
-            <span class="perf-kpi-body">
-              <span class="perf-kpi-label">
-                <span class="perf-alpha-dot" aria-hidden="true"></span>
-                <span>Alpha</span>
-              </span>
-              <strong class="perf-kpi-val ${alpha >= 0 ? 'c-success' : 'c-danger'}" data-perf-val="alpha">${formatSignedPct(alpha, 1)}</strong>
+            <span class="perf-kpi-label">
+              <span class="perf-alpha-dot" aria-hidden="true"></span>
+              <span>Alpha</span>
             </span>
+            <strong class="perf-kpi-val ${alpha >= 0 ? 'c-success' : 'c-danger'}" data-perf-val="alpha">${formatSignedPct(alpha, 1)}</strong>
           </div>
         </div>
 
@@ -1103,9 +1032,6 @@ function paintPerfChart(container) {
             <button type="button" class="perf-chip ${state.calcMode === 'compound' ? 'is-active' : ''}" data-perf-mode="compound" aria-pressed="${state.calcMode === 'compound'}" title="Ekuitas majemuk berurutan">Compound</button>
           </div>
           <button type="button" class="perf-chip perf-floating-chip ${state.includeActive ? 'is-active' : ''}" data-perf-active-toggle aria-pressed="${state.includeActive}" title="${escapeHtml(floatingBtnTitle)}">
-            <svg class="perf-floating-icon" viewBox="0 0 18 14" width="14" height="11" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M1.5 11.5L6.2 6.8L9.8 9.4L16.5 2.5" />
-            </svg>
             <span class="perf-floating-dot" aria-hidden="true"></span>
             <span>+ Floating (${meta.activeCount})</span>
           </button>
@@ -1117,14 +1043,7 @@ function paintPerfChart(container) {
         </div>
 
         <div class="perf-foot">
-          <span class="perf-foot-left">
-            <svg class="perf-foot-icon" viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <circle cx="10" cy="10" r="8" />
-              <path d="M10 9.1v4.4" />
-              <circle cx="10" cy="6.4" r="0.7" fill="currentColor" stroke="none" />
-            </svg>
-            <span class="perf-foot-date" data-perf-date>${escapeHtml(`${formatDayShort(timeline[lastIdx]?.day)} • ${meta.closedCountByDay[lastIdx] ?? 0} closed`)}</span>
-          </span>
+          <span class="perf-foot-date" data-perf-date>${escapeHtml(`${formatDayShort(timeline[lastIdx]?.day)} • ${meta.closedCountByDay[lastIdx] ?? 0} closed`)}</span>
           <span class="perf-foot-hint ${isEmptyView ? 'is-empty' : ''}">${escapeHtml(hintText)}</span>
         </div>
       </div>
